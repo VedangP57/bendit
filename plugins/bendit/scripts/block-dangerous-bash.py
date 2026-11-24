@@ -27,6 +27,7 @@ import os
 import re
 import shlex
 import sys
+import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -463,10 +464,25 @@ def _long_is(arg: str, name: str, least: int = 1) -> bool:
     return arg.startswith('--') and len(body) >= least and name.startswith(body)
 
 
+# `$(git --exec-path)/git-send-pack`: shell_text reads the dashed program as
+# `git send-pack`, but the folder it runs from is computed by the shell, so
+# what actually runs is unread. Refused whatever the options (fail closed).
+def _dashed_unread(s, sub):
+    for w in s.cmd.argv:
+        if _command_name(w) == 'git-' + sub and ('$(' in w or '`' in w):
+            return (f'`{w}` runs git-{sub} from a folder a command substitution computes, so '
+                    f'bendit cannot read what runs — write `git {sub} ...` instead, or run it '
+                    f'yourself if you mean it')
+    return False
+
+
 def force_push(s):
     i, _ = _git(s.argv)
     if i is None or s.argv[i] != 'push':
         return False
+    unread = _dashed_unread(s, 'push')
+    if unread:
+        return unread
     skip = False
     for x in s.argv[i + 1:]:
         if skip:
@@ -534,6 +550,9 @@ def send_pack_force(s):
     i, _ = _git(s.argv)
     if i is None or s.argv[i] != 'send-pack':
         return False
+    unread = _dashed_unread(s, 'send-pack')
+    if unread:
+        return unread
     skip = opts_done = False
     for x in s.argv[i + 1:]:
         if skip:
@@ -2022,58 +2041,153 @@ def script_deletes_tree(s):
 # Interpreter -> the option letters that take program text. A word that is a
 # cluster holding one of them (`-e`, `-lne`, `-pe`) marks a one-liner; then
 # EVERY argument is read, because the program can take the push from its own
-# argv (`python3 -c '...run(sys.argv[1:])' git push -f`).
+# argv (`python3 -c '...run(sys.argv[1:])' git push -f`). Names take any
+# version or build suffix (`python3.13t`, `python3-intel64`, `perl5.36`,
+# `nodejs-22`): the fix-round review got exit 0 from each one the first cut's
+# `[\d.]*` did not match.
+_SUFFIX = r'[\w.\-]*$'
 _ONE_LINER_FLAGS = (
-    (re.compile(r'^perl[\d.]*$'), 'eE'),
-    (re.compile(r'^ruby[\d.]*$'), 'e'),
-    (re.compile(r'^php[\d.]*$'), 'rRBE'),
-    (re.compile(r'^(?:python|pypy)[\d.]*$'), 'c'),
-    (re.compile(r'^(?:node|nodejs|bun|deno)$'), 'ep'),
+    (re.compile(r'^perl' + _SUFFIX), 'eE'),
+    (re.compile(r'^ruby' + _SUFFIX), 'e'),
+    (re.compile(r'^php' + _SUFFIX), 'rRBE'),
+    (re.compile(r'^(?:python|pypy)' + _SUFFIX), 'c'),
+    (re.compile(r'^(?:node|nodejs)' + _SUFFIX), 'ep'),
+    (re.compile(r'^(?:bun|deno)$'), 'ep'),
     (re.compile(r'^lua(?:jit|[\d.]*)$'), 'e'),
     (re.compile(r'^Rscript$'), 'e'),
     (re.compile(r'^osascript$'), 'e'),
+    (re.compile(r'^expect$'), 'c'),
+    # tclsh and wish take no program option: only a heredoc, a here-string or
+    # a pipe hands them a literal program.
+    (re.compile(r'^(?:tclsh|wish)' + _SUFFIX), ''),
 )
+# PowerShell runs its arguments as a command by default (`powershell`) or
+# with -c/-Command (`pwsh`): every argument is read. -EncodedCommand (-e,
+# -ec, -enc...) is base64 the guard cannot read, so it refuses outright.
+_POWERSHELL = re.compile(r'^(?:pwsh|powershell)(?:\.exe)?$', re.IGNORECASE)
 _ONE_LINER_LONG = ('--eval', '--print', '--exec', '--command')
-_CODE_ESCAPE = re.compile(r'\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|([0-7]{3}))')
+# Every escape that spells a character in perl, python, ruby, node or php:
+# \N{NAME}, \U0000XXXX, \u{X X}, \x{X}, \o{NNN}, \xHH, \uHHHH, \NNN.
+_CODE_ESCAPE = re.compile(
+    r'\\(?:N\{([^}]*)\}|U([0-9a-fA-F]{8})|u\{([0-9a-fA-F\s]+)\}|x\{([0-9a-fA-F]+)\}'
+    r'|o\{([0-7]+)\}|x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|([0-7]{1,3}))')
 
 
-def _one_liner_flag(argv) -> bool:
-    name = _command_name(argv[0])
-    letters = next((ls for rx, ls in _ONE_LINER_FLAGS if rx.match(name)), None)
-    if letters is None:
-        return False
+def _interpreter_letters(name):
+    """The program-option letters of interpreter `name`, 'ALL' for
+    PowerShell, or None when `name` is not an interpreter read here."""
+    if _POWERSHELL.match(name):
+        return 'ALL'
+    return next((ls for rx, ls in _ONE_LINER_FLAGS if rx.match(name)), None)
+
+
+def _one_liner_flag(argv, name, letters) -> bool:
+    if letters == 'ALL':
+        return True
     for x in argv[1:]:
         if x.startswith('--'):
             if x.split('=', 1)[0] in _ONE_LINER_LONG:
                 return True
-        elif x.startswith('-') and any(ch in letters for ch in x[1:]):
+        elif letters and x.startswith('-') and any(ch in letters for ch in x[1:]):
             return True
         elif name == 'deno' and x == 'eval':
             return True
     return False
 
 
-def _flat_code(text: str) -> str:
-    """`text` lowercased with escapes decoded and every non-alphanumeric
-    character removed: `"pu"."sh"`, `'git ' + 'push'`, `"\\x70ush"` -> ...push."""
-    text = _CODE_ESCAPE.sub(
-        lambda m: chr(int(m.group(1) or m.group(2), 16) if (m.group(1) or m.group(2))
-                      else int(m.group(3), 8)), text)
-    return re.sub(r'[^a-z0-9]', '', text.lower())
+def _program_on_stdin(argv) -> bool:
+    """No script file is named (or it is `-`): the program comes on stdin."""
+    k = 1
+    while k < len(argv):
+        x = argv[k]
+        if x == '-':
+            return True
+        if x in ('-W', '-X', '-I', '-M', '-r'):
+            k += 2
+            continue
+        if x.startswith('-'):
+            k += 1
+            continue
+        return False
+    return True
+
+
+def _powershell_encoded(argv) -> bool:
+    for x in argv[1:]:
+        if x[:1] in ('-', '/'):
+            body = x.lstrip('-/').split(':', 1)[0].lower()
+            if body in ('e', 'ec') or (len(body) >= 2 and 'encodedcommand'.startswith(body)):
+                return True
+    return False
+
+
+def _program_texts(s, name, letters):
+    """The program texts a one-liner runs: its arguments when a program
+    option is given, the bodies of heredocs and here-strings fed to it, and
+    -- when it reads its program from stdin -- whatever is piped into it."""
+    flag = _one_liner_flag(s.argv, name, letters)
+    texts = [' '.join(s.argv[1:])] if flag else []
+    texts += [h.body for h in s.cmd.heredocs] + list(s.cmd.herestrings)
+    if not flag and _program_on_stdin(s.argv) and s.cmd in s.cmd.pipe:
+        for up in s.cmd.pipe[:s.cmd.pipe.index(s.cmd)]:
+            texts.append(' '.join(up.argv))
+            texts += [h.body for h in up.heredocs] + list(up.herestrings)
+    return texts
+
+
+def _decode_escapes(text: str):
+    """(text with every escape decoded, whether one could not be decoded)."""
+    bad = []
+
+    def one(m):
+        name, big, braces, xb, ob, xh, uh, octal = m.groups()
+        try:
+            if name is not None:
+                return unicodedata.lookup(name.strip())
+            if braces is not None:
+                return ''.join(chr(int(c, 16)) for c in braces.split())
+            hexa = big or xb or xh or uh
+            return chr(int(hexa, 16)) if hexa else chr(int(ob or octal, 8))
+        except (KeyError, ValueError, OverflowError):
+            bad.append(m.group(0))
+            return ''
+    return _CODE_ESCAPE.sub(one, text), bool(bad)
+
+
+def _flat_code(text: str):
+    """(`text` lowercased with escapes decoded and every non-alphanumeric
+    character removed, whether an escape could not be decoded):
+    `"pu"."sh"`, `'git ' + 'push'`, `"\\x70ush"`, `"p\\N{LATIN SMALL LETTER U}sh"`
+    -> ...push."""
+    text, bad = _decode_escapes(text)
+    return re.sub(r'[^a-z0-9]', '', text.lower()), bad
 
 
 def push_in_one_liner(s):
     """A perl/ruby/php/python/node/... one-liner whose text names git and
-    push (or send-pack), however the words are split or joined."""
-    if not _one_liner_flag(s.argv):
+    push (or send-pack), however the words are split, joined or escaped."""
+    name = _command_name(s.argv[0])
+    letters = _interpreter_letters(name)
+    if letters is None:
         return False
-    flat = _flat_code(' '.join(s.argv[1:]))
-    if 'git' in flat and ('push' in flat or 'sendpack' in flat):
-        return (f'a {_command_name(s.argv[0])} one-liner that names `git` and `push`/`send-pack` '
-                f'— bendit cannot tell what a program will push (a force push or a mirror '
-                f'discards other people\'s commits), so it refuses any one-liner that names '
-                f'both, however the words are quoted or joined. Run the git command directly, '
-                f'where bendit can read it — or run it yourself if you mean it')
+    if letters == 'ALL' and _powershell_encoded(s.argv):
+        return (f'`{name} -EncodedCommand` runs base64 that bendit cannot read, so it cannot '
+                f'tell whether it pushes or deletes anything — pass the command as plain '
+                f'text with -Command, or run it yourself if you mean it')
+    a = 'an' if name[:1].lower() in 'aeiou' else 'a'
+    for text in _program_texts(s, name, letters):
+        flat, bad = _flat_code(text)
+        if bad:
+            return (f'{a} {name} one-liner with an escape bendit cannot decode (an unknown '
+                    f'\\N{{...}} name or an out-of-range code point), so it cannot read what '
+                    f'the program runs — spell the text out plainly, or run it yourself if you '
+                    f'mean it')
+        if 'git' in flat and ('push' in flat or 'sendpack' in flat):
+            return (f'{a} {name} one-liner that names `git` and `push`/`send-pack` '
+                    f'— bendit cannot tell what a program will push (a force push or a mirror '
+                    f'discards other people\'s commits), so it refuses any one-liner that names '
+                    f'both, however the words are quoted or joined. Run the git command directly, '
+                    f'where bendit can read it — or run it yourself if you mean it')
     return False
 
 

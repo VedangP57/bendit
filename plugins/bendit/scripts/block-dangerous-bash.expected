@@ -4339,3 +4339,233 @@ exit 2
 BLOCKED by bendit safety hook: a python3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
 If this is genuinely required, ask the human to run it.
 
+=== python \N{LATIN SMALL LETTER U}
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python \U00000075
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== node \u{75}
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a node one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== ruby \u{75}
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a ruby one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== perl \x{75}
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a perl one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== ruby \u{70 75} (several code points)
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a ruby one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== an unknown \N{...} name refuses
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3 one-liner with an escape bendit cannot decode (an unknown \N{...} name or an out-of-range code point), so it cannot read what the program runs — spell the text out plainly, or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python3.13t -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3.13t one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python3-intel64 -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3-intel64 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python3t -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3t one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== perl5.36 -e
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a perl5.36 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== ruby3.3 -e
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a ruby3.3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== nodejs-22 -e
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a nodejs-22 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== php8.3 -r
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a php8.3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== pwsh -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a pwsh one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== pwsh -Command
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a pwsh one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== powershell -EncodedCommand refuses
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `powershell -EncodedCommand` runs base64 that bendit cannot read, so it cannot tell whether it pushes or deletes anything — pass the command as plain text with -Command, or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== pwsh -ec refuses
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `pwsh -EncodedCommand` runs base64 that bendit cannot read, so it cannot tell whether it pushes or deletes anything — pass the command as plain text with -Command, or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== expect -c spawn git push
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: an expect one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== tclsh <<< exec git push
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a tclsh one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== echo ... | tclsh
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a tclsh one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== wish <<< exec git push
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a wish one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python3 - <<'EOF' heredoc
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== node <<EOF heredoc
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a node one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== perl <<< here-string
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a perl one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: python3 heredoc with no push
+exit 0
+(silent)
+
+=== CONTROL: tclsh <<< puts hi
+exit 0
+(silent)
+
+=== CONTROL: pwsh -c Get-ChildItem
+exit 0
+(silent)
+
+=== git-push -f
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: force push — use --force-with-lease, and never on a shared branch.
+If this is genuinely required, ask the human to run it.
+
+=== git-send-pack -f
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== /usr/lib/git-core/git-send-pack -f
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== CLT git-core/git-send-pack --force
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== /usr/lib/git-core/git-push +ref
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: force push — use --force-with-lease, and never on a shared branch.
+If this is genuinely required, ask the human to run it.
+
+=== $(git --exec-path)/git-send-pack -f
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `$(git --exec-path)/git-send-pack` runs git-send-pack from a folder a command substitution computes, so bendit cannot read what runs — write `git send-pack ...` instead, or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== "$(git --exec-path)/git-send-pack" -f
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `$(git --exec-path)/git-send-pack` runs git-send-pack from a folder a command substitution computes, so bendit cannot read what runs — write `git send-pack ...` instead, or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== $(...)/git-send-pack, no force: unread prefix
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `$(git --exec-path)/git-send-pack` runs git-send-pack from a folder a command substitution computes, so bendit cannot read what runs — write `git send-pack ...` instead, or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== `...`/git-push, no force: unread prefix
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: ``git --exec-path`/git-push` runs git-push from a folder a command substitution computes, so bendit cannot read what runs — write `git push ...` instead, or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== git-push --mirror
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git push --mirror` / `--delete` / `:<branch>` deletes branches on the remote (--mirror: every remote branch you do not have locally), and other people's commits go with them — push your own branch, and leave deleting remote branches to the human.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: git-push, plain
+exit 0
+(silent)
+
+=== CONTROL: git-send-pack fast-forward
+exit 0
+(silent)
+

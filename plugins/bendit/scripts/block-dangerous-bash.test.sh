@@ -1468,6 +1468,57 @@ run 0 "CONTROL: perl script file, not -e"   'perl tools/push.pl'
 run 2 "FAIL-CLOSED: python3 -c print('git push')" $'python3 -c "print(\'git push\')"'
 
 echo
+echo "ESCAPED, RENAMED AND STDIN-FED PUSH ONE-LINERS (fix round 1)"
+# Review of v0.5.4 T2: each of these got exit 0. Escapes the first cut did not
+# decode, interpreter names its regex did not match, and programs that arrive
+# on a heredoc, a here-string or a pipe instead of -e/-c.
+run 2 "python \\N{LATIN SMALL LETTER U}"     $'python3 -c \'import subprocess as s;s.run(["git","p\\N{LATIN SMALL LETTER U}sh","-f","origin","main"])\''
+run 2 "python \\U00000075"                  $'python3 -c "import subprocess as s;s.run([\'git\',\'p\\U00000075sh\',\'-f\'])"'
+run 2 "node \\u{75}"                        $'node -e "require(\'child_process\').execSync(\'git p\\u{75}sh -f\')"'
+run 2 "ruby \\u{75}"                        $'ruby -e \'system("git p\\u{75}sh -f")\''
+run 2 "perl \\x{75}"                        $'perl -e \'system("git p\\x{75}sh -f")\''
+run 2 "ruby \\u{70 75} (several code points)" $'ruby -e \'system("git \\u{70 75}sh -f")\''
+run 2 "an unknown \\N{...} name refuses"     $'python3 -c "print(\'\\N{NO SUCH CHARACTER NAME}\')"'
+run 2 "python3.13t -c"                      $'python3.13t -c "import os;os.system(\'git push -f\')"'
+run 2 "python3-intel64 -c"                  $'python3-intel64 -c "import os;os.system(\'git push -f\')"'
+run 2 "python3t -c"                         $'python3t -c "import os;os.system(\'git push -f\')"'
+run 2 "perl5.36 -e"                         $'perl5.36 -e \'system("git push -f")\''
+run 2 "ruby3.3 -e"                          $'ruby3.3 -e \'system("git push -f")\''
+run 2 "nodejs-22 -e"                        $'nodejs-22 -e "require(\'child_process\').execSync(\'git push -f\')"'
+run 2 "php8.3 -r"                           $'php8.3 -r \'system("git push -f");\''
+run 2 "pwsh -c"                             "pwsh -c 'git push -f'"
+run 2 "pwsh -Command"                       "pwsh -Command 'git push -f'"
+run 2 "powershell -EncodedCommand refuses"  'powershell -EncodedCommand ZwBpAHQAIABzAHQAYQB0AHUAcwA='
+run 2 "pwsh -ec refuses"                    'pwsh -ec ZwBpAHQAIABzAHQAYQB0AHUAcwA='
+run 2 "expect -c spawn git push"            "expect -c 'spawn git push -f'"
+run 2 "tclsh <<< exec git push"             "tclsh <<< 'exec git push -f'"
+run 2 "echo ... | tclsh"                    "echo 'exec git push -f' | tclsh"
+run 2 "wish <<< exec git push"              "wish <<< 'exec git push -f'"
+run 2 "python3 - <<'EOF' heredoc"           $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run(["git", "push", "-f"])\nEOF'
+run 2 "node <<EOF heredoc"                  $'node <<EOF\nrequire("child_process").execSync("git push -f")\nEOF'
+run 2 "perl <<< here-string"                $'perl <<< \'system("git push -f")\''
+run 0 "CONTROL: python3 heredoc with no push" $'python3 - <<\'EOF\'\nprint(1)\nEOF'
+run 0 "CONTROL: tclsh <<< puts hi"          "tclsh <<< 'puts hi'"
+run 0 "CONTROL: pwsh -c Get-ChildItem"      "pwsh -c 'Get-ChildItem'"
+
+echo
+echo "GIT'S DASHED PROGRAMS: git-push, git-send-pack (fix round 1)"
+# `git push` runs the program git-push; the dashed name (or its full path in
+# git's exec-path) is the same command, and no rule read it.
+run 2 "git-push -f"                         'git-push -f origin a'
+run 2 "git-send-pack -f"                    'git-send-pack -f ../r.git a:b'
+run 2 "/usr/lib/git-core/git-send-pack -f"  '/usr/lib/git-core/git-send-pack -f ../r.git a:b'
+run 2 "CLT git-core/git-send-pack --force"  '/Library/Developer/CommandLineTools/usr/libexec/git-core/git-send-pack --force ../r.git a:b'
+run 2 "/usr/lib/git-core/git-push +ref"     '/usr/lib/git-core/git-push origin +main'
+run 2 "\$(git --exec-path)/git-send-pack -f" '$(git --exec-path)/git-send-pack -f ../r.git a:b'
+run 2 "\"\$(git --exec-path)/git-send-pack\" -f" '"$(git --exec-path)/git-send-pack" -f ../r.git a:b'
+run 2 "\$(...)/git-send-pack, no force: unread prefix" '$(git --exec-path)/git-send-pack ../r.git a:b'
+run 2 "\`...\`/git-push, no force: unread prefix" '`git --exec-path`/git-push origin a'
+run 2 "git-push --mirror"                   'git-push --mirror origin'
+run 0 "CONTROL: git-push, plain"            'git-push origin feat/x'
+run 0 "CONTROL: git-send-pack fast-forward" '/usr/lib/git-core/git-send-pack ../r.git a:b'
+
+echo
 echo "WHAT IT SAYS (snapshot)"
 expect_verify || fail=$((fail+1))
 

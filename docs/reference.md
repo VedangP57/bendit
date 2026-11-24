@@ -311,16 +311,25 @@ It refuses:
   `ALTER TABLE … DROP`, `DELETE` with no `WHERE`;
 - `supabase db push` and `supabase db reset`; `prisma migrate reset` and
   `prisma db push --force-reset`;
-- force pushes (`--force`, `-f`, `+refspec`, `--mirror`, `--delete`, `:branch`);
-- `git send-pack`, the plumbing under push, with `--force`/`-f` (any
-  `--force*` form), a `+refspec`, `--mirror`, a `:ref` delete or `--stdin`
-  (rule `send-pack-force`); a plain fast-forward send-pack is allowed;
+- force pushes (`--force`, `-f`, `+refspec`, `--mirror`, `--delete`, `:branch`),
+  also through git's dashed programs (`git-push`, `/usr/lib/git-core/git-push`);
+- `git send-pack`, the plumbing under push (or `git-send-pack`, by any path),
+  with `--force`/`-f` (any `--force*` form), a `+refspec`, `--mirror`, a
+  `:ref` delete or `--stdin` (rule `send-pack-force`); a plain fast-forward
+  send-pack is allowed. A dashed program run from a folder a command
+  substitution computes (`$(git --exec-path)/git-send-pack`) is refused
+  whatever its options;
 - an interpreter one-liner (`perl -e/-E`, `ruby -e`, `php -r`, `python -c`,
-  `node`/`bun`/`deno -e`, `lua -e`, `Rscript -e`, `osascript -e`) whose text
-  names `git` and `push` or `send-pack`, read with escapes decoded and quotes,
-  joining operators and spaces removed, so `"pu"."sh"` counts (rule
-  `push-in-one-liner`). Fail-closed: `python3 -c "print('git push')"` is
-  refused too;
+  `node`/`bun`/`deno -e`, `lua -e`, `Rscript -e`, `osascript -e`,
+  `expect -c`, `pwsh`/`powershell`, and any version suffix such as
+  `python3.13t` or `perl5.36`), or one fed its program by a heredoc, a
+  here-string or a pipe (`python3 - <<'EOF'`, `tclsh <<< …`), whose text names
+  `git` and `push` or `send-pack`. The text is read with escapes decoded
+  (`\x75`, `\x{75}`, `\u0075`, `\u{75}`, `\U00000075`, `\165`,
+  `\N{LATIN SMALL LETTER U}`) and quotes, joining operators and spaces
+  removed, so `"pu"."sh"` counts (rule `push-in-one-liner`). An escape it
+  cannot decode (an unknown `\N{…}` name) and a PowerShell `-EncodedCommand`
+  are refused outright;
 - a lease push that would discard someone else's commits, in any form
   (`--force-with-lease`, `=<ref>`, `=<ref>:<expect>`, `=<sha>`). The expected
   commit is the explicit one, or else the local remote-tracking ref of the
@@ -425,9 +434,17 @@ argument, so `git commit -m "explain rm -rf"` is allowed.
 **Known gaps** (listed in the guard's header): a command behind a variable, a
 script file (`bash clean.sh`), `ssh host 'rm …'`, brace expansion,
 `busybox`/`parallel`/`flock`/`docker run`, `psql -f drop.sql`, symlinks,
-perl and ruby one-liners that delete files, a push built from text the
-one-liner does not contain (`chr()`, base64, a file it reads), `awk`'s
-`system()`, and forging bendit's own state files. A plain force
+perl and ruby one-liners that delete files, and forging bendit's own state
+files. A one-liner's text is read, not run, so a push still gets through when
+its words are built at run time (`chr()`, `bytes.fromhex`, base64, a reversed
+string, `.replace()`, `'u'*1`), when the one-liner reads a script file
+(`exec(open('p.py').read())`), from `awk`/`gawk`'s `system()`, when the
+refspec is held in a variable (`R=+a:b; git push origin $R`), and behind
+runners the guard does not unwrap (`uv run`, `uvx` and others not listed
+above). Reading text also refuses some harmless commands (fail-closed): any
+one-liner that only mentions both words (`python3 -c "print('git push')"`,
+a JS `arr.push(…)` next to `github`), a script fed a heredoc whose data names
+both, and a perl `\N{3}` regex (read as an unknown `\N{…}` name). A plain force
 push that comes from git config is not detected: `remote.<r>.mirror`, a `+`
 refspec in `remote.<r>.push`, or an alias to `push --force` (given with `-c`,
 set by `git config`, or on disk). Nor is a push in a script or git hook

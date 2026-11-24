@@ -301,8 +301,10 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   by writing a one-line reason. You are always shown that reason.
 - **Your check runs with your permissions.** Once you approve it, the Stop gate
   runs `.claude/verify-harness` unsandboxed. Change it, and it needs approval again.
-- **A code change made only through a shell command may not be noticed**, so
-  the test check may not run. Seen once in 32 checked runs.
+- **Some shell writes are not noticed.** A code change made through a shell
+  command is caught: git says which files changed after the command started.
+  Not caught: files git ignores, files a background command writes after the
+  command returns, and commands that run without the start-time record.
   [Details](docs/reference.md#the-stop-gate-in-detail).
 - **Advice is advice.** Notes and skills can be ignored.
 - **Claude Code only**, on **macOS and Linux**. The installer refuses Windows.

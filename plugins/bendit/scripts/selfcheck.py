@@ -559,6 +559,9 @@ def copy_line():
             f'project scope) -- {reopen}') + note
 
 
+SHELL_EDITS_LINE = 'shell edits: tracked by git (Claude Code reports them only in auto/bypass mode)'
+
+
 def session_report():
     sid = os.environ.get('CLAUDE_CODE_SESSION_ID', '')
     name = marker_name(sid)
@@ -580,6 +583,10 @@ def session_report():
                   'it was opened before bendit was set up, or bendit is not installed for this project')
     print(copy_line())
     print(live_test_line())
+    # Claude Code sends a Bash call's changed files (`bashEditDiff`) only in
+    # auto and bypassPermissions mode, so the Stop gate asks git instead. Said
+    # here so nobody reads the engine's missing list as "shell edits unseen".
+    print(SHELL_EDITS_LINE)
     return rc
 
 

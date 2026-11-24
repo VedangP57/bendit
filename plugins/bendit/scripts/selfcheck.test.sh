@@ -397,6 +397,10 @@ chk "  ...and leaves a marker named after its session_id" \
 win "win-started-here"
 chk "--session, same id as the hook got: exit 0" "$WIN_RC" 0
 has "  ...says live" "window: live" "$WIN_OUT"
+# Claude Code sends a Bash call's changed files only in auto/bypass mode; the
+# Stop gate asks git instead, and --session says so.
+has "  ...says shell edits are tracked by git" \
+    "shell edits: tracked by git (Claude Code reports them only in auto/bypass mode)" "$WIN_OUT"
 win "win-opened-before"
 chk "--session, a window whose hook never ran: exit 1" "$WIN_RC" 1
 has "  ...says not live" "window: not live" "$WIN_OUT"

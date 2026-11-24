@@ -4,6 +4,17 @@ All notable changes. Dates are UTC.
 
 ## [Unreleased]
 
+### Fixed
+- **The Stop gate notices code written by shell commands.** Claude Code reports
+  a Bash call's changed files only in auto and bypass mode, so in every other
+  mode a change written with `cat > file <<'EOF'`, `sed -i`, `tee` or a Python
+  one-liner was never marked and the gate let the turn end with the tests
+  failing. `--mark` now also asks git which files changed after the command
+  started, and marks those. A read-only command, or one with no start-time
+  record, marks nothing. Still not caught: git-ignored files and files a
+  background command writes after it returns. `/bendit:doctor` says shell edits
+  are tracked by git.
+
 ## [0.5.3] - 2026-11-24
 
 A guard for force-pushes that would discard someone else's work, a safer way to

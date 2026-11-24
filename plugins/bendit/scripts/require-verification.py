@@ -537,16 +537,21 @@ def _claimed_by_others(root: Path, sid: str) -> set:
     return out
 
 
-def this_call(placed: list, payload, sid: str) -> list:
-    """Drop the (root, rel, path) entries this Bash call provably did not write."""
+def this_call(placed: list, payload, sid: str, began, vouched: set) -> list:
+    """Drop the (root, rel, path) entries this Bash call provably did not write.
+
+    `began` is the --pre stamp (None: no stamp). `vouched` holds the resolved
+    paths the ENGINE reported; only those may use the command-names-it rule.
+    A path that came from git alone has only the stamp as evidence: `cat
+    src/x.py` names x.py without writing it, and an x.py left dirty earlier
+    would be marked again on every read (trap (a), see git_changed)."""
     ti = payload.get('tool_input')
     cmd = ti.get('command') if isinstance(ti, dict) else None
     cmd = cmd if isinstance(cmd, str) else ''
-    began = _take_stamp(payload)
     others: dict = {}
     kept = []
     for root, rel, path in placed:
-        if Path(path).name in cmd:
+        if Path(path).name in cmd and os.path.realpath(path) in vouched:
             kept.append((root, rel, path))
             continue
         try:
@@ -578,9 +583,12 @@ def mark(raw: str) -> int:
     named = ti.get('file_path') or ti.get('path') or ''
     named = isinstance(named, str) and bool(named)
     sid = session_of(payload)
+    # A Bash call's stamp is read (and spent) once, here: git_changed() and
+    # this_call() both judge against it.
+    began = None if named else _take_stamp(payload)
     # Filter by suffix FIRST: every later step costs a git call, and a command
     # that touched 200 files of which three are code should not pay for 197.
-    paths = [p for p in edited(payload) if wanted(Path(p).parts, p)]
+    paths = [p for p in edited(payload, began) if wanted(Path(p).parts, p)]
     # An Edit/Write/MultiEdit NAMES its file: that is the agent editing, and no
     # amount of git state changes it. Only the shell's changed-file list, which
     # cannot tell an edit from a checkout, is filtered.
@@ -592,9 +600,8 @@ def mark(raw: str) -> int:
         if p:
             placed.append((p[0], p[1], path))
     if placed and not named:
-        placed = this_call(placed, payload, sid)
-    elif not named:
-        _take_stamp(payload)                  # spend it even when nothing is left
+        vouched = {os.path.realpath(p) for p in _engine_files(payload)}
+        placed = this_call(placed, payload, sid, began, vouched)
     by_root: dict = {}
     for root, rel, _path in placed:
         by_root.setdefault(root, []).append(rel)
@@ -607,7 +614,7 @@ def mark(raw: str) -> int:
     return 0
 
 
-def edited(payload) -> list:
+def edited(payload, began=None) -> list:
     """Every file this call changed, whichever tool changed it.
 
     THE GATE WAS BLIND TO THE SHELL. Edit, Write and MultiEdit name their file
@@ -617,10 +624,16 @@ def edited(payload) -> list:
     a usual way for an agent to edit files, so a gate blind to it misses the
     dominant path while looking exactly like a gate that passed.
 
-    The Bash tool reports what it touched: `tool_response.changedFiles`, which
-    the engine's own types describe as being there FOR PostToolUse Bash hooks.
-    It is capped at 200 paths, so a very large command marks the first 200 --
-    partial, and partial is the correct direction for a gate that blocks.
+    For Bash it is the UNION of two lists: what the engine reported
+    (`_engine_files`) and what git says changed since the --pre stamp
+    (`git_changed`). The engine's list alone was not enough: Claude Code sends
+    it only in auto and bypassPermissions mode, so in default, acceptEdits,
+    plan and dontAsk a `cat > src/x.py <<EOF` marked nothing and the Stop gate
+    let a failing change end the turn (release check e-eMfOjr, dontAsk mode).
+    Its own docs also call the list best effort ("can miss a change"), so git
+    is asked even when the engine answered.
+
+    With no stamp (`began` None) git adds nothing -- see git_changed's trap (b).
     """
     ti = payload.get('tool_input')
     if not isinstance(ti, dict):
@@ -628,10 +641,33 @@ def edited(payload) -> list:
     one = ti.get('file_path') or ti.get('path') or ''
     if isinstance(one, str) and one:
         return [one]
+    engine = _engine_files(payload)
+    if began is None:
+        return engine
+    # PostToolUse cannot block, and a git failure must not lose what the engine
+    # did report: on any error, fall back to the engine's list.
+    try:
+        extra = git_changed(_candidate_roots(payload), began)
+    except Exception:
+        return engine
+    have = {os.path.realpath(p) for p in engine}
+    out = list(engine)
+    for p in extra:
+        real = os.path.realpath(str(p))
+        if real not in have:
+            have.add(real)
+            out.append(str(p))
+    return out
+
+
+def _engine_files(payload) -> list:
+    """The changed files the Bash tool itself reported, or [] when it sent none."""
     # The REAL path is tool_response.bashEditDiff.changedFiles -- nested, not
     # top-level, per Claude Code's own type declarations. Reading it one level
     # too high is easy, and a unit test built from the same wrong assumption
     # passes: a fixture that encodes your belief tests your belief.
+    # It is capped at 200 paths, so a very large command marks the first 200 --
+    # partial, and partial is the correct direction for a gate that blocks.
     resp = payload.get('tool_response')
     diff = resp.get('bashEditDiff') if isinstance(resp, dict) else None
     if not isinstance(diff, dict):
@@ -646,6 +682,82 @@ def edited(payload) -> list:
         return [f['filePath'] for f in files
                 if isinstance(f, dict) and isinstance(f.get('filePath'), str)]
     return []
+
+
+def _candidate_roots(payload) -> list:
+    """The repos a Bash call may have written in: the shell's cwd repo, the
+    launch directory's repo, and every repo this session already marked."""
+    starts = []
+    cwd = payload.get('cwd')
+    if isinstance(cwd, str) and cwd:
+        starts.append(Path(cwd))
+    env = os.environ.get('CLAUDE_PROJECT_DIR')
+    if env:
+        starts.append(Path(env))
+    roots = [repo_root(s) for s in starts if s.is_dir()]
+    roots += _index_roots(session_of(payload))
+    out, seen = [], set()
+    for r in roots:
+        if r is None:
+            continue
+        key = os.path.realpath(str(r))
+        if key not in seen and os.path.isdir(key):
+            seen.add(key)
+            out.append(r)
+    return out
+
+
+# GIT SAYS WHAT A BASH CALL WROTE. The engine's changed-file list is absent
+# outside auto and bypassPermissions mode, so the gate asks git directly: every
+# tracked-modified, staged or untracked (not ignored) file under each candidate
+# root, plus every file a commit made since the call began names (a command
+# that writes and commits in one go leaves the tree clean). A file is kept only
+# if its mtime or ctime is at or after the --pre stamp, less STAMP_SLACK -- the
+# same rule this_call() applies, so a file dirty since before the call is not
+# this call's.
+#
+# Two traps, both tested (require-verification.test.sh, THE SHELL WITHOUT A DIFF):
+#   (a) the stamp is the ONLY evidence for these paths. this_call()'s rule
+#       "keep anything whose basename the command names" is not applied to them,
+#       or a read-only `cat src/x.py` would mark an already-dirty x.py again;
+#   (b) with no stamp (no `tool_use_id`, or a hooks.json without --pre) nothing
+#       is added: marking the whole dirty tree on every read would refuse every
+#       turn. That call is unseen unless the engine reported it.
+#
+# Still missed: git-ignored files (the engine's list skips them too), files a
+# background command writes after the call returns, and repos that are not the
+# cwd's, the launch directory's or already marked by this session. Still wrongly
+# kept: another writer's change inside the call's window -- the same leak this_call
+# documents; another session's Edit-tool writes are still dropped by its claims.
+def git_changed(roots: list, began: float) -> list:
+    """Files under `roots` that git reports changed and that were written at or
+    after `began` (less STAMP_SLACK). Missing files are dropped."""
+    floor = began - STAMP_SLACK
+    out, seen = [], set()
+    for root in roots:
+        r = str(root)
+        names = set()
+        dirty = _dirty_in(r)                 # realpaths; None when git cannot say
+        if dirty:
+            names |= dirty
+        log = _git(r, 'log', f'--since=@{int(began)}', '--format=', '--name-only', '-z', 'HEAD')
+        if log is not None and log.returncode == 0:
+            real_root = os.path.realpath(r)
+            names |= {os.path.join(real_root, x.strip('\n'))
+                      for x in log.stdout.split('\0') if x.strip('\n')}
+        for p in sorted(names):
+            if p in seen:
+                continue
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue                     # deleted or renamed away: nothing to verify
+            if os.path.isdir(p):
+                continue                     # a nested repo shows as `dir/`
+            if max(st.st_mtime, st.st_ctime) >= floor:
+                seen.add(p)
+                out.append(Path(p))
+    return out
 
 
 def _place(p: Path):

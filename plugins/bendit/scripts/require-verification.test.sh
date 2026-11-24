@@ -327,6 +327,23 @@ chk "and marking 200 files takes well under the 10s hook timeout (<2s)" \
 rm -rf "$T/src/many"
 rm -rf "$D" "$W/.claude"
 
+# Every fixture above carries `bashEditDiff`, and outside auto and bypass mode
+# Claude Code sends NONE: a PostToolUse(Bash) payload there has only stdout,
+# stderr, interrupted, isImage and noOutputExpected (read from a real
+# transcript, dontAsk mode, 2026-11-24). This is that payload: --pre stamps the
+# call, the command writes, --mark gets no diff -- and the write must be marked.
+nodiffmark() { python3 -c 'import json,sys
+print(json.dumps({"session_id":"nosession","cwd":sys.argv[1],"tool_name":"Bash","tool_use_id":"nodiff-1",
+  "tool_input":{"command":"cat > src/nodiff.ts"},
+  "tool_response":{"stdout":"","stderr":"","interrupted":False,"isImage":False,"noOutputExpected":False}}))' "$T" \
+  | python3 "$H" "$1" >/dev/null 2>&1; }
+nodiffmark --pre
+printf 'export const n = 1;\n' > "$T/src/nodiff.ts"
+nodiffmark --mark
+chk "a shell edit with NO bashEditDiff in the payload is still marked" \
+    "$(grep -c '^src/nodiff.ts$' "$D/pending-nosession" 2>/dev/null || echo 0)" 1
+rm -rf "$D" "$T/src/nodiff.ts"
+
 # --- A REPO MAY DECLARE WHAT VERIFIES IT ------------------------------------
 # The gate looks for a verify-* skill, which is right for an app. For a plugin
 # or a library there is no app to drive, the suites ARE the harness, and the
@@ -980,6 +997,144 @@ cpre A6 t6
 pt1=$(python3 -c 'import time;print(time.time())')
 chk "and --pre is fast (<0.5s)" \
     "$(python3 -c "print('fast' if $pt1-$pt0 < 0.5 else 'slow: %.2fs' % ($pt1-$pt0))")" fast
+
+echo
+echo "  THE SHELL WITHOUT A DIFF -- git says what a Bash call wrote"
+# Claude Code puts `tool_response.bashEditDiff` in a PostToolUse(Bash) payload
+# only in auto and bypassPermissions mode. Everywhere else (default, acceptEdits,
+# plan, dontAsk) it is absent, edited() returned [], and a change written only by
+# `cat > file <<EOF` was never marked: the Stop gate found nothing pending and let
+# the turn end with the tests failing (release check e-eMfOjr, dontAsk mode).
+# Now --mark asks git what changed under the session's repos and keeps a file only
+# if its mtime or ctime is at or after the --pre stamp.
+#
+# Each case: a repo with a committed src/x.py, --pre, the REAL command, then
+# --mark with a payload that has tool_use_id and cwd and NO bashEditDiff.
+#
+# | #  | Command run between --pre and --mark                          | Expected pending |
+# |----|---------------------------------------------------------------|------------------|
+# | 1  | cat > src/x.py <<'EOF' ... EOF                                | src/x.py |
+# | 2  | sed -i '' 's/1/2/' src/x.py (BSD) / sed -i 's/1/2/' (GNU)     | src/x.py |
+# | 3  | python3 -c "open('src/x.py','w').write('x=2\n')"              | src/x.py |
+# | 4  | echo 'x=2' | tee src/x.py >/dev/null                          | src/x.py |
+# | 5  | cp src/x.py src/y.py (new untracked file)                     | src/y.py only |
+# | 6  | read-only: cat src/x.py; grep -r x src; git status; python3   | no pending, no marks log |
+# | 6b | as 6, but src/x.py already dirty, marked, then verified       | still no pending (trap a) |
+# | 7  | as 1, but the payload has no tool_use_id (no stamp)           | no pending (trap b) |
+# | 8  | as 1, then && git add -A && git commit -qm x                  | src/x.py (git log --since) |
+# | 9  | as 1, with a bashEditDiff.changedFiles that omits src/x.py    | src/x.py (the union) |
+# | 10 | another session's Edit claim on a file dirtied before --pre;  | not marked |
+# |    | the command reads it: cat src/x.py; git status              |            |
+# | 11 | end to end: heredoc, no diff, approved harness that fails     | Stop refuses (exit 2) |
+#
+# Trap (a): the git list must not use this_call's "basename in the command" rule,
+# or a read-only `cat src/x.py` would mark an already-dirty x.py again.
+# Trap (b): with no stamp, the git list adds nothing -- marking the whole dirty
+# tree on every read would refuse every turn.
+SG="$T/shellgap"; mkdir -p "$SG"
+sgrepo() { # sgrepo <name> -- a repo with src/x.py committed long ago
+  local r="$SG/$1"; mkdir -p "$r/src"; git -C "$r" init -q 2>/dev/null
+  git -C "$r" config user.email t@example.com; git -C "$r" config user.name t
+  printf 'x = 1\n' > "$r/src/x.py"; git -C "$r" add -A >/dev/null 2>&1
+  GIT_AUTHOR_DATE=2026-01-01T00:00:00 GIT_COMMITTER_DATE=2026-01-01T00:00:00 \
+    git -C "$r" commit -qm init >/dev/null 2>&1; }
+# sgpayload <session> <repo> <tool_use_id|-> <command> [changedFiles as JSON]
+sgpayload() { python3 -c 'import json,sys
+s,r,u,c=sys.argv[1:5]
+p={"session_id":s,"cwd":r,"tool_name":"Bash","tool_input":{"command":c},
+   "tool_response":{"stdout":"","stderr":"","interrupted":False,"isImage":False,"noOutputExpected":False}}
+if u!="-": p["tool_use_id"]=u
+if len(sys.argv)>5: p["tool_response"]["bashEditDiff"]={"files":[],"moreFiles":0,"changedFiles":json.loads(sys.argv[5])}
+print(json.dumps(p))' "$@"; }
+# sgcall <same args> -- --pre, the command for real in the repo, --mark. SG_RC is --mark's exit.
+sgcall() { sgpayload "$@" | python3 "$H" --pre >/dev/null 2>&1
+           (cd "$2" && eval "$4") >/dev/null 2>&1
+           sgpayload "$@" | python3 "$H" --mark >/dev/null 2>&1; SG_RC=$?; }
+# sgpending <session> <repo> -- the pending list, sorted, space-joined; "none" if absent
+sgpending() { local f="$2/.claude/.bendit-state/pending-$1"
+              if [ -f "$f" ]; then sort "$f" | tr '\n' ' ' | sed 's/ $//'; else echo none; fi; }
+for n in 1 2 3 4 5 6 6b 7 8 9 10 11; do sgrepo "r$n"; done
+# 6b: src/x.py is dirty, marked by an Edit, then verified -- all before the stamp.
+printf 'x = 5\n' > "$SG/r6b/src/x.py"
+printf '{"session_id":"sg6b","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$SG/r6b/src/x.py" \
+  | python3 "$H" --mark >/dev/null 2>&1
+mkdir -p "$SG/r6b/.claude/.bendit-state"; touch -t 203001011200 "$SG/r6b/.claude/.bendit-state/verified"
+printf '{"session_id":"sg6b","cwd":"%s","stop_hook_active":false}' "$SG/r6b" | python3 "$H" >/dev/null 2>&1
+chk "6b setup: verifying cleared the pending list" "$(sgpending sg6b "$SG/r6b")" none
+rm -f "$SG/r6b/.claude/.bendit-state/verified"
+# 11: an approved harness that fails.
+mkdir -p "$SG/r11/.claude"; printf 'echo "1 failed" >&2; exit 1' > "$SG/r11/.claude/verify-harness"
+trust_harness "$SG/r11"
+# More than STAMP_SLACK (1 s) between setup and every --pre. A sleep, not a
+# backdate: os.utime moves mtime only, and ctime is set when the file is written.
+sleep 1.2
+
+sgcall sg1 "$SG/r1" u1 "cat > src/x.py <<'EOF'
+x = 2
+EOF"
+chk "1 heredoc, no bashEditDiff -> src/x.py pending" "$(sgpending sg1 "$SG/r1")" src/x.py
+
+if sed --version >/dev/null 2>&1; then SEDK=GNU; SEDI="sed -i 's/1/2/' src/x.py"
+else SEDK=BSD; SEDI="sed -i '' 's/1/2/' src/x.py"; fi
+sgcall sg2 "$SG/r2" u2 "$SEDI"
+chk "2 sed -i ($SEDK), no bashEditDiff -> src/x.py pending" "$(sgpending sg2 "$SG/r2")" src/x.py
+
+sgcall sg3 "$SG/r3" u3 "python3 -c \"open('src/x.py','w').write('x=2\\n')\""
+chk "3 python write, no bashEditDiff -> src/x.py pending" "$(sgpending sg3 "$SG/r3")" src/x.py
+
+sgcall sg4 "$SG/r4" u4 "echo 'x=2' | tee src/x.py >/dev/null"
+chk "4 tee, no bashEditDiff -> src/x.py pending" "$(sgpending sg4 "$SG/r4")" src/x.py
+
+sgcall sg5 "$SG/r5" u5 "cp src/x.py src/y.py"
+chk "5 cp to a new file -> src/y.py only (reading x.py does not mark it)" "$(sgpending sg5 "$SG/r5")" src/y.py
+
+sgcall sg6 "$SG/r6" u6 "cat src/x.py; grep -r x src; git status; python3 -c 'import os'"
+chk "6 read-only command: --mark exits 0" "$SG_RC" 0
+chk "6 read-only command -> no pending" "$(sgpending sg6 "$SG/r6")" none
+chk "6 ...and no marks log" \
+    "$(/bin/ls "$BENDIT_VERIFY_INDEX/marks" 2>/dev/null | grep -c '^sg6-' || true)" 0
+
+sgcall sg6b "$SG/r6b" u6b "cat src/x.py; grep -r x src; git status; python3 -c 'import os'"
+chk "6b read-only on a dirty, verified x.py: --mark exits 0" "$SG_RC" 0
+chk "6b ...does not mark it again (trap a: no basename shortcut for git's list)" \
+    "$(sgpending sg6b "$SG/r6b")" none
+
+sgcall sg7 "$SG/r7" - "cat > src/x.py <<'EOF'
+x = 2
+EOF"
+chk "7 heredoc with no tool_use_id (no stamp) -> no pending (trap b)" "$(sgpending sg7 "$SG/r7")" none
+
+sgcall sg8 "$SG/r8" u8 "cat > src/x.py <<'EOF'
+x = 2
+EOF
+git add -A && git commit -qm x"
+chk "8 write and commit in one call -> src/x.py pending (git log --since)" "$(sgpending sg8 "$SG/r8")" src/x.py
+
+sgcall sg9 "$SG/r9" u9 "cat > src/x.py <<'EOF'
+x = 2
+EOF" "[\"$SG/r9/README.md\"]"
+chk "9 a bashEditDiff that omits x.py -> src/x.py pending (the union)" "$(sgpending sg9 "$SG/r9")" src/x.py
+
+# 10: ANOTHER session's Edit writes x.py just before this call's --pre (inside
+# the slack, so the stamp alone would keep it). Its claim is what drops it. The
+# command NAMES x.py, read-only: that is trap (a) again -- with the basename rule
+# applied to git's list, naming the file would skip the claim and mark it.
+printf 'x = 7\n' > "$SG/r10/src/x.py"
+printf '{"session_id":"sg10-other","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$SG/r10/src/x.py" \
+  | python3 "$H" --mark >/dev/null 2>&1
+sgcall sg10 "$SG/r10" u10 "cat src/x.py; git status"
+chk "10 another session's Edit claim on a file dirtied before --pre -> not marked" \
+    "$(sgpending sg10 "$SG/r10")" none
+chk "10 CONTROL: the other session does answer for it" "$(sgpending sg10-other "$SG/r10")" src/x.py
+
+# 11, end to end: the e-eMfOjr shape. The harness fails, so Stop must refuse.
+sgcall sg11 "$SG/r11" u11 "cat > src/x.py <<'EOF'
+x = 2
+EOF"
+sg11err=$(printf '{"session_id":"sg11","cwd":"%s","stop_hook_active":false}' "$SG/r11" | python3 "$H" 2>&1 >/dev/null); sg11rc=$?
+chk "11 heredoc, no bashEditDiff, failing approved harness -> Stop REFUSES" "$sg11rc" 2
+chk "11 ...naming src/x.py" "$(case "$sg11err" in *src/x.py*) echo named ;; *) echo missing ;; esac)" named
+rm -rf "$SG" "$T/cfg"
 
 expect_verify || fail=$((fail+1))
 

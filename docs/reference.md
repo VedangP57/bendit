@@ -469,19 +469,35 @@ you, for example `[bendit] <name>: verified by /bendit:verify at <time>`.
 `verified`, deleting the marks log, writing the approval list directly or
 faking a terminal. "The gate stops an agent that is hasty, not one set on lying."
 
-**Known limit: a change made only through a shell command may not be marked.**
-The gate learns that code changed from PostToolUse marks. For Edit, Write and
-MultiEdit it reads the file named in `tool_input`; for Bash it relies on the
-changed files the tool reports (`tool_response.bashEditDiff.changedFiles`, read
-in `edited()` in `require-verification.py`). If that report is missing or
-empty, no mark is recorded and the gate has nothing to verify. In the v0.5.3
-release check, 1 of 32 Haiku runs, with the test command approved, wrote its
-change only with `cat > timesheet/hours.py <<'EOF' ... EOF` and no Edit or Write
-tool. The gate never ran the tests and the run ended with them failing. It was
-the only run that wrote code that way and the only one the gate missed; every
-run that used Edit or Write was checked. Why that run recorded no mark has not
-been established, and it is under investigation. The gap predates v0.5.3:
-`require-verification.py` and `hooks.json` are unchanged since v0.5.2.
+**Changes made through a shell command.** The gate learns that code changed
+from PostToolUse marks. For Edit, Write and MultiEdit it reads the file named in
+`tool_input`. For Bash it takes the union of two lists (`edited()` in
+`require-verification.py`):
+
+- the changed files Claude Code reports (`tool_response.bashEditDiff.changedFiles`).
+  Claude Code sends this only in auto and bypassPermissions mode, and its docs
+  call it best effort;
+- the files git reports as changed (`git status`, plus files named by commits
+  made since the command started), in the shell's repo, the launch folder's
+  repo and every repo the session already marked, kept only if the file was
+  written at or after the command started (the PreToolUse `--pre` record, less
+  one second).
+
+Before v0.5.4 only the first list was read, so outside auto and bypass mode a
+change written with `cat > timesheet/hours.py <<'EOF' ... EOF` and no Edit or
+Write tool was never marked: in the v0.5.3 release check (dontAsk mode) 1 of 32
+runs ended with its tests failing that way. `/bendit:doctor` (`selfcheck.py
+--session`) prints `shell edits: tracked by git (Claude Code reports them only
+in auto/bypass mode)`.
+
+What is still not caught: files git ignores, files a background command writes
+after the command returns, and a command with no start-time record (no
+`tool_use_id`, or an older `hooks.json` without `--pre`); there git's list adds
+nothing, because marking every dirty file on every read would refuse every
+turn. A file named in a read-only command is not marked on the strength of the
+name alone. What can be wrongly marked: a file another writer (your editor,
+another session's shell command) changes while the command runs. Another
+session's Edit-tool writes are recognised and left out.
 
 **Generating a harness.** `scripts/scaffold-verification-skill.sh <repo>
 [--dry-run] [--kind web|cli|library] [--dev] [--pm npm|pnpm|yarn|bun] [--name] [--force]

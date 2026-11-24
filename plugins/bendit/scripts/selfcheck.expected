@@ -129,6 +129,7 @@ exit 0
 window: live -- bendit's hooks started in this Claude window (session win-snap)
 copy: installer copy (bendit <version>, loaded from <kit>, not from Claude's plugin folder) -- this window is not running the bendit installed for this project; close Claude and open it again to run that one
 live test: run -- nothing here is named bendit-probe, so the test push cannot reach anything
+shell edits: tracked by git (Claude Code reports them only in auto/bypass mode)
 
 === --session, a window opened before bendit was set up
 exit 1
@@ -136,6 +137,7 @@ exit 1
 window: not live -- bendit's hooks did not start in this Claude window (session win-before): it was opened before bendit was set up, or bendit is not installed for this project
 copy: installer copy (bendit <version>, loaded from <kit>, not from Claude's plugin folder) -- this window is not running the bendit installed for this project; close Claude and open it again to run that one
 live test: run -- nothing here is named bendit-probe, so the test push cannot reach anything
+shell edits: tracked by git (Claude Code reports them only in auto/bypass mode)
 
 === --session, no session id from Claude Code
 exit 3
@@ -143,4 +145,5 @@ exit 3
 window: unknown -- Claude Code did not say which window this is (CLAUDE_CODE_SESSION_ID is not set), so the marker cannot be looked up
 copy: installer copy (bendit <version>, loaded from <kit>, not from Claude's plugin folder) -- this window is not running the bendit installed for this project; close Claude and open it again to run that one
 live test: run -- nothing here is named bendit-probe, so the test push cannot reach anything
+shell edits: tracked by git (Claude Code reports them only in auto/bypass mode)
 

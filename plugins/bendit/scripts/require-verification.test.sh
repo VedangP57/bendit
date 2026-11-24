@@ -1133,7 +1133,7 @@ x = 2
 EOF"
 sg11err=$(printf '{"session_id":"sg11","cwd":"%s","stop_hook_active":false}' "$SG/r11" | python3 "$H" 2>&1 >/dev/null); sg11rc=$?
 chk "11 heredoc, no bashEditDiff, failing approved harness -> Stop REFUSES" "$sg11rc" 2
-chk "11 ...naming src/x.py" "$(case "$sg11err" in *src/x.py*) echo named ;; *) echo missing ;; esac)" named
+chk "11 ...naming src/x.py" "$(printf '%s' "$sg11err" | grep -q 'src/x.py' && echo named || echo missing)" named
 rm -rf "$SG" "$T/cfg"
 
 expect_verify || fail=$((fail+1))

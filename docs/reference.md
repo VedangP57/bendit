@@ -490,13 +490,26 @@ runs ended with its tests failing that way. `/bendit:doctor` (`selfcheck.py
 --session`) prints `shell edits: tracked by git (Claude Code reports them only
 in auto/bypass mode)`.
 
-What is still not caught: files git ignores, files a background command writes
-after the command returns, and a command with no start-time record (no
-`tool_use_id`, or an older `hooks.json` without `--pre`); there git's list adds
-nothing, because marking every dirty file on every read would refuse every
-turn. A file named in a read-only command is not marked on the strength of the
-name alone. What can be wrongly marked: a file another writer (your editor,
-another session's shell command) changes while the command runs. Another
+A tracked file the command deleted (`rm`, `git rm`) counts when the folder it
+was in changed after the command started. File names that are not UTF-8 are
+read as names, not errors. If git cannot answer in a repo, that repo is
+treated as changed (fail closed): the gate asks for verification there once,
+and the pending list says git could not list what changed. Each repo is read on
+its own, so a failure in one does not hide the others.
+
+What is still not caught: files git ignores; files a background command writes
+after the command returns; a second repo the command reaches with `cd` while the
+payload's cwd stays in the first (only the cwd's repo, the launch folder's repo
+and repos the session already marked are read); and a command with no
+start-time record (no `tool_use_id`, or an older `hooks.json` without `--pre`).
+There git's list adds nothing, because marking every dirty file on every read
+would refuse every turn. A file named in a read-only command is not marked on
+the strength of the name alone.
+
+What can be marked when it should not: a file another writer (your editor,
+another session's shell command) changes while the command runs, and an
+already-changed file the command only `touch`es or rewrites with identical
+content. The cost is one more run of the check, never a wrong pass. Another
 session's Edit-tool writes are recognised and left out.
 
 **Generating a harness.** `scripts/scaffold-verification-skill.sh <repo>

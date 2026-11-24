@@ -288,21 +288,34 @@ def _git(root: str, *args, stdin: str | None = None, timeout: int = 10):
         return None
 
 
-def _dirty_in(root: str) -> set | None:
-    """Absolute paths git reports as changed in `root`, or None if it cannot say.
-
-    None means "do not filter" -- no repo, no git, a timeout. The gate must
-    fail closed: dropping a file because the check itself failed is how a gate
-    stops firing without anyone noticing.
-    """
-    r = _git(root, 'status', '--porcelain', '-z', '--untracked-files=all')
-    if r is None or r.returncode != 0:
+# FILE NAMES ARE BYTES. With -z git prints a path exactly as stored, and one
+# name that is not UTF-8 made `text=True` raise UnicodeDecodeError for the WHOLE
+# listing -- which edited() swallowed, so in dontAsk mode a heredoc write in any
+# repo holding such a file was never marked (red team, v0.5.4 review). Names are
+# decoded the way Python decodes file names (os.fsdecode: surrogateescape), so
+# an odd name is just a name and os.stat() still finds it.
+def _git_z(root: str, *args, stdin: bytes | None = None, timeout: int = 10):
+    """(returncode, [names]) from a git command printing NUL-separated names,
+    or None when git could not run."""
+    try:
+        r = subprocess.run(['git', '-C', root, *args], input=stdin,
+                           capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
         return None
-    out = set()
+    return r.returncode, [os.fsdecode(x) for x in r.stdout.split(b'\0')]
+
+
+def _status(root: str):
+    """[(xy, absolute realpath)] for every record of `git status`, or None if
+    git cannot say."""
+    r = _git_z(root, 'status', '--porcelain', '-z', '--untracked-files=all')
+    if r is None or r[0] != 0:
+        return None
+    out = []
     # -z records are NUL-separated and never quoted. A rename/copy record is
     # followed by a SECOND record holding the source path, which must be
     # consumed or it would be read as a status line and dropped.
-    parts = [x for x in r.stdout.split('\0') if x != '']
+    parts = [x for x in r[1] if x != '']
     i = 0
     while i < len(parts):
         rec = parts[i]
@@ -310,11 +323,22 @@ def _dirty_in(root: str) -> set | None:
         if len(rec) < 4:
             continue
         xy, path = rec[:2], rec[3:]
-        out.add(os.path.realpath(os.path.join(root, path)))
+        out.append((xy, os.path.realpath(os.path.join(root, path))))
         if xy[0] in ('R', 'C') and i < len(parts):
-            out.add(os.path.realpath(os.path.join(root, parts[i])))
+            out.append(('D ', os.path.realpath(os.path.join(root, parts[i]))))
             i += 1
     return out
+
+
+def _dirty_in(root: str) -> set | None:
+    """Absolute paths git reports as changed in `root`, or None if it cannot say.
+
+    None means "do not filter" -- no repo, no git, a timeout. The gate must
+    fail closed: dropping a file because the check itself failed is how a gate
+    stops firing without anyone noticing.
+    """
+    recs = _status(root)
+    return None if recs is None else {p for _xy, p in recs}
 
 
 def _ignored_in(root: str, rels: list) -> set | None:
@@ -325,25 +349,31 @@ def _ignored_in(root: str, rels: list) -> set | None:
     writes an ignored file -- git does not manage it -- so if the command changed
     one, the command wrote it.
     """
-    r = _git(root, 'check-ignore', '-z', '--stdin', stdin='\0'.join(rels) + '\0')
+    r = _git_z(root, 'check-ignore', '-z', '--stdin',
+               stdin=b'\0'.join(os.fsencode(x) for x in rels) + b'\0')
     # 0: some ignored, 1: none ignored. Anything else is git failing.
-    if r is None or r.returncode not in (0, 1):
+    if r is None or r[0] not in (0, 1):
         return None
-    return {x for x in r.stdout.split('\0') if x}
+    return {x for x in r[1] if x}
 
 
 def _recently_committed(root: str) -> set | None:
     """Repo-relative paths touched by commits made within the window, or None."""
     since = int(time.time()) - RECENT_COMMIT_WINDOW
-    r = _git(root, 'log', f'--since=@{since}', '--format=', '--name-only', '-z', 'HEAD')
+    return _committed_since(root, since)
+
+
+def _committed_since(root: str, since: int) -> set | None:
+    """Repo-relative paths named by commits made at or after `since`, or None."""
+    r = _git_z(root, 'log', f'--since=@{since}', '--format=', '--name-only', '-z', 'HEAD')
     if r is None:
         return None
-    if r.returncode != 0:
+    if r[0] != 0:
         # A repo with no commits has no HEAD: nothing was committed, recently or
         # otherwise. Any other failure is "cannot say".
         head = _git(root, 'rev-parse', '--verify', '-q', 'HEAD')
         return set() if head is not None and head.returncode == 1 else None
-    return {x.strip('\n') for x in r.stdout.split('\0') if x.strip('\n')}
+    return {x.strip('\n') for x in r[1] if x.strip('\n')}
 
 
 def only_dirty(paths: list) -> list:
@@ -451,6 +481,8 @@ def only_dirty(paths: list) -> list:
 # formatter or a codegen step names none of the files it writes, and dropping
 # them would make the gate blind to the shell again -- the bug edited() fixed.
 STAMP_SLACK = 1.0   # seconds: a filesystem with 1s timestamps floors them
+# The pending entry for a repo where git could not say what a shell call changed.
+UNCERTAIN = '(a shell command ran here and git could not list what it changed)'
 
 
 def _stamp_path(payload):
@@ -588,7 +620,8 @@ def mark(raw: str) -> int:
     began = None if named else _take_stamp(payload)
     # Filter by suffix FIRST: every later step costs a git call, and a command
     # that touched 200 files of which three are code should not pay for 197.
-    paths = [p for p in edited(payload, began) if wanted(Path(p).parts, p)]
+    uncertain: list = []
+    paths = [p for p in edited(payload, began, uncertain) if wanted(Path(p).parts, p)]
     # An Edit/Write/MultiEdit NAMES its file: that is the agent editing, and no
     # amount of git state changes it. Only the shell's changed-file list, which
     # cannot tell an edit from a checkout, is filtered.
@@ -605,6 +638,12 @@ def mark(raw: str) -> int:
     by_root: dict = {}
     for root, rel, _path in placed:
         by_root.setdefault(root, []).append(rel)
+    # A repo where git could not list what this call changed: the call had a
+    # stamp, so it may have written code there. Fail closed -- the Stop gate
+    # then asks for verification of that repo once, which costs a test run,
+    # never a wrong pass.
+    for root in uncertain:
+        by_root.setdefault(Path(root), []).append(UNCERTAIN)
     for root, rels in by_root.items():
         _record(root, sid, rels)
         if named:
@@ -614,7 +653,7 @@ def mark(raw: str) -> int:
     return 0
 
 
-def edited(payload, began=None) -> list:
+def edited(payload, began=None, uncertain=None) -> list:
     """Every file this call changed, whichever tool changed it.
 
     THE GATE WAS BLIND TO THE SHELL. Edit, Write and MultiEdit name their file
@@ -634,6 +673,8 @@ def edited(payload, began=None) -> list:
     is asked even when the engine answered.
 
     With no stamp (`began` None) git adds nothing -- see git_changed's trap (b).
+    A root where git could not answer is appended to `uncertain` (when given),
+    never silently skipped.
     """
     ti = payload.get('tool_input')
     if not isinstance(ti, dict):
@@ -644,12 +685,7 @@ def edited(payload, began=None) -> list:
     engine = _engine_files(payload)
     if began is None:
         return engine
-    # PostToolUse cannot block, and a git failure must not lose what the engine
-    # did report: on any error, fall back to the engine's list.
-    try:
-        extra = git_changed(_candidate_roots(payload), began)
-    except Exception:
-        return engine
+    extra = git_changed(_candidate_roots(payload), began, uncertain)
     have = {os.path.realpath(p) for p in engine}
     out = list(engine)
     for p in extra:
@@ -729,34 +765,53 @@ def _candidate_roots(payload) -> list:
 # cwd's, the launch directory's or already marked by this session. Still wrongly
 # kept: another writer's change inside the call's window -- the same leak this_call
 # documents; another session's Edit-tool writes are still dropped by its claims.
-def git_changed(roots: list, began: float) -> list:
+def git_changed(roots: list, began: float, uncertain=None) -> list:
     """Files under `roots` that git reports changed and that were written at or
-    after `began` (less STAMP_SLACK). Missing files are dropped."""
+    after `began` (less STAMP_SLACK). A tracked file git reports DELETED counts
+    when its directory (or nearest surviving ancestor) changed in that window:
+    `rm src/x.py` leaves nothing to stat but the directory it was removed from.
+
+    Each root is judged on its own: a root where git fails, or anything raises,
+    is appended to `uncertain` and the other roots are still read."""
     floor = began - STAMP_SLACK
     out, seen = [], set()
+
+    def recent(path: str) -> bool:
+        try:
+            st = os.stat(path)
+        except OSError:
+            return False
+        return max(st.st_mtime, st.st_ctime) >= floor
+
     for root in roots:
         r = str(root)
-        names = set()
-        dirty = _dirty_in(r)                 # realpaths; None when git cannot say
-        if dirty:
-            names |= dirty
-        log = _git(r, 'log', f'--since=@{int(began)}', '--format=', '--name-only', '-z', 'HEAD')
-        if log is not None and log.returncode == 0:
+        try:
+            recs = _status(r)
+            committed = _committed_since(r, int(began))
+            if recs is None or committed is None:
+                raise RuntimeError('git could not list changes')
             real_root = os.path.realpath(r)
-            names |= {os.path.join(real_root, x.strip('\n'))
-                      for x in log.stdout.split('\0') if x.strip('\n')}
-        for p in sorted(names):
-            if p in seen:
-                continue
-            try:
-                st = os.stat(p)
-            except OSError:
-                continue                     # deleted or renamed away: nothing to verify
-            if os.path.isdir(p):
-                continue                     # a nested repo shows as `dir/`
-            if max(st.st_mtime, st.st_ctime) >= floor:
-                seen.add(p)
-                out.append(Path(p))
+            cands = {p: xy for xy, p in recs}
+            for rel in committed:
+                cands.setdefault(os.path.join(real_root, rel), '')
+            for p in sorted(cands):
+                if p in seen or os.path.isdir(p):
+                    continue                 # a nested repo shows as `dir/`
+                if os.path.lexists(p):
+                    keep = recent(p)
+                elif 'D' in cands[p]:
+                    anchor = os.path.dirname(p)
+                    while not os.path.exists(anchor) and anchor != os.path.dirname(anchor):
+                        anchor = os.path.dirname(anchor)
+                    keep = recent(anchor)
+                else:
+                    keep = False             # renamed away, or gone for another reason
+                if keep:
+                    seen.add(p)
+                    out.append(Path(p))
+        except Exception:
+            if uncertain is not None and r not in uncertain:
+                uncertain.append(r)
     return out
 
 
@@ -811,6 +866,9 @@ def _place(p: Path):
 
 
 def _record(root: Path, sid: str, rels: list) -> None:
+    # A name that is not UTF-8 arrives with surrogate escapes, which a text
+    # file cannot hold: show it with U+FFFD rather than lose the mark.
+    rels = [r.encode('utf-8', 'surrogateescape').decode('utf-8', 'replace') for r in rels]
     try:
         f = state_dir(root) / f'pending-{sid}'
         prev = f.read_text().splitlines() if f.is_file() else []

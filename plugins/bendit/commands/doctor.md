@@ -40,6 +40,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/installed-versions.py" --root .
    (`not live (can't write <folder>)` means the start-up check could not leave
    its marker there). Its `live test:` line says whether the live test below is
    safe to run here: `run`, or `skip` with why.
+   Its `shell edits:` line is information, not a failure: the end-of-turn check
+   finds code changed by shell commands through git, because Claude Code lists
+   those changes itself only in auto and bypass mode.
    The three checks above run the hook scripts by hand; only this one, and the
    live test below, are about the window the person is typing in. It finds
    the marker bendit's start-up check leaves, named after this window's

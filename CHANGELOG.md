@@ -10,10 +10,11 @@ All notable changes. Dates are UTC.
   mode a change written with `cat > file <<'EOF'`, `sed -i`, `tee` or a Python
   one-liner was never marked and the gate let the turn end with the tests
   failing. `--mark` now also asks git which files changed after the command
-  started, and marks those. A read-only command, or one with no start-time
-  record, marks nothing. Still not caught: git-ignored files and files a
-  background command writes after it returns. `/bendit:doctor` says shell edits
-  are tracked by git.
+  started, and marks those, deletions included. A read-only command, or one
+  with no start-time record, marks nothing. If git cannot answer in a repo, that
+  repo is treated as changed. Still not caught: git-ignored files, files a
+  background command writes after it returns, and a second repo reached by `cd`.
+  `/bendit:doctor` says shell edits are tracked by git.
 
 ## [0.5.3] - 2026-11-24
 

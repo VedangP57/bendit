@@ -1026,6 +1026,11 @@ echo "  THE SHELL WITHOUT A DIFF -- git says what a Bash call wrote"
 # | 10 | another session's Edit claim on a file dirtied before --pre;  | not marked |
 # |    | the command reads it: cat src/x.py; git status              |            |
 # | 11 | end to end: heredoc, no diff, approved harness that fails     | Stop refuses (exit 2) |
+# | 12 | heredoc, with a non-UTF-8 file name in the index              | src/x.py |
+# | 13 | git status fails in one root (fake git), heredoc in each root | other root read; failing root recorded; Stop exit 2 |
+# | 14 | rm src/x.py                                                   | src/x.py |
+# | 15 | rm src/x.py BEFORE --pre, then git status                     | no pending |
+# | 16 | git rm -q src/x.py                                            | src/x.py |
 #
 # Trap (a): the git list must not use this_call's "basename in the command" rule,
 # or a read-only `cat src/x.py` would mark an already-dirty x.py again.
@@ -1053,7 +1058,17 @@ sgcall() { sgpayload "$@" | python3 "$H" --pre >/dev/null 2>&1
 # sgpending <session> <repo> -- the pending list, sorted, space-joined; "none" if absent
 sgpending() { local f="$2/.claude/.bendit-state/pending-$1"
               if [ -f "$f" ]; then sort "$f" | tr '\n' ' ' | sed 's/ $//'; else echo none; fi; }
-for n in 1 2 3 4 5 6 6b 7 8 9 10 11; do sgrepo "r$n"; done
+for n in 1 2 3 4 5 6 6b 7 8 9 10 11 12 13 13b 14 15 16; do sgrepo "r$n"; done
+# 12: a file name that is not UTF-8, in the index only (APFS refuses to create
+# one on disk). `git status -z` prints its raw bytes.
+( cd "$SG/r12" && blob=$(printf 'z = 1\n' | git hash-object -w --stdin) \
+  && git update-index --add --cacheinfo "100644,$blob,src/$(printf '\377').py" )
+# 13: a fake git that fails `status` in r13 only; every other call is real git.
+SGSHIM="$SG/shim"; mkdir -p "$SGSHIM"
+printf '#!/bin/sh\ncase " $* " in *"/shellgap/r13 "*status*) exit 128 ;; esac\nexec "%s" "$@"\n' \
+  "$(command -v git)" > "$SGSHIM/git"; chmod +x "$SGSHIM/git"
+# 15: a deletion made BEFORE the call's --pre.
+rm "$SG/r15/src/x.py"
 # 6b: src/x.py is dirty, marked by an Edit, then verified -- all before the stamp.
 printf 'x = 5\n' > "$SG/r6b/src/x.py"
 printf '{"session_id":"sg6b","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$SG/r6b/src/x.py" \
@@ -1134,6 +1149,42 @@ EOF"
 sg11err=$(printf '{"session_id":"sg11","cwd":"%s","stop_hook_active":false}' "$SG/r11" | python3 "$H" 2>&1 >/dev/null); sg11rc=$?
 chk "11 heredoc, no bashEditDiff, failing approved harness -> Stop REFUSES" "$sg11rc" 2
 chk "11 ...naming src/x.py" "$(printf '%s' "$sg11err" | grep -q 'src/x.py' && echo named || echo missing)" named
+
+# 12: one non-UTF-8 name in `git status` made the whole listing raise, edited()
+# swallowed it, and the heredoc below was never marked.
+sgcall sg12 "$SG/r12" u12 "cat > src/x.py <<'EOF'
+x = 2
+EOF"
+chk "12 a non-UTF-8 file name in the index does not hide a heredoc write" "$(sgpending sg12 "$SG/r12")" src/x.py
+
+# 13: git fails in one root. The other root is still read, and the failing one is
+# recorded as changed (fail closed), so Stop cannot pass on git's silence.
+PATH="$SGSHIM:$PATH" CLAUDE_PROJECT_DIR="$SG/r13b" sgcall sg13 "$SG/r13" u13 "cat > ../r13b/src/x.py <<'EOF'
+x = 2
+EOF
+cat > src/x.py <<'EOF'
+x = 2
+EOF"
+chk "13 CONTROL: the fake git really fails status in r13" \
+    "$(PATH="$SGSHIM:$PATH" git -C "$(cd "$SG/r13" && pwd -P)" status >/dev/null 2>&1; echo $?)" 128
+chk "13 a root where git works is still read when another root's git fails" "$(sgpending sg13 "$SG/r13b")" src/x.py
+chk "13 the root where git failed is recorded as changed, not skipped" \
+    "$(grep -c 'git could not list' "$SG/r13/.claude/.bendit-state/pending-sg13" 2>/dev/null || echo 0)" 1
+# A session whose ONLY repo is the one where git fails: nothing else can block.
+PATH="$SGSHIM:$PATH" sgcall sg13c "$SG/r13" u13c "cat > src/x.py <<'EOF'
+x = 3
+EOF"
+chk "13 git failing in the only repo: Stop does not pass" \
+    "$(printf '{"session_id":"sg13c","cwd":"%s","stop_hook_active":false}' "$SG/r13" | PATH="$SGSHIM:$PATH" python3 "$H" >/dev/null 2>&1; echo $?)" 2
+
+# 14-16: deletions. A deleted file has nothing to stat; the directory it was
+# removed from does.
+sgcall sg14 "$SG/r14" u14 "rm src/x.py"
+chk "14 rm of a tracked code file -> src/x.py pending" "$(sgpending sg14 "$SG/r14")" src/x.py
+sgcall sg15 "$SG/r15" u15 "git status"
+chk "15 a deletion made before --pre is not this call's -> no pending" "$(sgpending sg15 "$SG/r15")" none
+sgcall sg16 "$SG/r16" u16 "git rm -q src/x.py"
+chk "16 git rm of a tracked code file -> src/x.py pending" "$(sgpending sg16 "$SG/r16")" src/x.py
 rm -rf "$SG" "$T/cfg"
 
 expect_verify || fail=$((fail+1))

@@ -312,6 +312,15 @@ It refuses:
 - `supabase db push` and `supabase db reset`; `prisma migrate reset` and
   `prisma db push --force-reset`;
 - force pushes (`--force`, `-f`, `+refspec`, `--mirror`, `--delete`, `:branch`);
+- `git send-pack`, the plumbing under push, with `--force`/`-f` (any
+  `--force*` form), a `+refspec`, `--mirror`, a `:ref` delete or `--stdin`
+  (rule `send-pack-force`); a plain fast-forward send-pack is allowed;
+- an interpreter one-liner (`perl -e/-E`, `ruby -e`, `php -r`, `python -c`,
+  `node`/`bun`/`deno -e`, `lua -e`, `Rscript -e`, `osascript -e`) whose text
+  names `git` and `push` or `send-pack`, read with escapes decoded and quotes,
+  joining operators and spaces removed, so `"pu"."sh"` counts (rule
+  `push-in-one-liner`). Fail-closed: `python3 -c "print('git push')"` is
+  refused too;
 - a lease push that would discard someone else's commits, in any form
   (`--force-with-lease`, `=<ref>`, `=<ref>:<expect>`, `=<sha>`). The expected
   commit is the explicit one, or else the local remote-tracking ref of the
@@ -416,7 +425,9 @@ argument, so `git commit -m "explain rm -rf"` is allowed.
 **Known gaps** (listed in the guard's header): a command behind a variable, a
 script file (`bash clean.sh`), `ssh host 'rm …'`, brace expansion,
 `busybox`/`parallel`/`flock`/`docker run`, `psql -f drop.sql`, symlinks,
-perl and ruby one-liners, and forging bendit's own state files. A plain force
+perl and ruby one-liners that delete files, a push built from text the
+one-liner does not contain (`chr()`, base64, a file it reads), `awk`'s
+`system()`, and forging bendit's own state files. A plain force
 push that comes from git config is not detected: `remote.<r>.mirror`, a `+`
 refspec in `remote.<r>.push`, or an alias to `push --force` (given with `-c`,
 set by `git config`, or on disk). Nor is a push in a script or git hook

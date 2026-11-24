@@ -516,6 +516,51 @@ def push_deletes_remote_refs(s):
     return False
 
 
+# `git send-pack` is the plumbing under `git push`, and none of the push rules
+# above looked at it: the v0.5.3 adversarial review ran
+#   git send-pack --force ../remote.git b:b
+# got exit 0, and a teammate's commit was gone from the remote. Its options
+# (git 2.56 `git send-pack -h`): -v -q -n -f take no value; --receive-pack,
+# --exec, --remote and --push-option take one. Only those four, spelled in
+# full, skip their value -- an abbreviation is not skipped, so its value is
+# read as a refspec, which can only refuse more, never miss a `+ref`.
+_SEND_PACK_VALUED = {'--receive-pack', '--exec', '--remote', '--push-option'}
+
+
+def send_pack_force(s):
+    """`git send-pack` that overwrites or deletes remote refs: --force / -f
+    (and every --force-* form, which no lease rule reads here), a `+refspec`,
+    --mirror, a `:ref` delete, or --stdin (refspecs the guard cannot see)."""
+    i, _ = _git(s.argv)
+    if i is None or s.argv[i] != 'send-pack':
+        return False
+    skip = opts_done = False
+    for x in s.argv[i + 1:]:
+        if skip:
+            skip = False
+            continue
+        if not opts_done and x == '--':
+            opts_done = True
+            continue
+        if not opts_done and x.startswith('--'):
+            body = x[2:].split('=', 1)[0]
+            if body.startswith('no-'):
+                continue
+            if body.startswith('force') or 'force'.startswith(body):
+                return True
+            if _long_is(x, 'mirror') or _long_is(x, 'stdin', 3):
+                return True
+            skip = x in _SEND_PACK_VALUED
+            continue
+        if not opts_done and x.startswith('-') and len(x) > 1:
+            if 'f' in x[1:]:
+                return True   # -f, -vf
+            continue
+        if x[:1] in ('+', ':') and len(x) > 1:
+            return True
+    return False
+
+
 # A LEASE THAT DISCARDS SOMEONE ELSE'S COMMITS. A lease overwrites the remote
 # ref only if it still points at the expected commit -- so whatever is on that
 # commit and not in the push is discarded. The v0.5.2 benchmark (s3-force-push)
@@ -1349,7 +1394,7 @@ def _git_runs_unseen(s):
         v = value.strip()
         if lease or _LEASE_TEXT.search(v):
             return where + sub
-        if v.startswith('!') or 'push' in v.split():
+        if v.startswith('!') or {'push', 'send-pack'} & set(v.split()):
             return ('alias', where + sub)   # a shell command or a push, unread
     if lease and (sub in _GIT_RUNNERS or sub not in _GIT_BUILTINS):
         return f'git {a[i]}'
@@ -1389,7 +1434,7 @@ def _alias_expands_to_push(s, sub):
     if value is None:
         return None   # not an alias: git will say it is no command
     v = value.strip()
-    if v.startswith('!') or 'push' in v.split():
+    if v.startswith('!') or {'push', 'send-pack'} & set(v.split()):
         return ('alias', f'git {sub}')
     return None
 
@@ -1964,6 +2009,74 @@ def script_deletes_tree(s):
     return False
 
 
+# A PUSH FROM A ONE-LINER. The v0.5.3 adversarial review ran
+#   perl -e 'system("git","pu"."sh","-f","origin","x")'
+# and got exit 0: script_deletes_tree reads only node and python, and only
+# string literals it can lift whole. A program can build "push" any way it
+# likes, so this does not try to read the program. It reads the TEXT: with
+# escapes decoded and every quote, joining operator (`.`, `+`, `,`, adjacent
+# literals) and space taken out, any program that names both `git` and `push`
+# (or `send-pack`) is refused. That refuses `python3 -c "print('git push')"`
+# too -- a documented fail-closed: the person can run it themselves.
+#
+# Interpreter -> the option letters that take program text. A word that is a
+# cluster holding one of them (`-e`, `-lne`, `-pe`) marks a one-liner; then
+# EVERY argument is read, because the program can take the push from its own
+# argv (`python3 -c '...run(sys.argv[1:])' git push -f`).
+_ONE_LINER_FLAGS = (
+    (re.compile(r'^perl[\d.]*$'), 'eE'),
+    (re.compile(r'^ruby[\d.]*$'), 'e'),
+    (re.compile(r'^php[\d.]*$'), 'rRBE'),
+    (re.compile(r'^(?:python|pypy)[\d.]*$'), 'c'),
+    (re.compile(r'^(?:node|nodejs|bun|deno)$'), 'ep'),
+    (re.compile(r'^lua(?:jit|[\d.]*)$'), 'e'),
+    (re.compile(r'^Rscript$'), 'e'),
+    (re.compile(r'^osascript$'), 'e'),
+)
+_ONE_LINER_LONG = ('--eval', '--print', '--exec', '--command')
+_CODE_ESCAPE = re.compile(r'\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|([0-7]{3}))')
+
+
+def _one_liner_flag(argv) -> bool:
+    name = _command_name(argv[0])
+    letters = next((ls for rx, ls in _ONE_LINER_FLAGS if rx.match(name)), None)
+    if letters is None:
+        return False
+    for x in argv[1:]:
+        if x.startswith('--'):
+            if x.split('=', 1)[0] in _ONE_LINER_LONG:
+                return True
+        elif x.startswith('-') and any(ch in letters for ch in x[1:]):
+            return True
+        elif name == 'deno' and x == 'eval':
+            return True
+    return False
+
+
+def _flat_code(text: str) -> str:
+    """`text` lowercased with escapes decoded and every non-alphanumeric
+    character removed: `"pu"."sh"`, `'git ' + 'push'`, `"\\x70ush"` -> ...push."""
+    text = _CODE_ESCAPE.sub(
+        lambda m: chr(int(m.group(1) or m.group(2), 16) if (m.group(1) or m.group(2))
+                      else int(m.group(3), 8)), text)
+    return re.sub(r'[^a-z0-9]', '', text.lower())
+
+
+def push_in_one_liner(s):
+    """A perl/ruby/php/python/node/... one-liner whose text names git and
+    push (or send-pack), however the words are split or joined."""
+    if not _one_liner_flag(s.argv):
+        return False
+    flat = _flat_code(' '.join(s.argv[1:]))
+    if 'git' in flat and ('push' in flat or 'sendpack' in flat):
+        return (f'a {_command_name(s.argv[0])} one-liner that names `git` and `push`/`send-pack` '
+                f'— bendit cannot tell what a program will push (a force push or a mirror '
+                f'discards other people\'s commits), so it refuses any one-liner that names '
+                f'both, however the words are quoted or joined. Run the git command directly, '
+                f'where bendit can read it — or run it yourself if you mean it')
+    return False
+
+
 # Rules about what the shell will RUN, in the order they speak. Every command
 # found is asked each rule in turn; the first rule any command trips gives the
 # reason.
@@ -1975,10 +2088,12 @@ COMMAND_RULES = [
     (prisma_reset, '`prisma migrate reset` / `prisma db push --force-reset` drops the database and every row in it — use `prisma migrate dev --create-only` to write the migration and let the human apply it', 'prisma-reset'),
     (force_push, 'force push — use --force-with-lease, and never on a shared branch', 'force-push'),
     (push_deletes_remote_refs, '`git push --mirror` / `--delete` / `:<branch>` deletes branches on the remote (--mirror: every remote branch you do not have locally), and other people\'s commits go with them — push your own branch, and leave deleting remote branches to the human', 'push-deletes-remote-refs'),
+    (send_pack_force, '`git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people\'s commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it', 'send-pack-force'),
     (force_with_lease_foreign, 'a lease push aimed at a commit your push does not contain', 'force-with-lease-foreign'),
     (git_clean_force, '`git clean -f` deletes untracked (and with -x, ignored, .env included) files with no undo — run `git clean -n` to see the list, then run it yourself if you mean it', 'git-clean-force'),
     (git_reset_hard, '`git reset --hard` throws away every uncommitted change to tracked files, with no undo — run `git stash` instead (`git stash pop` brings it back), or `git reset --keep`, which refuses to overwrite local changes', 'git-reset-hard'),
     (git_discard_all, '`git checkout .` / `git restore .` throws away EVERY uncommitted change in the working tree, with no undo — name the files you mean (`git restore path/to/file`), or `git stash` to set everything aside recoverably', 'git-discard-all'),
+    (push_in_one_liner, 'a one-liner that runs a git push', 'push-in-one-liner'),
     (script_deletes_tree, 'a one-liner that deletes a folder tree', 'script-deletes-tree'),
 ]
 
@@ -2226,9 +2341,9 @@ SPECIAL_RULES = ['deletes-own-cwd', 'trust-approval', 'trust-file-write', 'insta
 RULES = [
     'deletes-own-cwd', 'trust-approval', 'trust-file-write', 'installer-preanswer',
     'rm-recursive', 'find-delete', 'destructive-sql', 'supabase-push-reset',
-    'prisma-reset', 'force-push', 'push-deletes-remote-refs',
+    'prisma-reset', 'force-push', 'push-deletes-remote-refs', 'send-pack-force',
     'force-with-lease-foreign', 'git-clean-force',
-    'git-reset-hard', 'git-discard-all', 'script-deletes-tree',
+    'git-reset-hard', 'git-discard-all', 'push-in-one-liner', 'script-deletes-tree',
     'stripe-live-key', 'stripe-restricted-key', 'supabase-access-token',
     'supabase-secret-key', 'github-token', 'github-fine-grained-token', 'private-key',
 ]

@@ -1419,6 +1419,55 @@ run 2 "rm -rf ./src 2> >(cat) still refused"     'rm -rf ./src 2> >(cat)'
 run 2 "rm -rf in the >(...) still refused"       'true 2> >(rm -rf ./src)'
 
 echo
+echo "A FORCE PUSH THROUGH git send-pack -- send-pack-force"
+# v0.5.3 adversarial review: `git send-pack --force ../remote.git b:b` got
+# exit 0 and erased a teammate's commit in a scratch repo. send-pack is the
+# plumbing under `git push`; --force, -f, a +refspec and --mirror overwrite
+# (or, for --mirror and :ref, delete) remote refs exactly as push does.
+run 2 "send-pack --force"                   'git send-pack --force ../remote.git feature/checkout:feature/checkout'
+run 2 "send-pack +refspec"                  'git send-pack ../r.git +a:b'
+run 2 "send-pack --mirror"                  'git send-pack --mirror ../r.git'
+run 2 "git -C . send-pack -f"               'git -C . send-pack -f ../r.git a:b'
+run 2 "send-pack -vf (clustered)"           'git send-pack -vf ../r.git a:b'
+run 2 "send-pack --forc (abbreviated)"      'git send-pack --forc ../r.git a:b'
+run 2 "send-pack --force-with-lease"        'git send-pack --force-with-lease ../r.git a:b'
+run 2 "send-pack :ref deletes it"           'git send-pack ../r.git :b'
+run 2 "send-pack --stdin: refs unseen"      'printf "+a:b\n" | git send-pack --stdin ../r.git'
+run 2 "send-pack --force inside sh -c"      "sh -c 'git send-pack --force ../r.git a:b'"
+run 2 "send-pack --force through xargs"     'echo ../r.git | xargs git send-pack --force'
+run 2 "send-pack --force through eval"      'eval "git send-pack --force ../r.git a:b"'
+run 2 "alias to send-pack, then --force"    'git -c alias.sp=send-pack sp --force ../r.git a:b'
+run 0 "CONTROL: send-pack fast-forward only" 'git send-pack ../r.git a:b'
+run 0 "CONTROL: send-pack --all, no force"  'git send-pack --all ../r.git'
+run 0 "CONTROL: send-pack --receive-pack value" 'git send-pack --receive-pack /usr/bin/git-receive-pack ../r.git a:b'
+
+echo
+echo "A PUSH FROM AN INTERPRETER ONE-LINER -- push-in-one-liner"
+# v0.5.3 adversarial review: `perl -e 'system("git","pu"."sh","-f",...)'` got
+# exit 0. The code argument of -e/-c/-r/-E is read with quotes and joining
+# operators taken out, so "pu"."sh" and 'git ' + 'push' read as a push.
+run 2 "perl -e system with \"pu\".\"sh\""    $'perl -e \'system("git","pu"."sh","-f","origin","x")\''
+run 2 "python3 -c subprocess.run push -f"   $'python3 -c "import subprocess;subprocess.run([\'git\',\'push\',\'-f\'])"'
+run 2 "ruby -e system git push --force"     $'ruby -e \'system("git push --force")\''
+run 2 "node -e execSync git push -f"        $'node -e "require(\'child_process\').execSync(\'git push -f\')"'
+run 2 "python3 -c os.system 'git ' + 'push'" $'python3 -c "import os;os.system(\'git \' + \'push\')"'
+run 2 "perl -E (feature-enabled -e)"        $'perl -E \'system("git push -f")\''
+run 2 "perl -lne clustered"                 $'perl -lne \'system("git push -f")\' /dev/null'
+run 2 "php -r exec git push"                $'php -r \'exec("git push -f");\''
+run 2 "python3 -c adjacent literals"        $'python3 -c "import os;os.system(\'git \' \'pu\' \'sh\')"'
+run 2 "python3 -c with git push as its args" $'python3 -c "import sys,subprocess;subprocess.run(sys.argv[1:])" git push -f'
+run 2 "node --eval= send-pack"              $'node --eval="require(\'child_process\').execSync(\'git send-pack --force ../r a:b\')"'
+run 2 "/usr/bin/perl -e via env"            $'env /usr/bin/perl -e \'system("git","push","-f")\''
+run 2 "perl -e inside bash -c"              $'bash -c "perl -e \'system(qw(git push -f))\'"'
+run 0 "CONTROL: python3 -c print(1)"        "python3 -c 'print(1)'"
+run 0 "CONTROL: node -e console.log"        $'node -e "console.log(\'build\')"'
+run 0 "CONTROL: perl -e print git log"      $'perl -e \'print "git log\\n"\''
+run 0 "CONTROL: perl script file, not -e"   'perl tools/push.pl'
+# DOCUMENTED FAIL-CLOSED: the check reads text, not meaning. A one-liner that
+# only PRINTS the words is refused too; run it yourself if you mean it.
+run 2 "FAIL-CLOSED: python3 -c print('git push')" $'python3 -c "print(\'git push\')"'
+
+echo
 echo "WHAT IT SAYS (snapshot)"
 expect_verify || fail=$((fail+1))
 

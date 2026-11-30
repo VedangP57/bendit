@@ -1062,6 +1062,7 @@ echo "  THE SHELL WITHOUT A DIFF -- git says what a Bash call wrote"
 # |    | directory made before --pre (the directory's mtime is old)   |              |
 # | 20 | a new dir holding an ignored .py and an un-ignored one        | the un-ignored one only |
 # | 21 | `git status` hangs (fake git sleeps) in two roots             | --mark < budget + 1.5 s; both roots uncertain; Stop exit 2 |
+# | 22 | EVERY git command hangs, cwd and CLAUDE_PROJECT_DIR both set  | --mark < 7 s; no orphan sleep; both dirs uncertain; Stop exit 2 |
 #
 # Trap (a): the git list must not use this_call's "basename in the command" rule,
 # or a read-only `cat src/x.py` would mark an already-dirty x.py again.
@@ -1089,7 +1090,7 @@ sgcall() { sgpayload "$@" | python3 "$H" --pre >/dev/null 2>&1
 # sgpending <session> <repo> -- the pending list, sorted, space-joined; "none" if absent
 sgpending() { local f="$2/.claude/.bendit-state/pending-$1"
               if [ -f "$f" ]; then sort "$f" | tr '\n' ' ' | sed 's/ $//'; else echo none; fi; }
-for n in 1 2 3 4 5 6 6b 7 8 9 10 11 12 13 13b 14 15 16 17 17b 17c 18 19 20 21 21b; do sgrepo "r$n"; done
+for n in 1 2 3 4 5 6 6b 7 8 9 10 11 12 13 13b 14 15 16 17 17b 17c 18 19 20 21 21b 22 22b; do sgrepo "r$n"; done
 # 17: 20,000 small un-ignored files under node_modules/ (the reviewer's shape:
 # 80k there took --mark 3.9 s read-only and 10.27 s after a touch, past the
 # hook's 10 s timeout). 17b gets the same tree.
@@ -1301,6 +1302,33 @@ chk "21 ...and so is the second root, left only what remained of the budget" \
     "$(grep -c 'git could not list' "$SG/r21b/.claude/.bendit-state/pending-sg21" 2>/dev/null || echo 0)" 1
 chk "21 ...and Stop refuses" \
     "$(printf '{"session_id":"sg21","cwd":"%s","stop_hook_active":false}' "$SG/r21" | python3 "$H" >/dev/null 2>&1; echo $?)" 2
+
+# 22: git hangs on EVERY command, `rev-parse --show-toplevel` included. Finding
+# the repo used to sit outside the budget (5 s per start dir, no group kill):
+# --mark took 10.08 s with CLAUDE_PROJECT_DIR set, marked nothing, Stop passed,
+# and the hung git's `sleep` was left running (re-review, rung 4).
+SGHANG="$SG/hangshim"; mkdir -p "$SGHANG"
+printf '#!/bin/sh\nsleep 30.4242\n' > "$SGHANG/git"; chmod +x "$SGHANG/git"
+sgpayload sg22 "$SG/r22" u22 "cat > src/x.py <<'EOF'
+x = 2
+EOF" | python3 "$H" --pre >/dev/null 2>&1
+( cd "$SG/r22" && printf 'x = 2\n' > src/x.py )
+sg22p=$(sgpayload sg22 "$SG/r22" u22 "cat > src/x.py <<'EOF'
+x = 2
+EOF")
+SG_SECS=$(PATH="$SGHANG:$PATH" CLAUDE_PROJECT_DIR="$SG/r22b" python3 -c 'import subprocess,sys,time
+t=time.time(); subprocess.run([sys.executable,sys.argv[1],"--mark"],input=sys.argv[2].encode(),
+  stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); print("%.2f" % (time.time()-t))' "$H" "$sg22p")
+chk "22 git hanging on every command: --mark returns in under 7 s (took ${SG_SECS}s)" \
+    "$(python3 -c "print('in time' if $SG_SECS < 7 else 'over')")" "in time"
+chk "22 ...and leaves no hung git's sleep behind" \
+    "$(ps -A -o command | grep -c '[s]leep 30.4242')" 0
+chk "22 ...the cwd is recorded as uncertain" \
+    "$(grep -c 'git could not list' "$SG/r22/.claude/.bendit-state/pending-sg22" 2>/dev/null || echo 0)" 1
+chk "22 ...and so is CLAUDE_PROJECT_DIR" \
+    "$(grep -c 'git could not list' "$SG/r22b/.claude/.bendit-state/pending-sg22" 2>/dev/null || echo 0)" 1
+chk "22 ...and Stop, with git working again, refuses" \
+    "$(printf '{"session_id":"sg22","cwd":"%s","stop_hook_active":false}' "$SG/r22" | python3 "$H" >/dev/null 2>&1; echo $?)" 2
 rm -rf "$SG" "$T/cfg"
 
 expect_verify || fail=$((fail+1))

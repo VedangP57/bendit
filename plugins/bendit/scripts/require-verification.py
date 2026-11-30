@@ -191,6 +191,7 @@ def harness_budget() -> float:
 
 _ROOTS: dict = {}
 _REAL_ROOTS: dict = {}   # realpath of every root found so far -> that root
+_ROOT_FAILED: set = set()   # start dirs where git could not say (timeout, crash)
 
 
 def _known_root(start: Path):
@@ -221,12 +222,22 @@ def repo_root(start: Path):
     if known is not None:
         _ROOTS[key] = known
         return known
+    # Through _run_git: inside --mark's budget, and a hung git is killed with
+    # its whole process group. A plain subprocess.run here ran before the
+    # budget started, 5 s per start dir, and left a hung git's children behind:
+    # with CLAUDE_PROJECT_DIR set, --mark reached the 10 s hook timeout and
+    # marked nothing (re-review, rung 4).
+    root = None
     try:
-        out = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=start,
-                             capture_output=True, text=True, timeout=5)
-        root = Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
+        out = _run_git(['git', '-C', str(start), 'rev-parse', '--show-toplevel'], None, 5, True)
     except Exception:
-        root = None
+        out = None
+    if out is None:
+        _ROOT_FAILED.add(key)             # timed out, or git could not run
+    elif out.returncode == 0 and out.stdout.strip():
+        root = Path(out.stdout.strip())
+    elif 'not a git repository' not in (out.stderr or ''):
+        _ROOT_FAILED.add(key)             # git failed for another reason
     _ROOTS[key] = root
     if root is not None:
         _REAL_ROOTS[os.path.realpath(str(root))] = root
@@ -727,6 +738,9 @@ def mark(raw: str) -> int:
     named = ti.get('file_path') or ti.get('path') or ''
     named = isinstance(named, str) and bool(named)
     sid = session_of(payload)
+    # Every git call from here on -- finding the repo included -- shares one
+    # GIT_BUDGET, so --mark finishes inside the hook's timeout however git behaves.
+    _start_budget()
     # A Bash call's stamp is read (and spent) once, here: git_changed() and
     # this_call() both judge against it.
     began = None if named else _take_stamp(payload)
@@ -797,7 +811,7 @@ def edited(payload, began=None, uncertain=None) -> list:
     engine = _engine_files(payload)
     if began is None:
         return engine
-    extra = git_changed(_candidate_roots(payload), began, uncertain)
+    extra = git_changed(_candidate_roots(payload, uncertain), began, uncertain)
     have = {os.path.realpath(p) for p in engine}
     out = list(engine)
     for p in extra:
@@ -832,9 +846,14 @@ def _engine_files(payload) -> list:
     return []
 
 
-def _candidate_roots(payload) -> list:
+def _candidate_roots(payload, uncertain=None) -> list:
     """The repos a Bash call may have written in: the shell's cwd repo, the
-    launch directory's repo, and every repo this session already marked."""
+    launch directory's repo, and every repo this session already marked.
+
+    A start dir where git could not even say which repo it is in (hung, timed
+    out, crashed) is appended to `uncertain` AS ITSELF: the call has a stamp
+    and may have written code there, so Stop must refuse there, not pass on
+    git's silence."""
     starts = []
     cwd = payload.get('cwd')
     if isinstance(cwd, str) and cwd:
@@ -842,7 +861,15 @@ def _candidate_roots(payload) -> list:
     env = os.environ.get('CLAUDE_PROJECT_DIR')
     if env:
         starts.append(Path(env))
-    roots = [repo_root(s) for s in starts if s.is_dir()]
+    roots = []
+    for s in starts:
+        if not s.is_dir():
+            continue
+        r = repo_root(s)
+        roots.append(r)
+        if r is None and str(s) in _ROOT_FAILED and uncertain is not None \
+                and str(s) not in uncertain:
+            uncertain.append(str(s))
     roots += _index_roots(session_of(payload))
     out, seen = [], set()
     for r in roots:
@@ -897,7 +924,8 @@ def git_changed(roots: list, began: float, uncertain=None) -> list:
     pass runs under GIT_BUDGET: when it runs out, the root being read and every
     root not yet read are appended to `uncertain`, and what was found is
     returned."""
-    _start_budget()
+    if _DEADLINE is None:
+        _start_budget()                   # called on its own, not from mark()
     floor = began - STAMP_SLACK
     out, seen = [], set()
 

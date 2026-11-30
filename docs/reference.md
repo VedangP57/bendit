@@ -539,9 +539,12 @@ it never gates. File names that are not UTF-8 are read as names, not errors.
 If git cannot answer in a repo, that repo is treated as changed (fail closed):
 the gate asks for verification there once, and the pending list says git could
 not list what changed. The same happens when git fails, or does not answer in
-time: all of git's work for one command gets 5 seconds (`GIT_BUDGET`), and
-each git call at most 4, so the hook always finishes inside its 10-second
-limit. A repo not read by then is treated as changed. So is a repo where the
+time: all of git's work for one command, finding the repo included, gets 5
+seconds (`GIT_BUDGET`), and each git call at most 4; a git that hangs is
+killed with everything it started. So the hook finishes inside its 10-second
+limit even when git hangs, and anything it could not check is treated as
+changed: a repo not read in time, or a folder where git could not even say
+which repo it is in. So is a repo where the
 command wrote more than 2,000 code files into untracked folders (`WALK_CAP`).
 `/bendit:doctor` names such a repo: `git could not list changes in <repo>`.
 Each repo is read on its own, so a failure in one does not hide the others.

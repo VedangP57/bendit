@@ -317,6 +317,17 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   lists (none by default). The installer fetches bendit from GitHub, and your
   approved check does whatever its commands do.
 
+## What the plugin itself runs
+
+The guards, the Stop gate and the self-check are local `python3` scripts (standard
+library only) that Claude Code starts on your machine. They send nothing to any
+server and call no AI service. Three helpers can touch the network, only when you
+use them: `/bendit:adopt` makes one anonymous request to github.com to see whether
+the repository is public, the optional start-of-session brief checks whether the
+local services your project names are reachable, and `/bendit:verify` talks to your
+own app on `localhost`. The `curl` installer is separate and optional: you run it
+once to set bendit up, and the plugin does not need it afterwards.
+
 ## How it works
 
 ```mermaid
@@ -456,6 +467,7 @@ All in [docs/reference.md](docs/reference.md):
 - [Grow your own guard](docs/reference.md#grow-your-own-guard)
 - [The ladder](docs/reference.md#the-ladder): which layer should hold a rule
 - [Measuring whether a rule works](docs/reference.md#measuring-whether-a-rule-works)
+- [Grok Build compatibility](docs/compat-grok-build.md): not yet tested there, and what to check
 - [Platform support](docs/reference.md#platform-support), [where bendit keeps state](docs/reference.md#where-bendit-keeps-state) and [repository layout](docs/reference.md#repository-layout)
 
 Design decisions are in [docs/design.md](docs/design.md); the method and its

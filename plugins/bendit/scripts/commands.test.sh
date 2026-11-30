@@ -102,6 +102,12 @@ pin "$NG" 'Never invent or retype a command to replay'
 pin "$NG" 'Exit 1 on a replay means the guard is not proven'
 pin "$NG" 'never weaken the replay'
 pin "$NG" 'Adapted from poteto'"'"'s pstack'
+# v0.5.4: name the risk first when a description could mean several.
+pin "$NG" 'more than one'
+pin "$NG" 'readings'
+pin "$NG" 'tells it apart'
+pin "$NG" 'likeliest'
+pin "$NG" "adapted from pstack's /reframe"
 hasnt "$NG" '.claude/settings.json" >'
 pin "$GW" 'new-guard.sh <name> --replay "<the real command>"'
 pin "$GW" '`/bendit:guard-report`'

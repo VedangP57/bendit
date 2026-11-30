@@ -20,6 +20,8 @@ D="$T/.claude/.bendit-state"
 # The session index (every repo a session marked) normally lives in ~/.cache.
 # A test must not write the real one.
 export BENDIT_VERIFY_INDEX="$T/.session-index"
+# --pre leaves the window's live marker; a test must not write the real one.
+export BENDIT_LIVE_DIR="$T/.live"
 # Claude Code sets this for every hook it runs. A suite started from inside a
 # session must not inherit the caller's value; the cases that need it set it.
 unset CLAUDE_PROJECT_DIR
@@ -102,6 +104,11 @@ lt=$(stdout_of "$(printf '{"cwd":"%s","stop_hook_active":true}' "$T")")
 chk "... but the PERSON is told the code is NOT verified" \
     "$(said "$lt" | grep -c 'NOT verified')" 1
 chk "... naming the file" "$(said "$lt" | grep -c 'src/c.ts')" 1
+# Grok Build spells the flag stopHookActive: the same let-through, not a refusal.
+gk=$(stdout_of "$(printf '{"cwd":"%s","stopHookActive":true}' "$T")")
+want_gk=$(printf '{"cwd":"%s","stopHookActive":true}' "$T" | python3 "$H" >/dev/null 2>&1; echo $?)
+chk "stopHookActive: true is let through too (exit 0)" "$want_gk" 0
+chk "... with the same message as stop_hook_active" "$(said "$gk")" "$(said "$lt")"
 chk "... and the let-through is recorded" \
     "$([ -s "$D/let-through-nosession" ] && echo recorded || echo missing)" recorded
 chk "... and the change is still pending, so the next turn answers for it" \

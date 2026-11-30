@@ -508,6 +508,15 @@ def pre(raw: str) -> int:
                 p.write_text(repr(time.time()))
     except Exception:
         pass
+    # A /reload-plugins does not fire SessionStart, so the window's live marker
+    # may be missing though this hook just fired: leave it (selfcheck's own
+    # writer). Silent, never blocks.
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import selfcheck
+        selfcheck.ensure_live(raw)
+    except Exception:
+        pass
     return 0
 
 
@@ -1489,7 +1498,7 @@ def check(payload: dict) -> int:
     # loop, so the stop is allowed -- but NOT silently: the person is told what
     # is unverified, and the let-through is recorded beside the pending list,
     # which is kept, so the next turn still answers for it.
-    if payload.get('stop_hook_active'):
+    if payload.get('stop_hook_active') or payload.get('stopHookActive'):
         text = '\n\n'.join(refusals)
         _record_letthrough(blocked_roots, sid, text)
         _say('[bendit] the turn ended with code NOT verified -- the gate already '
@@ -1525,7 +1534,7 @@ def run(argv) -> int:
                 f'verified is UNKNOWN.')
         # Refusing again after a refusal this turn would trap the session in a
         # loop; the person is told instead, exactly as for any let-through.
-        if payload.get('stop_hook_active'):
+        if payload.get('stop_hook_active') or payload.get('stopHookActive'):
             _say(text)
             return 0
         print(text + ' Verify the change, or fix the gate.', file=sys.stderr)

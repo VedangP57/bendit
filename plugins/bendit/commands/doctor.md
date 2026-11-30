@@ -41,7 +41,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/installed-versions.py" --root .
    its marker there). Its `live test:` line says whether the live test below is
    safe to run here: `run`, or `skip` with why.
    Its `host:` line says which app bendit is running in: `Claude Code`, `Grok Build` or `unknown`.
-   A `git status fails in <repo>: run 'git status' there to see why` line means the end-of-turn check cannot tell what shell commands changed in that repo, so it refuses after every shell call there until git works: report it as a warning.
+   A `git could not list changes in <repo> (run 'git status' there to see why)` line (git failed, timed out, or ran out of the check's time budget there) means the end-of-turn check cannot tell what shell commands changed in that repo, so it refuses after every shell call there until git works: report it as a warning.
    Its `shell edits:` line is information, not a failure: the end-of-turn check
    finds code changed by shell commands through git, because Claude Code lists
    those changes itself only in auto and bypass mode.

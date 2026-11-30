@@ -306,9 +306,13 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   the command started. Not caught: files git ignores, files a background
   command writes after the command returns, a second repo the command reaches
   with `cd` while the session's folder stays in the first, and commands that
-  run without the start-time record. A `touch`, or rewriting an already-changed
-  file with the same content, makes the check run once more: an extra test
-  run, never a wrong pass.
+  run without the start-time record. A `touch`, rewriting an already-changed
+  file with the same content, or deleting a folder (for example
+  `rm -rf src/__pycache__`, because the folder it was in gets a new
+  timestamp) can make the check run once more: an extra test run, never a
+  wrong pass. So can a repo where git takes more than 5 seconds to answer, or
+  a command that writes more than 2,000 code files into folders git does not
+  track yet.
   [Details](docs/reference.md#the-stop-gate-in-detail).
 - **Advice is advice.** Notes and skills can be ignored.
 - **Claude Code only**, on **macOS and Linux**. The installer refuses Windows.

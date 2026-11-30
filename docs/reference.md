@@ -532,11 +532,19 @@ runs ended with its tests failing that way. `/bendit:doctor` (`selfcheck.py
 in auto/bypass mode)`.
 
 A tracked file the command deleted (`rm`, `git rm`) counts when the folder it
-was in changed after the command started. File names that are not UTF-8 are
-read as names, not errors. If git cannot answer in a repo, that repo is
-treated as changed (fail closed): the gate asks for verification there once,
-and the pending list says git could not list what changed. Each repo is read on
-its own, so a failure in one does not hide the others.
+was in changed after the command started. A folder git does not track yet is
+one entry in `git status` (`--untracked-files=normal`); the gate looks inside
+it and checks each file's time, skipping `node_modules/` and the other folders
+it never gates. File names that are not UTF-8 are read as names, not errors.
+If git cannot answer in a repo, that repo is treated as changed (fail closed):
+the gate asks for verification there once, and the pending list says git could
+not list what changed. The same happens when git fails, or does not answer in
+time: all of git's work for one command gets 5 seconds (`GIT_BUDGET`), and
+each git call at most 4, so the hook always finishes inside its 10-second
+limit. A repo not read by then is treated as changed. So is a repo where the
+command wrote more than 2,000 code files into untracked folders (`WALK_CAP`).
+`/bendit:doctor` names such a repo: `git could not list changes in <repo>`.
+Each repo is read on its own, so a failure in one does not hide the others.
 
 What is still not caught: files git ignores; files a background command writes
 after the command returns; a second repo the command reaches with `cd` while the
@@ -550,7 +558,9 @@ the strength of the name alone.
 What can be marked when it should not: a file another writer (your editor,
 another session's shell command) changes while the command runs, and an
 already-changed file the command only `touch`es or rewrites with identical
-content. The cost is one more run of the check, never a wrong pass. Another
+content, and a deleted folder (`rm -rf src/__pycache__`): the folder it was in
+gets a new timestamp, so a tracked file deleted from it earlier is counted
+again. The cost is one more run of the check, never a wrong pass. Another
 session's Edit-tool writes are recognised and left out.
 
 **Generating a harness.** `scripts/scaffold-verification-skill.sh <repo>

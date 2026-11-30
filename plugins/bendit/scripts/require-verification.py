@@ -190,12 +190,37 @@ def harness_budget() -> float:
 
 
 _ROOTS: dict = {}
+_REAL_ROOTS: dict = {}   # realpath of every root found so far -> that root
+
+
+def _known_root(start: Path):
+    """The root of a repo already found, if `start` is inside it with no
+    nested repo (a `.git` file or directory) in between; else None.
+
+    One `git rev-parse` per DIRECTORY was most of what a big shell change cost
+    --mark: 80k files in 800 directories were 800 git processes, ~5 s."""
+    if not _REAL_ROOTS:
+        return None
+    d = os.path.realpath(str(start))
+    while True:
+        if d in _REAL_ROOTS:
+            return _REAL_ROOTS[d]
+        if os.path.basename(d) == '.git' or os.path.lexists(os.path.join(d, '.git')):
+            return None              # inside .git, or a repo of its own: ask git
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
 
 
 def repo_root(start: Path):
     key = str(start)
     if key in _ROOTS:
         return _ROOTS[key]
+    known = _known_root(start)
+    if known is not None:
+        _ROOTS[key] = known
+        return known
     try:
         out = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=start,
                              capture_output=True, text=True, timeout=5)
@@ -203,6 +228,8 @@ def repo_root(start: Path):
     except Exception:
         root = None
     _ROOTS[key] = root
+    if root is not None:
+        _REAL_ROOTS[os.path.realpath(str(root))] = root
     return root
 
 
@@ -280,12 +307,71 @@ def prune(d: Path) -> None:
         pass
 
 
-def _git(root: str, *args, stdin: str | None = None, timeout: int = 10):
+# THE GIT BUDGET. --mark runs after EVERY Bash call under a 10 s hook timeout
+# (hooks.json). When the engine kills the hook it records nothing -- not even
+# the fail-closed "uncertain" entry -- so a slow git must never be allowed to
+# run it out. The git-derived pass (git_changed, and the only_dirty() filter
+# after it) gets GIT_BUDGET seconds in all, every root included, and no single
+# git call inside it may wait longer than GIT_CALL_TIMEOUT. A root the budget
+# does not reach is recorded as uncertain: a test run, never a wrong pass.
+# Measured: 80k un-ignored files under node_modules/ took --mark 3.9 s
+# read-only and 10.27 s after a touch, before this budget and -unormal.
+GIT_BUDGET = 5.0
+GIT_CALL_TIMEOUT = 4.0
+_DEADLINE = None        # time.monotonic() at which the budget runs out; None: no budget
+
+
+class _OutOfTime(Exception):
+    pass
+
+
+class _TooMany(Exception):
+    pass
+
+
+def _start_budget() -> None:
+    global _DEADLINE
+    _DEADLINE = time.monotonic() + GIT_BUDGET
+
+
+def _out_of_time() -> bool:
+    return _DEADLINE is not None and time.monotonic() >= _DEADLINE
+
+
+def _run_git(argv: list, stdin, timeout: float, text: bool):
+    """subprocess.run for git, with the budget applied and a timeout that
+    really returns. subprocess.run kills only git itself on a timeout and then
+    waits for the pipes to close -- which a child git started (a hook, an
+    fsmonitor, a wrapper script's `sleep`) holds open, so the "timeout" waited
+    as long as the child did. Here git gets a process group of its own and the
+    whole group is killed."""
+    if _DEADLINE is not None:
+        timeout = min(timeout, GIT_CALL_TIMEOUT, _DEADLINE - time.monotonic())
+        if timeout <= 0:
+            return None
     try:
-        return subprocess.run(['git', '-C', root, *args], input=stdin,
-                              capture_output=True, text=True, timeout=timeout)
+        p = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=text, start_new_session=True)
     except (OSError, subprocess.SubprocessError):
         return None
+    try:
+        out, err = p.communicate(input=stdin, timeout=timeout)
+    except (subprocess.SubprocessError, OSError):
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            p.communicate(timeout=1)
+        except (subprocess.SubprocessError, OSError):
+            pass
+        return None
+    return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
+def _git(root: str, *args, stdin: str | None = None, timeout: int = 10):
+    return _run_git(['git', '-C', root, *args], stdin, timeout, True)
 
 
 # FILE NAMES ARE BYTES. With -z git prints a path exactly as stored, and one
@@ -296,19 +382,23 @@ def _git(root: str, *args, stdin: str | None = None, timeout: int = 10):
 # an odd name is just a name and os.stat() still finds it.
 def _git_z(root: str, *args, stdin: bytes | None = None, timeout: int = 10):
     """(returncode, [names]) from a git command printing NUL-separated names,
-    or None when git could not run."""
-    try:
-        r = subprocess.run(['git', '-C', root, *args], input=stdin,
-                           capture_output=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError):
+    or None when git could not run (or ran out of time)."""
+    r = _run_git(['git', '-C', root, *args], stdin, timeout, False)
+    if r is None:
         return None
     return r.returncode, [os.fsdecode(x) for x in r.stdout.split(b'\0')]
 
 
+# UNTRACKED DIRECTORIES ARE ONE ENTRY. With --untracked-files=all, git listed
+# every file of an un-ignored node_modules/ and the gate then stat'ed and
+# resolved each one, on every Bash call: 80k files took --mark past the hook's
+# timeout. With `normal`, an untracked directory is one `dir/` record; what a
+# call wrote inside it is found by walking it (git_changed), and only_dirty()
+# treats everything under it as dirty.
 def _status(root: str):
-    """[(xy, absolute realpath)] for every record of `git status`, or None if
-    git cannot say."""
-    r = _git_z(root, 'status', '--porcelain', '-z', '--untracked-files=all')
+    """[(xy, absolute realpath, is_untracked_dir)] for every record of `git
+    status`, or None if git cannot say."""
+    r = _git_z(root, 'status', '--porcelain', '-z', '--untracked-files=normal')
     if r is None or r[0] != 0:
         return None
     out = []
@@ -323,9 +413,10 @@ def _status(root: str):
         if len(rec) < 4:
             continue
         xy, path = rec[:2], rec[3:]
-        out.append((xy, os.path.realpath(os.path.join(root, path))))
+        out.append((xy, os.path.realpath(os.path.join(root, path)),
+                    xy == '??' and path.endswith('/')))
         if xy[0] in ('R', 'C') and i < len(parts):
-            out.append(('D ', os.path.realpath(os.path.join(root, parts[i]))))
+            out.append(('D ', os.path.realpath(os.path.join(root, parts[i])), False))
             i += 1
     return out
 
@@ -338,7 +429,19 @@ def _dirty_in(root: str) -> set | None:
     stops firing without anyone noticing.
     """
     recs = _status(root)
-    return None if recs is None else {p for _xy, p in recs}
+    return None if recs is None else {p for _xy, p, _d in recs}
+
+
+def _is_dirty(real: str, dirty: set) -> bool:
+    """Is `real` in `dirty`, or inside an untracked directory listed there?"""
+    if real in dirty:
+        return True
+    parent = os.path.dirname(real)
+    while parent != os.path.dirname(parent):
+        if parent in dirty:
+            return True
+        parent = os.path.dirname(parent)
+    return False
 
 
 def _ignored_in(root: str, rels: list) -> set | None:
@@ -415,7 +518,7 @@ def only_dirty(paths: list) -> list:
             continue
         rest = []
         for raw in group:
-            (kept if os.path.realpath(raw) in dirty else rest).append(raw)
+            (kept if _is_dirty(os.path.realpath(raw), dirty) else rest).append(raw)
         if not rest:
             continue
         real_root = os.path.realpath(root)
@@ -756,7 +859,12 @@ def _candidate_roots(payload) -> list:
 # outside auto and bypassPermissions mode, so the gate asks git directly: every
 # tracked-modified, staged or untracked (not ignored) file under each candidate
 # root, plus every file a commit made since the call began names (a command
-# that writes and commits in one go leaves the tree clean). A file is kept only
+# that writes and commits in one go leaves the tree clean). An untracked
+# directory is one `dir/` record from git (-unormal) and is walked here, every
+# file stat'ed, ignored ones dropped by one `git check-ignore`; a directory
+# _place() would drop (node_modules/, an output dir) is not entered, and more
+# than WALK_CAP fresh code files make the root uncertain. The pass runs under
+# GIT_BUDGET (see _run_git). A file is kept only
 # if its mtime or ctime is at or after the --pre stamp, less STAMP_SLACK -- the
 # same rule this_call() applies, so a file dirty since before the call is not
 # this call's.
@@ -771,7 +879,9 @@ def _candidate_roots(payload) -> list:
 #
 # Still missed: git-ignored files (the engine's list skips them too), files a
 # background command writes after the call returns, and repos that are not the
-# cwd's, the launch directory's or already marked by this session. Still wrongly
+# cwd's, the launch directory's or already marked by this session. A root
+# that would take git, or the walk, past GIT_BUDGET is not read at all: it is
+# recorded as uncertain, so Stop asks for a test run there. Still wrongly
 # kept: another writer's change inside the call's window -- the same leak this_call
 # documents; another session's Edit-tool writes are still dropped by its claims.
 def git_changed(roots: list, began: float, uncertain=None) -> list:
@@ -779,9 +889,15 @@ def git_changed(roots: list, began: float, uncertain=None) -> list:
     after `began` (less STAMP_SLACK). A tracked file git reports DELETED counts
     when its directory (or nearest surviving ancestor) changed in that window:
     `rm src/x.py` leaves nothing to stat but the directory it was removed from.
+    An untracked directory (one `dir/` record) is walked, and its files are
+    judged by the same rule; the ignored ones are then dropped.
 
     Each root is judged on its own: a root where git fails, or anything raises,
-    is appended to `uncertain` and the other roots are still read."""
+    is appended to `uncertain` and the other roots are still read. The whole
+    pass runs under GIT_BUDGET: when it runs out, the root being read and every
+    root not yet read are appended to `uncertain`, and what was found is
+    returned."""
+    _start_budget()
     floor = began - STAMP_SLACK
     out, seen = [], set()
 
@@ -792,20 +908,27 @@ def git_changed(roots: list, began: float, uncertain=None) -> list:
             return False
         return max(st.st_mtime, st.st_ctime) >= floor
 
-    for root in roots:
+    for n, root in enumerate(roots):
         r = str(root)
+        if _out_of_time():
+            for rest in roots[n:]:
+                if uncertain is not None and str(rest) not in uncertain:
+                    uncertain.append(str(rest))
+            break
         try:
             recs = _status(r)
             committed = _committed_since(r, int(began))
             if recs is None or committed is None:
                 raise RuntimeError('git could not list changes')
             real_root = os.path.realpath(r)
-            cands = {p: xy for xy, p in recs}
+            cands = {p: xy for xy, p, _d in recs}
+            dirs = [p for _xy, p, d in recs if d]
             for rel in committed:
                 cands.setdefault(os.path.join(real_root, rel), '')
+            found = []
             for p in sorted(cands):
                 if p in seen or os.path.isdir(p):
-                    continue                 # a nested repo shows as `dir/`
+                    continue                 # an untracked dir (walked below), or a nested repo
                 if os.path.lexists(p):
                     keep = recent(p)
                 elif 'D' in cands[p]:
@@ -816,12 +939,89 @@ def git_changed(roots: list, began: float, uncertain=None) -> list:
                 else:
                     keep = False             # renamed away, or gone for another reason
                 if keep:
+                    found.append(p)
+            walked = []
+            for d in dirs:
+                _walk_untracked(d, real_root, floor, walked)
+            if walked:
+                rels = [os.path.relpath(p, real_root) for p in walked]
+                ignored = _ignored_in(r, rels)
+                if ignored is None:
+                    raise RuntimeError('git could not say what is ignored')
+                found += [p for p, rel in zip(walked, rels) if rel not in ignored]
+            for p in found:
+                if p not in seen:
                     seen.add(p)
                     out.append(Path(p))
         except Exception:
             if uncertain is not None and r not in uncertain:
                 uncertain.append(r)
     return out
+
+
+# A root whose untracked directories hold more than this many code files
+# written during the call is recorded as uncertain rather than listed: listing
+# and placing each one is what costs, and a call that wrote this many files is
+# asked for a test run either way. Partial would be wrong here, unlike the
+# engine's 200-file cap: the files after the cap are not judged at all, and
+# the ones before it may all be ignored, so a partial list could drop the one
+# real edit.
+WALK_CAP = 2000
+
+
+def _skip_dir(real_root: str, path: str) -> bool:
+    """Would _place() drop every file under this directory? Judged the same
+    way: the repo's own .claude/, any node_modules/, an output directory at
+    the root or beside a package manifest. Also a nested repo (its own root)."""
+    parts = Path(os.path.relpath(path, real_root)).parts
+    if not parts or parts[0] in ('.claude', '..') or 'node_modules' in parts or '.git' in parts:
+        return True
+    if parts[-1] in OUTPUT_DIRS:
+        parent = os.path.dirname(path)
+        if len(parts) == 1 or any(os.path.isfile(os.path.join(parent, m)) for m in MANIFESTS):
+            return True
+    return os.path.lexists(os.path.join(path, '.git'))
+
+
+def _walk_untracked(top: str, real_root: str, floor: float, out: list) -> None:
+    """Append every code file (wanted()) under the untracked directory `top`
+    whose mtime or ctime is at or after `floor`. EVERY file is stat'ed: a
+    directory's own mtime changes when a file is created or removed in it, not
+    when one is rewritten in place (`cat > dir/a.py <<EOF` over an existing
+    a.py), so pruning by the directory's mtime lost that write. A stat is cheap
+    (80k files: ~0.2 s); the per-file realpath and git listing it replaces were
+    not. Directories _place() would drop are not entered (_skip_dir).
+    Raises _OutOfTime when the budget runs out, and _TooMany past WALK_CAP."""
+    if _skip_dir(real_root, top):
+        return
+    stack = [top]
+    count = 0
+    while stack:
+        d = stack.pop()
+        try:
+            it = os.scandir(d)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                count += 1
+                if count % 256 == 0 and _out_of_time():
+                    raise _OutOfTime()
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        if not _skip_dir(real_root, e.path):
+                            stack.append(e.path)
+                        continue
+                    st = e.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if max(st.st_mtime, st.st_ctime) < floor:
+                    continue
+                if not wanted(Path(os.path.relpath(e.path, real_root)).parts, e.path):
+                    continue
+                out.append(e.path)
+                if len(out) > WALK_CAP:
+                    raise _TooMany()
 
 
 def _place(p: Path):

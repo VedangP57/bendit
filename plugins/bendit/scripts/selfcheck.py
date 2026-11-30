@@ -660,7 +660,9 @@ def session_report():
     print(copy_line())
     print(live_test_line())
     for repo in (uncertain_repos(sid) if name else []):
-        print(f"git status fails in {repo}: run 'git status' there to see why")
+        # Uncertain comes from `git status` or `git log` failing, a git call
+        # timing out, or --mark running out of its time budget -- not only status.
+        print(f"git could not list changes in {repo} (run 'git status' there to see why)")
     # Claude Code sends a Bash call's changed files (`bashEditDiff`) only in
     # auto and bypassPermissions mode, so the Stop gate asks git instead. Said
     # here so nobody reads the engine's missing list as "shell edits unseen".

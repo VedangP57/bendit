@@ -1054,6 +1054,14 @@ echo "  THE SHELL WITHOUT A DIFF -- git says what a Bash call wrote"
 # | 14 | rm src/x.py                                                   | src/x.py |
 # | 15 | rm src/x.py BEFORE --pre, then git status                     | no pending |
 # | 16 | git rm -q src/x.py                                            | src/x.py |
+# | 17 | read-only `ls`, 20k untracked files under node_modules/      | --mark < 2 s, no pending |
+# | 17b| as 17, but the command touches every one of those files      | --mark < 2 s, no pending |
+# | 17c| touching 2,100 code files in an un-ignored untracked gen/     | --mark < 2 s; root uncertain (WALK_CAP) |
+# | 18 | mkdir -p src/pkg/sub && heredoc src/pkg/sub/a.py (new dir)    | src/pkg/sub/a.py |
+# | 19 | heredoc OVERWRITES src/new/a.py, untracked in an untracked    | src/new/a.py |
+# |    | directory made before --pre (the directory's mtime is old)   |              |
+# | 20 | a new dir holding an ignored .py and an un-ignored one        | the un-ignored one only |
+# | 21 | `git status` hangs (fake git sleeps) in two roots             | --mark < budget + 1.5 s; both roots uncertain; Stop exit 2 |
 #
 # Trap (a): the git list must not use this_call's "basename in the command" rule,
 # or a read-only `cat src/x.py` would mark an already-dirty x.py again.
@@ -1081,7 +1089,30 @@ sgcall() { sgpayload "$@" | python3 "$H" --pre >/dev/null 2>&1
 # sgpending <session> <repo> -- the pending list, sorted, space-joined; "none" if absent
 sgpending() { local f="$2/.claude/.bendit-state/pending-$1"
               if [ -f "$f" ]; then sort "$f" | tr '\n' ' ' | sed 's/ $//'; else echo none; fi; }
-for n in 1 2 3 4 5 6 6b 7 8 9 10 11 12 13 13b 14 15 16; do sgrepo "r$n"; done
+for n in 1 2 3 4 5 6 6b 7 8 9 10 11 12 13 13b 14 15 16 17 17b 17c 18 19 20 21 21b; do sgrepo "r$n"; done
+# 17: 20,000 small un-ignored files under node_modules/ (the reviewer's shape:
+# 80k there took --mark 3.9 s read-only and 10.27 s after a touch, past the
+# hook's 10 s timeout). 17b gets the same tree.
+for n in 17 17b; do python3 -c 'import os,sys
+for a in range(20):
+    for b in range(10):
+        d=os.path.join(sys.argv[1],"node_modules","p%d" % a,"l%d" % b); os.makedirs(d)
+        for c in range(100):
+            open(os.path.join(d,"f%d.js" % c),"w").close()' "$SG/r$n"; done
+# 17c: more fresh code files than WALK_CAP (2000), outside node_modules/.
+python3 -c 'import os,sys
+for a in range(21):
+    d=os.path.join(sys.argv[1],"gen","m%d" % a); os.makedirs(d)
+    for c in range(100):
+        open(os.path.join(d,"f%d.js" % c),"w").close()' "$SG/r17c"
+# 19: an untracked file inside an untracked directory, both made long before.
+mkdir -p "$SG/r19/src/new"; printf 'a = 1\n' > "$SG/r19/src/new/a.py"
+# 20: a directory whose ignored contents must not be marked.
+printf 'src/gen/skip.py\n' > "$SG/r20/.gitignore"
+# 21: a fake git whose `status` hangs in the r21 repos; every other call is real git.
+SGSLOW="$SG/slowshim"; mkdir -p "$SGSLOW"
+printf '#!/bin/sh\ncase " $* " in *"/shellgap/r21"*status*) sleep 30 ;; esac\nexec "%s" "$@"\n' \
+  "$(command -v git)" > "$SGSLOW/git"; chmod +x "$SGSLOW/git"
 # 12: a file name that is not UTF-8, in the index only (APFS refuses to create
 # one on disk). `git status -z` prints its raw bytes.
 ( cd "$SG/r12" && blob=$(printf 'z = 1\n' | git hash-object -w --stdin) \
@@ -1208,6 +1239,68 @@ sgcall sg15 "$SG/r15" u15 "git status"
 chk "15 a deletion made before --pre is not this call's -> no pending" "$(sgpending sg15 "$SG/r15")" none
 sgcall sg16 "$SG/r16" u16 "git rm -q src/x.py"
 chk "16 git rm of a tracked code file -> src/x.py pending" "$(sgpending sg16 "$SG/r16")" src/x.py
+
+# 17: a huge untracked tree must not push --mark past the hook's 10 s timeout:
+# killed, it records nothing, and the fail-closed path never runs.
+# sgtimed <same args as sgcall> -- as sgcall; SG_SECS is --mark's wall time.
+sgtimed() { sgpayload "$@" | python3 "$H" --pre >/dev/null 2>&1
+            (cd "$2" && eval "$4") >/dev/null 2>&1
+            local p; p=$(sgpayload "$@")
+            SG_SECS=$(python3 -c 'import subprocess,sys,time
+t=time.time(); subprocess.run([sys.executable,sys.argv[1],"--mark"],input=sys.argv[2].encode(),
+  stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); print("%.2f" % (time.time()-t))' "$H" "$p"); }
+chk "17 CONTROL: the tree really holds 20,000 files" \
+    "$(/usr/bin/find "$SG/r17/node_modules" -type f | wc -l | tr -d ' ')" 20000
+sgtimed sg17 "$SG/r17" u17 "ls"
+chk "17 read-only ls over 20k untracked files: --mark under 2 s (took ${SG_SECS}s)" \
+    "$(python3 -c "print('fast' if $SG_SECS < 2 else 'slow')")" fast
+chk "17 ...and marks nothing" "$(sgpending sg17 "$SG/r17")" none
+sgtimed sg17b "$SG/r17b" u17b "/usr/bin/find node_modules -type f -exec touch {} +"
+chk "17b touching all 20k untracked files: --mark under 2 s (took ${SG_SECS}s)" \
+    "$(python3 -c "print('fast' if $SG_SECS < 2 else 'slow')")" fast
+chk "17b ...and marks nothing (node_modules is never gated)" "$(sgpending sg17b "$SG/r17b")" none
+sgtimed sg17c "$SG/r17c" u17c "/usr/bin/find gen -type f -exec touch {} +"
+chk "17c touching 2,100 code files outside node_modules: --mark under 2 s (took ${SG_SECS}s)" \
+    "$(python3 -c "print('fast' if $SG_SECS < 2 else 'slow')")" fast
+chk "17c ...and the root is recorded as uncertain, not listed file by file" \
+    "$(grep -c 'git could not list' "$SG/r17c/.claude/.bendit-state/pending-sg17c" 2>/dev/null || echo 0)" 1
+
+# 18-20: git lists an untracked directory as ONE entry (-unormal); what the call
+# wrote inside it is found by walking it.
+sgcall sg18 "$SG/r18" u18 "mkdir -p src/pkg/sub && cat > src/pkg/sub/a.py <<'EOF'
+a = 1
+EOF"
+chk "18 a new file in a new directory -> src/pkg/sub/a.py pending" "$(sgpending sg18 "$SG/r18")" src/pkg/sub/a.py
+sgcall sg19 "$SG/r19" u19 "cat > src/new/a.py <<'EOF'
+a = 2
+EOF"
+chk "19 overwriting an untracked file in an older untracked directory -> src/new/a.py pending" \
+    "$(sgpending sg19 "$SG/r19")" src/new/a.py
+sgcall sg20 "$SG/r20" u20 "mkdir src/gen && echo 'k = 1' > src/gen/keep.py && echo 's = 1' > src/gen/skip.py"
+chk "20 inside a new directory, the ignored file is not marked -> src/gen/keep.py only" \
+    "$(sgpending sg20 "$SG/r20")" src/gen/keep.py
+
+# 21: git hangs. The whole git pass has a budget (GIT_BUDGET); when it runs out,
+# every root not yet read is recorded as uncertain and --mark returns, so it
+# always finishes inside the hook's timeout and Stop still refuses.
+SGBUDGET=$(python3 -c 'import importlib.util, sys
+s = importlib.util.spec_from_file_location("rv", sys.argv[1]); m = importlib.util.module_from_spec(s)
+s.loader.exec_module(m); print(m.GIT_BUDGET)' "$H")
+PATH="$SGSLOW:$PATH" CLAUDE_PROJECT_DIR="$SG/r21b" sgtimed sg21 "$SG/r21" u21 "cat > src/x.py <<'EOF'
+x = 2
+EOF"
+chk "21 CONTROL: the fake git really hangs on status (killed at 1 s)" \
+    "$(PATH="$SGSLOW:$PATH" python3 -c 'import subprocess,sys
+try: subprocess.run(["git","-C",sys.argv[1],"status"],capture_output=True,timeout=1); print("returned")
+except subprocess.TimeoutExpired: print("hung")' "$(cd "$SG/r21" && pwd -P)")" hung
+chk "21 git hanging in two roots: --mark returns within the ${SGBUDGET}s budget + 1.5 s (took ${SG_SECS}s)" \
+    "$(python3 -c "print('in budget' if $SG_SECS < $SGBUDGET + 1.5 else 'over')")" "in budget"
+chk "21 ...the cwd root is recorded as uncertain" \
+    "$(grep -c 'git could not list' "$SG/r21/.claude/.bendit-state/pending-sg21" 2>/dev/null || echo 0)" 1
+chk "21 ...and so is the second root, left only what remained of the budget" \
+    "$(grep -c 'git could not list' "$SG/r21b/.claude/.bendit-state/pending-sg21" 2>/dev/null || echo 0)" 1
+chk "21 ...and Stop refuses" \
+    "$(printf '{"session_id":"sg21","cwd":"%s","stop_hook_active":false}' "$SG/r21" | python3 "$H" >/dev/null 2>&1; echo $?)" 2
 rm -rf "$SG" "$T/cfg"
 
 expect_verify || fail=$((fail+1))

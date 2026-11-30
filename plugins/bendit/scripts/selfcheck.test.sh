@@ -485,9 +485,11 @@ if [ "$(id -u)" -ne 0 ]; then
   chmod 755 "$T/ro2"
 fi
 
-# A repo where `git status` fails is recorded as uncertain, and the Stop gate
-# then refuses after every shell call there. The doctor names it.
-echo "  A REPO WHERE git status FAILS"
+# A repo where git could not list what a shell call changed (status or log
+# failed, timed out, or ran out of --mark's time budget) is recorded as
+# uncertain, and the Stop gate then refuses after every shell call there. The
+# doctor names it.
+echo "  A REPO WHERE git COULD NOT LIST CHANGES"
 UR="$T/synthetic-repo-a"; OKR="$T/synthetic-repo-b"
 mkdir -p "$UR/.claude/.bendit-state" "$OKR/.claude/.bendit-state" "$BENDIT_VERIFY_INDEX"
 printf '(a shell command ran here and git could not list what it changed)' > "$UR/.claude/.bendit-state/pending-gs-win"
@@ -495,11 +497,11 @@ printf 'src/x.ts' > "$OKR/.claude/.bendit-state/pending-gs-win"
 printf '%s\n%s\n' "$UR" "$OKR" > "$BENDIT_VERIFY_INDEX/gs-win"
 pre gs-win Bash
 win gs-win
-has "the doctor names the repo where git status fails" "git status fails in $UR: run 'git status' there to see why" "$WIN_OUT"
+has "the doctor names the repo where git could not list changes" "git could not list changes in $UR (run 'git status' there to see why)" "$WIN_OUT"
 hasnt "  ...and not a repo with an ordinary pending file" "$OKR" "$WIN_OUT"
 chk "  ...and it does not change the exit code" "$WIN_RC" 0
 win reload-win
-hasnt "another session sees no such line" "git status fails" "$WIN_OUT"
+hasnt "another session sees no such line" "git could not list changes" "$WIN_OUT"
 
 # The live test pushes to `bendit-probe`. Harmless only while that name reaches
 # nothing: --session says whether it is safe to run here (the current folder).

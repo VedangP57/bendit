@@ -1566,6 +1566,14 @@ run_in 2 "cache: in a loop that cds"                "$APP" 'for d in a b; do rm 
 # CONTROL: the symlink repos refuse only because of the link -- a real cache
 # path in the same repo is allowed.
 run_in 0 "CONTROL: cache in the symlink repo, no link" "$CA/link2" 'rm -rf .next'
+# Fix round 1: a path staged earlier in the same call is not what the disk
+# shows when the guard looks. Any ln, mv, cp, rsync, install or git mv in the
+# call voids the cache allowance.
+run_in 2 "cache: ln -sfn stages a link, then rm"    "$APP" 'ln -sfn ../../outside src/.next && rm -rf src/.next/'
+run_in 2 "cache: mv src to a cache name, then rm"   "$APP" 'mv src .pytest_cache && rm -rf .pytest_cache'
+run_in 2 "cache: git mv src to a cache name"        "$APP" 'git mv src .turbo; rm -rf .turbo'
+run_in 2 "cache: cp after the rm"                   "$APP" 'rm -rf .next; cp -R build .next'
+run_in 0 "CONTROL: rm -rf .next && npm test"        "$APP" 'rm -rf .next && npm test'
 
 echo
 echo "WHAT IT SAYS (snapshot)"

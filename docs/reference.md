@@ -457,7 +457,11 @@ set by `git config`, or on disk). Nor is a push in a script or git hook
 written and then run in the same command. Three more force pushes get
 through: `git http-push --force`, `git update-ref` run on a local bare
 remote (it moves the remote's branch without a push), and `git $X -f` with
-the subcommand held in a variable.
+the subcommand held in a variable. The build-cache allowance trusts the
+session's folder: a script that changes directory itself
+(`python3 -c "os.chdir(…); os.system('rm -rf .next')"`), or a shell function
+such as `z` or `j` run earlier in the command, can make a cache delete land in
+another folder.
 
 The test suite feeds it more than 360 commands and snapshots every message
 ([`block-dangerous-bash.expected`](../plugins/bendit/scripts/block-dangerous-bash.expected)).

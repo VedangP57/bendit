@@ -376,13 +376,15 @@ def rm_recursive(s):
 # of the git repository that cwd is in, still ending in the same cache
 # segments. The rm must be a plain `rm` written directly (no sudo, xargs,
 # sh -c, find -exec, VAR= prefix, path, subshell; not rimraf), and no cd,
-# pushd, popd or source may appear anywhere in the command. A cache operand is
+# pushd, popd or source may appear anywhere in the command, nor any other ln,
+# mv, cp, rsync, install or git mv (it could stage the path). A cache operand is
 # never mixed with a temp one. No payload cwd, no git repo, or git failing or
 # slow: refused.
 CACHE_DIRS = ('.next', '.turbo', '.parcel-cache', '.pytest_cache', '__pycache__')
 CACHE_PAIRS = (('node_modules', '.cache'), ('node_modules', '.vite'))
 _CACHE_UNSAFE = re.compile(r'[$`*?\[\]{}~\\\'"\s!]')
 _MOVES_CWD = frozenset({'cd', 'pushd', 'popd', 'source'})
+_STAGES_PATHS = frozenset({'ln', 'mv', 'cp', 'rsync', 'install'})
 
 
 def _cache_parts(operand):
@@ -411,6 +413,12 @@ def _project_caches(s, operands) -> bool:
         return False
     for c in _SIMPLES[0] or ():
         if c.argv and (c.argv[0] == '.' or any(w in _MOVES_CWD for w in c.argv)):
+            return False
+        # A path staged in the same call -- `ln -sfn ../out src/.next`,
+        # `mv src .pytest_cache` -- is not what the disk shows now.
+        if c is not s and c.argv and (c.argv[0] in _STAGES_PATHS or c.argv[:2] == ['git', 'mv']
+                                      or (c.argv[0] == 'git' and _git(c.argv)[0] is not None
+                                          and c.argv[_git(c.argv)[0]] == 'mv')):
             return False
     try:
         code, top = _Git(cwd, []).run(['rev-parse', '--show-toplevel'])
@@ -2273,7 +2281,7 @@ def push_in_one_liner(s):
 # found is asked each rule in turn; the first rule any command trips gives the
 # reason.
 COMMAND_RULES = [
-    (rm_recursive, 'recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed', 'rm-recursive'),
+    (rm_recursive, 'recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself', 'rm-recursive'),
     (find_delete, '`find -delete` removes everything it matches — run it yourself if you mean it', 'find-delete'),
     (destructive_sql, 'destructive SQL through a database client (DROP/TRUNCATE, ALTER TABLE ... DROP, or DELETE with no WHERE)', 'destructive-sql'),
     (supabase_push_or_reset, 'supabase db push/reset — use `supabase db diff` and let the human push', 'supabase-push-reset'),

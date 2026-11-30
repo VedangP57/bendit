@@ -1,6 +1,6 @@
 {
   "name": "bendit",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "Stops your AI coding assistant from wrecking your project: a free Claude Code add-on that blocks dangerous commands and makes the AI run your tests before it says done.",
   "license": "MIT",
   "repository": {

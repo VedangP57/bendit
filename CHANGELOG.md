@@ -2,7 +2,11 @@
 
 All notable changes. Dates are UTC.
 
-## [Unreleased]
+## [0.5.4] - 2026-11-30
+
+Closes gaps found after 0.5.3: the Stop gate sees more of what a shell command
+writes, the force-push guard is harder to get around, and the install check and
+doctor say more.
 
 ### Fixed
 - **The Stop gate notices code written by shell commands.** Claude Code reports
@@ -10,11 +14,52 @@ All notable changes. Dates are UTC.
   mode a change written with `cat > file <<'EOF'`, `sed -i`, `tee` or a Python
   one-liner was never marked and the gate let the turn end with the tests
   failing. `--mark` now also asks git which files changed after the command
-  started, and marks those, deletions included. A read-only command, or one
-  with no start-time record, marks nothing. If git cannot answer in a repo, that
-  repo is treated as changed. Still not caught: git-ignored files, files a
-  background command writes after it returns, and a second repo reached by `cd`.
-  `/bendit:doctor` says shell edits are tracked by git.
+  started, and marks those, deletions included. It no longer fails open on odd
+  file names. A read-only command, or one with no start-time record, marks
+  nothing. If `git status` fails in a repo, that repo is recorded as uncertain
+  and treated as changed.
+- **The doctor says "live" after `/reload-plugins`.** A reload no longer makes
+  it report the guards as not yet running.
+- **The install check notices a different branch or tag.** The name check now
+  compares the branch or tag as well. `main` counts the same as no branch, and
+  a `#` in a folder name is not read as a ref.
+
+### Security
+- **Force pushes are refused through more routes:** `git send-pack`; one-line
+  scripts in python, perl, ruby, node, php, pwsh, expect and tclsh, including
+  escaped spellings and interpreters fed by a heredoc; and git's dashed
+  programs.
+
+### Changed
+- **Known build caches inside the project may be deleted:** `.next`, `.turbo`,
+  `.parcel-cache`, `.pytest_cache`, `__pycache__`, `node_modules/.cache` and
+  `node_modules/.vite`. Not `dist` or `build`. Never when the same command
+  moves or links files.
+- **The refusal message now says what is allowed.**
+
+### Added
+- **The doctor's `host:` line** says whether bendit runs in Claude Code,
+  Grok Build or an unknown app.
+- **The doctor names a repo where `git status` fails.**
+- **`/bendit:new-guard` names the risk first** when a description could mean
+  several (adapted from pstack's /reframe).
+- **docs/compat-grok-build.md.** Not yet tested in Grok Build, so it is not
+  listed as supported.
+- **The README says what the plugin itself runs.**
+
+### Packaging
+- The PyPI license uses the SPDX string (needs setuptools 77 or newer).
+- The npm and PyPI descriptions are in plain words.
+
+### Known limits
+- Code built at run time is not seen by the push guard.
+- Script files that a one-liner reads are not read.
+- `awk` is not covered.
+- A refspec held in a variable is not resolved.
+- `git http-push` and `git update-ref` are not covered.
+- A script that changes directory itself can hide where it writes.
+- For the Stop gate: git-ignored files, and files a background command writes
+  after it returns, are not noticed.
 
 ## [0.5.3] - 2026-11-24
 

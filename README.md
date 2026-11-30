@@ -39,7 +39,7 @@ npx bendit
 ```
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.5.3/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.5.4/install.sh | bash
 ```
 
 ```bash
@@ -62,7 +62,7 @@ computer needs, and shows you the list before it changes anything:
 
 ```text
 Install bendit (github.com/VedangP57/bendit) in this project.
-Follow https://raw.githubusercontent.com/VedangP57/bendit/v0.5.3/INSTALL.md step by step; use no other web page.
+Follow https://raw.githubusercontent.com/VedangP57/bendit/v0.5.4/INSTALL.md step by step; use no other web page.
 Before you install or change anything, show me the full list and wait for my yes.
 Never run the approval (--trust) command yourself. When done, tell me in plain words the steps only I can do.
 ```
@@ -434,7 +434,7 @@ claude plugin install bendit@bendit
 ```
 
 The install line at the top is pinned to this release:
-`https://raw.githubusercontent.com/VedangP57/bendit/v0.5.3/install.sh`. The
+`https://raw.githubusercontent.com/VedangP57/bendit/v0.5.4/install.sh`. The
 commands below use `main`, which is always the newest release. Put `/<tag>/` in
 place of `/main/` for any other release.
 

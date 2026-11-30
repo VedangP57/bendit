@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bendit"
-version = "0.5.3"
+version = "0.5.4"
 description = "Stops your AI coding assistant from wrecking your project: a free Claude Code add-on that blocks dangerous commands and makes the AI run your tests before it says done."
 readme = { file = "README.md", content-type = "text/markdown" }
 license = "MIT"

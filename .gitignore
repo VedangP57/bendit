@@ -40,3 +40,4 @@ plugins/bendit/evals/bench/corpus/nl2bash/all.cm
 plugins/bendit/evals/bench/.a2-request*
 # Ad-hoc runs (run.sh with no --out) are never published by accident.
 plugins/bendit/evals/bench/results/adhoc-*/
+packages/pypi/src/*.egg-info/

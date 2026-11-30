@@ -158,6 +158,19 @@ chk "git@ entry vs https form -> safe" "$(bash "$S" conflict https://github.com/
 ln -sfn "$T/projA" "$T/linkA"
 printf '{"bendit":{"source":{"source":"directory","path":"%s"}}}' "$T/linkA" > "$T/known.json"
 chk "directory entry via symlink vs real path -> safe" "$(bash "$S" conflict "$T/projA" >/dev/null; echo "rc=$?")" "rc=0"
+# The branch or tag counts too: re-adding the same name with another ref
+# re-points it for every project on this computer.
+printf '{"bendit":{"source":{"source":"git","url":"https://github.com/VedangP57/bendit.git"}}}' > "$T/known.json"
+out=$(bash "$S" conflict "https://github.com/VedangP57/bendit#try"); rc=$?
+chk "no ref on file vs #try -> exit 3" "$rc" "3"
+has "  names the new ref" "every project on this computer that uses bendit would follow try" "$out"
+printf '{"bendit":{"source":{"source":"git","url":"https://github.com/VedangP57/bendit.git","ref":"v1"}}}' > "$T/known.json"
+out=$(bash "$S" conflict "https://github.com/VedangP57/bendit"); rc=$?
+chk "ref v1 on file vs no ref -> exit 3" "$rc" "3"
+has "  names main" "would follow main" "$out"
+has "  names the old ref" "on v1" "$out"
+out=$(bash "$S" conflict "https://github.com/VedangP57/bendit#v1"); chk "same url and ref -> exit 0" "$?" "0"
+chk "  ...and silent" "$out" ""
 # A URL with credentials in the registry is never echoed.
 printf '{"bendit":{"source":{"source":"git","url":"https://alice:s3cretTOKEN@example.com/x/y.git"}}}' > "$T/known.json"
 out=$(bash "$S" conflict https://github.com/VedangP57/bendit); rc=$?

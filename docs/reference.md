@@ -306,7 +306,13 @@ It refuses:
   `cd /tmp && rm -rf node_modules`, node and python one-liners
   (`fs.rmSync` recursive, `shutil.rmtree`), `rimraf`, `find -delete`. Only a
   folder inside `/tmp` or `$TMPDIR` (including macOS's `/var/folders/…/T/`)
-  may be deleted;
+  may be deleted, and a known build cache inside the git repository the
+  session is in: `.next`, `.turbo`, `.parcel-cache`, `.pytest_cache`,
+  `__pycache__`, `node_modules/.cache` and `node_modules/.vite`, at any depth
+  (`rm -rf .next node_modules/.vite`, `rm -r apps/web/.next`). Each must be a
+  plain relative path, not a symlink, and must still be inside the repository
+  once resolved; a plain `rm` only, with no `cd` anywhere in the command.
+  `dist`, `build` and `node_modules` are still refused;
 - destructive SQL through a database client: `DROP`, `TRUNCATE`,
   `ALTER TABLE … DROP`, `DELETE` with no `WHERE`;
 - `supabase db push` and `supabase db reset`; `prisma migrate reset` and
@@ -448,7 +454,10 @@ both, and a perl `\N{3}` regex (read as an unknown `\N{…}` name). A plain forc
 push that comes from git config is not detected: `remote.<r>.mirror`, a `+`
 refspec in `remote.<r>.push`, or an alias to `push --force` (given with `-c`,
 set by `git config`, or on disk). Nor is a push in a script or git hook
-written and then run in the same command.
+written and then run in the same command. Three more force pushes get
+through: `git http-push --force`, `git update-ref` run on a local bare
+remote (it moves the remote's branch without a push), and `git $X -f` with
+the subcommand held in a variable.
 
 The test suite feeds it more than 360 commands and snapshots every message
 ([`block-dangerous-bash.expected`](../plugins/bendit/scripts/block-dangerous-bash.expected)).

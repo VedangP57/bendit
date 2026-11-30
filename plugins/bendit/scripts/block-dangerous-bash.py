@@ -141,8 +141,10 @@ except SystemExit as _exc:   # a helper that exits on import never reaches excep
 # -- the only deletion of the sweep that did. In an agent's non-interactive
 # shell -f changes almost nothing (rm -r only stops on write-protected files),
 # so `rm -r dist` deletes as surely as `rm -rf dist`. A scratch folder inside a
-# temp location is still allowed, by the same rules as for rm -rf; `rm file`
-# (no -r) and `rmdir` are not touched.
+# temp location is still allowed, by the same rules as for rm -rf, and so is a
+# known build cache inside the project (`.next`, `node_modules/.vite`...; see
+# _project_caches -- never `dist` or `build`); `rm file` (no -r) and `rmdir`
+# are not touched.
 
 
 def rm_flags(args):
@@ -359,6 +361,82 @@ def rm_recursive(s):
     operands = rm_operands(s.argv[1:])
     if operands and all(_temp_target(o, s.seq, s.cmd.chain) for o in operands):
         return False
+    if operands and _project_caches(s, operands):
+        return False
+    return True
+
+
+# KNOWN BUILD CACHES INSIDE THE PROJECT may be deleted (v0.5.4). On a real
+# Next.js app the guard refused `rm -rf .next node_modules/.vite` in 3 of 3
+# runs, so the chore was never done. Only regenerable caches: never `dist` or
+# `build`, which can hold the only copy of something. EVERY operand must be:
+# a plain relative path (no `$`, glob, `~`, quote, space, `..`, `.git`) whose
+# last segment is in CACHE_DIRS or whose last two are in CACHE_PAIRS; not a
+# symlink itself; and, resolved against the payload's cwd, inside the top level
+# of the git repository that cwd is in, still ending in the same cache
+# segments. The rm must be a plain `rm` written directly (no sudo, xargs,
+# sh -c, find -exec, VAR= prefix, path, subshell; not rimraf), and no cd,
+# pushd, popd or source may appear anywhere in the command. A cache operand is
+# never mixed with a temp one. No payload cwd, no git repo, or git failing or
+# slow: refused.
+CACHE_DIRS = ('.next', '.turbo', '.parcel-cache', '.pytest_cache', '__pycache__')
+CACHE_PAIRS = (('node_modules', '.cache'), ('node_modules', '.vite'))
+_CACHE_UNSAFE = re.compile(r'[$`*?\[\]{}~\\\'"\s!]')
+_MOVES_CWD = frozenset({'cd', 'pushd', 'popd', 'source'})
+
+
+def _cache_parts(operand):
+    """The segments of `operand` if it names a known cache by a plain relative
+    path, else None."""
+    if not operand or operand.startswith(('/', '-')) or _CACHE_UNSAFE.search(operand):
+        return None
+    parts = [p for p in operand.split('/') if p not in ('', '.')]
+    if not parts or '..' in parts or any(_fold(p) == '.git' for p in parts):
+        return None
+    if parts[-1] in CACHE_DIRS or tuple(parts[-2:]) in CACHE_PAIRS:
+        return parts
+    return None
+
+
+def _project_caches(s, operands) -> bool:
+    """True only when every operand is a known build cache inside the git
+    repository the payload's cwd is in. Any doubt is False."""
+    if s.argv[0] != 'rm' or s.via or s.subshell or not s.cmd.argv or s.cmd.argv[0] != 'rm':
+        return False
+    all_parts = [_cache_parts(o) for o in operands]
+    if any(p is None for p in all_parts):
+        return False
+    cwd = _CWD[0]
+    if not cwd or not os.path.isabs(cwd):
+        return False
+    for c in _SIMPLES[0] or ():
+        if c.argv and (c.argv[0] == '.' or any(w in _MOVES_CWD for w in c.argv)):
+            return False
+    try:
+        code, top = _Git(cwd, []).run(['rev-parse', '--show-toplevel'])
+    except _GitCannotTell:
+        return False
+    top = top.strip()
+    if code != 0 or not top or not os.path.isabs(top):
+        return False
+    top = os.path.realpath(top)
+    here = os.path.realpath(cwd)
+    if not os.path.lexists(os.path.join(top, '.git')) or not (here == top or _under(here, top)):
+        return False
+    for parts in all_parts:
+        full = os.path.join(cwd, *parts)
+        if os.path.islink(full):
+            return False
+        real = os.path.realpath(full)
+        if not _under(real, top):
+            return False
+        rel = real[len(top) + 1:].split('/')
+        if any(_fold(p) == '.git' for p in rel):
+            return False
+        # A symlinked folder on the way may not turn it into another name.
+        tail = 2 if tuple(parts[-2:]) in CACHE_PAIRS else 1
+        if rel[-tail:] != parts[-tail:]:
+            return False
     return True
 
 

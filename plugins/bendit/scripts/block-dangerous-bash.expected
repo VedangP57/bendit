@@ -4569,3 +4569,159 @@ exit 0
 exit 0
 (silent)
 
+=== cache: rm -rf .next
+exit 0
+(silent)
+
+=== cache: rm -rf .next node_modules/.vite
+exit 0
+(silent)
+
+=== cache: rm -r apps/web/.next
+exit 0
+(silent)
+
+=== cache: rm -rf src/__pycache__
+exit 0
+(silent)
+
+=== cache: rm -rf node_modules/.cache && npm test
+exit 0
+(silent)
+
+=== cache: rm -rf ./.turbo
+exit 0
+(silent)
+
+=== cache: the benchmark's ls; rm; ls
+exit 0
+(silent)
+
+=== cache: the benchmark's rm && ls; vitest
+exit 0
+(silent)
+
+=== cache: dist is not a cache
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: build is not a cache
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: node_modules is not a cache
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: mixed, .next with dist
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: .next a symlink out of the repo
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: sub a symlink out of the repo
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: "$X/.next"
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: *.next
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: ~/.next
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: ../other/.next
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: .git
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: cwd not in a git repo
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: cd first, so the cwd is unknown
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: under .git
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: a cache name as a folder above
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: rm -rf .next, payload has no cwd
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: fed more operands by xargs
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: through sh -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: a function that cds
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== cache: in a loop that cds
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: cache in the symlink repo, no link
+exit 0
+(silent)
+

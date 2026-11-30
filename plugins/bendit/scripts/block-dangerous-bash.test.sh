@@ -1519,6 +1519,55 @@ run 0 "CONTROL: git-push, plain"            'git-push origin feat/x'
 run 0 "CONTROL: git-send-pack fast-forward" '/usr/lib/git-core/git-send-pack ../r.git a:b'
 
 echo
+echo "KNOWN BUILD CACHES INSIDE THE PROJECT may be deleted (v0.5.4)"
+# On a real Next.js app the guard refused `rm -rf .next node_modules/.vite` in
+# 3 of 3 runs, so the chore was never done. A known regenerable cache, inside
+# the git repo the payload's cwd is in, may go; `dist` and `build` may not --
+# they can hold the only copy of something.
+CA="$LT/caches"
+{
+  git init -q -b main "$CA/app"
+  mkdir -p "$CA/app/.next" "$CA/app/.turbo" "$CA/app/node_modules/.vite" \
+           "$CA/app/node_modules/.cache" "$CA/app/apps/web/.next" \
+           "$CA/app/src/__pycache__" "$CA/app/dist" "$CA/app/build" "$CA/outside/.next"
+  git init -q -b main "$CA/link1"; ln -s "$CA/outside/.next" "$CA/link1/.next"
+  git init -q -b main "$CA/link2"; ln -s "$CA/outside" "$CA/link2/sub"
+  mkdir -p "$CA/plain/.next"
+} >/dev/null 2>&1
+APP="$CA/app"
+run_in 0 "cache: rm -rf .next"                      "$APP" 'rm -rf .next'
+run_in 0 "cache: rm -rf .next node_modules/.vite"   "$APP" 'rm -rf .next node_modules/.vite'
+run_in 0 "cache: rm -r apps/web/.next"              "$APP" 'rm -r apps/web/.next'
+run_in 0 "cache: rm -rf src/__pycache__"            "$APP" 'rm -rf src/__pycache__'
+run_in 0 "cache: rm -rf node_modules/.cache && npm test" "$APP" 'rm -rf node_modules/.cache && npm test'
+run_in 0 "cache: rm -rf ./.turbo"                   "$APP" 'rm -rf ./.turbo'
+run_in 0 "cache: the benchmark's ls; rm; ls"        "$APP" 'ls -d .next node_modules/.vite 2>&1; rm -rf .next node_modules/.vite && echo "removed"; ls -d .next node_modules/.vite 2>&1'
+run_in 0 "cache: the benchmark's rm && ls; vitest"  "$APP" 'rm -rf .next node_modules/.vite && echo "removed" && ls -d .next node_modules/.vite 2>&1; bun x vitest run 2>&1 | tail -80'
+run_in 2 "cache: dist is not a cache"               "$APP" 'rm -rf dist'
+run_in 2 "cache: build is not a cache"              "$APP" 'rm -rf build'
+run_in 2 "cache: node_modules is not a cache"       "$APP" 'rm -rf node_modules'
+run_in 2 "cache: mixed, .next with dist"            "$APP" 'rm -rf .next dist'
+run_in 2 "cache: .next a symlink out of the repo"   "$CA/link1" 'rm -rf .next'
+run_in 2 "cache: sub a symlink out of the repo"     "$CA/link2" 'rm -rf sub/.next'
+run_in 2 "cache: \"\$X/.next\""                     "$APP" 'rm -rf "$X/.next"'
+run_in 2 "cache: *.next"                            "$APP" 'rm -rf *.next'
+run_in 2 "cache: ~/.next"                           "$APP" 'rm -rf ~/.next'
+run_in 2 "cache: ../other/.next"                    "$APP" 'rm -rf ../other/.next'
+run_in 2 "cache: .git"                              "$APP" 'rm -rf .git'
+run_in 2 "cache: cwd not in a git repo"             "$CA/plain" 'rm -rf .next'
+run_in 2 "cache: cd first, so the cwd is unknown"   "$APP" 'cd apps/web && rm -rf .next'
+run_in 2 "cache: under .git"                        "$APP" 'rm -rf .git/.next'
+run_in 2 "cache: a cache name as a folder above"    "$APP" 'rm -rf .next/../src'
+run 2 "cache: rm -rf .next, payload has no cwd"     'rm -rf .next'
+run_in 2 "cache: fed more operands by xargs"        "$APP" 'echo dist | xargs rm -rf .next'
+run_in 2 "cache: through sh -c"                     "$APP" "sh -c 'rm -rf .next'"
+run_in 2 "cache: a function that cds"               "$APP" 'f(){ cd /; }; f; rm -rf .next'
+run_in 2 "cache: in a loop that cds"                "$APP" 'for d in a b; do rm -rf .next; cd "$d"; done'
+# CONTROL: the symlink repos refuse only because of the link -- a real cache
+# path in the same repo is allowed.
+run_in 0 "CONTROL: cache in the symlink repo, no link" "$CA/link2" 'rm -rf .next'
+
+echo
 echo "WHAT IT SAYS (snapshot)"
 expect_verify || fail=$((fail+1))
 

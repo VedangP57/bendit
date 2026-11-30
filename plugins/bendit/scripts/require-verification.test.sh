@@ -1111,8 +1111,10 @@ mkdir -p "$SG/r19/src/new"; printf 'a = 1\n' > "$SG/r19/src/new/a.py"
 # 20: a directory whose ignored contents must not be marked.
 printf 'src/gen/skip.py\n' > "$SG/r20/.gitignore"
 # 21: a fake git whose `status` hangs in the r21 repos; every other call is real git.
+# The hang is `exec sleep`, so the sleep IS the git process: whatever kills git
+# kills the hang, and nothing is left behind. 8 s: past the 5 s budget, no more.
 SGSLOW="$SG/slowshim"; mkdir -p "$SGSLOW"
-printf '#!/bin/sh\ncase " $* " in *"/shellgap/r21"*status*) sleep 30 ;; esac\nexec "%s" "$@"\n' \
+printf '#!/bin/sh\ncase " $* " in *"/shellgap/r21"*status*) exec sleep 8 ;; esac\nexec "%s" "$@"\n' \
   "$(command -v git)" > "$SGSLOW/git"; chmod +x "$SGSLOW/git"
 # 12: a file name that is not UTF-8, in the index only (APFS refuses to create
 # one on disk). `git status -z` prints its raw bytes.
@@ -1307,8 +1309,10 @@ chk "21 ...and Stop refuses" \
 # the repo used to sit outside the budget (5 s per start dir, no group kill):
 # --mark took 10.08 s with CLAUDE_PROJECT_DIR set, marked nothing, Stop passed,
 # and the hung git's `sleep` was left running (re-review, rung 4).
+# A plain `sleep` child (not exec): the hook must kill git's whole group to
+# leave nothing behind, which is what the orphan check below proves.
 SGHANG="$SG/hangshim"; mkdir -p "$SGHANG"
-printf '#!/bin/sh\nsleep 30.4242\n' > "$SGHANG/git"; chmod +x "$SGHANG/git"
+printf '#!/bin/sh\nsleep 8.4242\n' > "$SGHANG/git"; chmod +x "$SGHANG/git"
 sgpayload sg22 "$SG/r22" u22 "cat > src/x.py <<'EOF'
 x = 2
 EOF" | python3 "$H" --pre >/dev/null 2>&1
@@ -1322,7 +1326,7 @@ t=time.time(); subprocess.run([sys.executable,sys.argv[1],"--mark"],input=sys.ar
 chk "22 git hanging on every command: --mark returns in under 7 s (took ${SG_SECS}s)" \
     "$(python3 -c "print('in time' if $SG_SECS < 7 else 'over')")" "in time"
 chk "22 ...and leaves no hung git's sleep behind" \
-    "$(ps -A -o command | grep -c '[s]leep 30.4242')" 0
+    "$(ps -A -o command | grep -c '[s]leep 8.4242')" 0
 chk "22 ...the cwd is recorded as uncertain" \
     "$(grep -c 'git could not list' "$SG/r22/.claude/.bendit-state/pending-sg22" 2>/dev/null || echo 0)" 1
 chk "22 ...and so is CLAUDE_PROJECT_DIR" \

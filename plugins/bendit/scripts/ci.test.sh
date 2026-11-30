@@ -227,6 +227,25 @@ has "  ...the others still counted" "shell: 1/2 suites passed" "$CI_OUT"
 chk "  ...and the stage did not wait for it (took $((t1 - t0))s)" "$([ $((t1 - t0)) -lt 15 ] && echo y || echo n)" y
 cp="$(cat "$F/child.pid")"
 chk "  ...and what it started is dead too (its process group was killed)" "$(kill -0 "$cp" 2>/dev/null && echo alive || echo dead)" dead
+has "  ...said as it happened, not only in the whole log at the end" "hang: TIMED OUT at 2s, killed" "$CI_OUT"
+has "  ...and so is a suite that passed" "ok: ok, " "$CI_OUT"
+
+echo
+echo "shell: a suite that exits leaving a child of its own session behind is not waited for"
+# The child escapes the suite's process group (as a hook's git does), holds the
+# suite's output open, and outlives it. The stage must not wait for it.
+F="$T/escape"; fixture "$F"
+printf '#!/usr/bin/env bash
+python3 -c "import subprocess; print(subprocess.Popen([\"sleep\", \"60\"], start_new_session=True).pid)" > "%s/esc.pid"
+echo fine
+' "$F" \
+  > "$F/plugins/bendit/scripts/esc.test.sh"
+t0=$(date +%s); BENDIT_CI_SUITE_TIMEOUT=30 ci "$F" shell; t1=$(date +%s)
+ep="$(cat "$F/esc.pid" 2>/dev/null)"; ep="${ep:-0}"
+chk "  CONTROL: the escaped child was still running when ci.sh returned" "$(kill -0 "$ep" 2>/dev/null && echo alive || echo dead)" alive
+chk "the stage passed" "$CI_RC" 0
+chk "  ...without waiting for the escaped child (took $((t1 - t0))s)" "$([ $((t1 - t0)) -lt 15 ] && echo y || echo n)" y
+[ "$ep" != 0 ] && kill "$ep" 2>/dev/null
 
 echo
 echo "ci.sh stopped from outside: no suite is left running, no temp dir left"

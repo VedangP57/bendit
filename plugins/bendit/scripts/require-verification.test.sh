@@ -407,6 +407,12 @@ rm -rf "$D"; mark "$T/src/declared2.ts"
 declare_harness 'echo "3 failed" >&2; exit 1'
 trust_harness "$T"   # approved: this case is about what RUNNING it does
 want "a declared harness that FAILS blocks" 2
+# Already refused this turn: a failing harness is let through, not refused twice,
+# and Grok's stopHookActive must take the same path with the same output.
+fh1=$(python3 "$H" <<<"$(printf '{"cwd":"%s","stop_hook_active":true}' "$T")" 2>&1; echo "exit=$?")
+fh2=$(python3 "$H" <<<"$(printf '{"cwd":"%s","stopHookActive":true}' "$T")" 2>&1; echo "exit=$?")
+chk "a failing harness, stop_hook_active: true -> let through (exit 0)" "${fh1##*exit=}" 0
+chk "... and stopHookActive: true gives the same exit and output" "$fh2" "$fh1"
 
 # THE REFUSAL MUST NAME WHAT FAILED. It showed only the last 1,500 chars, so a
 # CI that runs more suites AFTER the failing one buried the failure under a
@@ -601,8 +607,8 @@ chk "--mark: tool_input is a string"       "$(mk '{"tool_input":"x"}')" 0
 chk "--mark: tool_response is a string"    "$(mk '{"tool_name":"Bash","tool_response":"x"}')" 0
 chk "--mark: bashEditDiff is a list"       "$(mk '{"tool_name":"Bash","tool_response":{"bashEditDiff":[1]}}')" 0
 # A crash is forced by replacing an inner function with one that raises.
-crashrv() { # <mode: mark|stop> <stop_hook_active> -> "<stderr-and-stdout> exit=N"
-  printf '{"cwd":"%s","stop_hook_active":%s,"tool_input":{"file_path":"%s/src/c.ts"}}' "$T" "$2" "$T" \
+crashrv() { # <mode: mark|stop> <stop_hook_active> [key] -> "<stderr-and-stdout> exit=N"
+  printf '{"cwd":"%s","%s":%s,"tool_input":{"file_path":"%s/src/c.ts"}}' "$T" "${3:-stop_hook_active}" "$2" "$T" \
   | python3 -c '
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
@@ -620,6 +626,10 @@ esac
 case "$(crashrv stop true)" in
   *systemMessage*"gate itself failed"*"exit=0") printf '  ok    %s\n' "...but not twice in a turn: the person is told instead"; pass=$((pass+1));;
   *) printf '  FAIL  %s: %s\n' "...but not twice in a turn: the person is told instead" "$(crashrv stop true | tail -2)"; fail=$((fail+1));;
+esac
+case "$(crashrv stop true stopHookActive)" in
+  *systemMessage*"gate itself failed"*"exit=0") printf '  ok    %s\n' "...stopHookActive (Grok) too: told, not refused twice"; pass=$((pass+1));;
+  *) printf '  FAIL  %s: %s\n' "...stopHookActive (Grok) too: told, not refused twice" "$(crashrv stop true stopHookActive | tail -2)"; fail=$((fail+1));;
 esac
 case "$(crashrv mark false)" in
   *"could not record this edit"*"exit=2") printf '  ok    %s\n' "a crash in --mark is said, exit 2"; pass=$((pass+1));;
@@ -997,6 +1007,12 @@ chk "CONTROL: an Edit's file_path is always this session's -> blocked" "$(cstop 
 chk "the stamp is removed once the PostToolUse read it" \
     "$(/bin/ls "$BENDIT_VERIFY_INDEX/bash-start" 2>/dev/null | grep -c . || true)" 0
 # --pre never blocks the command: a PreToolUse exit 2 would DENY the Bash call.
+# A SystemExit while importing selfcheck must not leave --pre non-zero (a fake
+# selfcheck beside a COPY of the gate; the real files are untouched).
+FK=$(mktemp -d); cp "$H" "$FK/require-verification.py"; printf 'import sys\nsys.exit(5)\n' > "$FK/selfcheck.py"
+fk=$(printf '{"session_id":"fk1","tool_name":"Bash","tool_input":{"command":"true"}}' | python3 "$FK/require-verification.py" --pre 2>&1; echo "exit=$?")
+chk "--pre: a selfcheck that sys.exit(5)s at import -> exit 0, silent" "$fk" "exit=0"
+rm -rf "$FK"
 chk "--pre with garbage exits 0 (a PreToolUse 2 would deny the command)" \
     "$(printf 'not json' | python3 "$H" --pre >/dev/null 2>&1; echo $?)" 0
 pt0=$(python3 -c 'import time;print(time.time())')

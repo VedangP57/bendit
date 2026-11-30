@@ -515,7 +515,7 @@ def pre(raw: str) -> int:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import selfcheck
         selfcheck.ensure_live(raw)
-    except Exception:
+    except BaseException:   # a SystemExit at import would make a PreToolUse hook exit non-zero
         pass
     return 0
 

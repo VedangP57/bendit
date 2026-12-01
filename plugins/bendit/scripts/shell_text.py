@@ -639,8 +639,15 @@ def unwrap(argv: List[str]) -> List[str]:
                 a = a[i:]
                 continue
             return [name] + a[1:]
+        if name in _GIT_DASHED:
+            # `git-push` / `.../git-core/git-send-pack` is the program `git
+            # push` runs: every rule reads it as `git push`.
+            return ['git', name[4:]] + a[1:]
         return [name] + a[1:]
     return a
+
+
+_GIT_DASHED = frozenset({'git-push', 'git-send-pack'})
 
 
 # Container runners: `docker exec [opts] CTR cmd...`, `docker compose exec

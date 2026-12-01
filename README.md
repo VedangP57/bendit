@@ -39,7 +39,7 @@ npx bendit
 ```
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.5.3/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.5.4/install.sh | bash
 ```
 
 ```bash
@@ -62,7 +62,7 @@ computer needs, and shows you the list before it changes anything:
 
 ```text
 Install bendit (github.com/VedangP57/bendit) in this project.
-Follow https://raw.githubusercontent.com/VedangP57/bendit/v0.5.3/INSTALL.md step by step; use no other web page.
+Follow https://raw.githubusercontent.com/VedangP57/bendit/v0.5.4/INSTALL.md step by step; use no other web page.
 Before you install or change anything, show me the full list and wait for my yes.
 Never run the approval (--trust) command yourself. When done, tell me in plain words the steps only I can do.
 ```
@@ -105,7 +105,7 @@ exactly as Claude Code hands it over. It refuses, and the folder is still there:
 
 ```console
 $ echo '{"tool_name":"Bash","tool_input":{"command":"rm -rf ./build-old"}}' | python3 "$BENDIT/plugins/bendit/scripts/block-dangerous-bash.py"; echo "exit code: $?"
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 exit code: 2
 ```
@@ -301,8 +301,18 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   by writing a one-line reason. You are always shown that reason.
 - **Your check runs with your permissions.** Once you approve it, the Stop gate
   runs `.claude/verify-harness` unsandboxed. Change it, and it needs approval again.
-- **A code change made only through a shell command may not be noticed**, so
-  the test check may not run. Seen once in 32 checked runs.
+- **Some shell writes are not noticed.** A code change made through a shell
+  command is caught, deletions included: git says which files changed after
+  the command started. Not caught: files git ignores, files a background
+  command writes after the command returns, a second repo the command reaches
+  with `cd` while the session's folder stays in the first, and commands that
+  run without the start-time record. A `touch`, rewriting an already-changed
+  file with the same content, or deleting a folder (for example
+  `rm -rf src/__pycache__`, because the folder it was in gets a new
+  timestamp) can make the check run once more: an extra test run, never a
+  wrong pass. So can a repo where git takes more than 5 seconds to answer, or
+  a command that writes more than 2,000 code files into folders git does not
+  track yet.
   [Details](docs/reference.md#the-stop-gate-in-detail).
 - **Advice is advice.** Notes and skills can be ignored.
 - **Claude Code only**, on **macOS and Linux**. The installer refuses Windows.
@@ -310,6 +320,17 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   optional session brief's DNS/TCP checks of hosts and ports your project
   lists (none by default). The installer fetches bendit from GitHub, and your
   approved check does whatever its commands do.
+
+## What the plugin itself runs
+
+The guards, the Stop gate and the self-check are local `python3` scripts (standard
+library only) that Claude Code starts on your machine. They send nothing to any
+server and call no AI service. Three helpers can touch the network, only when you
+use them: `/bendit:adopt` makes one anonymous request to github.com to see whether
+the repository is public, the optional start-of-session brief checks whether the
+local services your project names are reachable, and `/bendit:verify` talks to your
+own app on `localhost`. The `curl` installer is separate and optional: you run it
+once to set bendit up, and the plugin does not need it afterwards.
 
 ## How it works
 
@@ -417,7 +438,7 @@ claude plugin install bendit@bendit
 ```
 
 The install line at the top is pinned to this release:
-`https://raw.githubusercontent.com/VedangP57/bendit/v0.5.3/install.sh`. The
+`https://raw.githubusercontent.com/VedangP57/bendit/v0.5.4/install.sh`. The
 commands below use `main`, which is always the newest release. Put `/<tag>/` in
 place of `/main/` for any other release.
 
@@ -450,6 +471,7 @@ All in [docs/reference.md](docs/reference.md):
 - [Grow your own guard](docs/reference.md#grow-your-own-guard)
 - [The ladder](docs/reference.md#the-ladder): which layer should hold a rule
 - [Measuring whether a rule works](docs/reference.md#measuring-whether-a-rule-works)
+- [Grok Build compatibility](docs/compat-grok-build.md): not yet tested there, and what to check
 - [Platform support](docs/reference.md#platform-support), [where bendit keeps state](docs/reference.md#where-bendit-keeps-state) and [repository layout](docs/reference.md#repository-layout)
 
 Design decisions are in [docs/design.md](docs/design.md); the method and its

@@ -42,7 +42,7 @@ bendit                 # run in your project folder
 ```
 
 That URL is "latest". To pin a release, put its tag in the URL, for example
-`https://raw.githubusercontent.com/VedangP57/bendit/v0.5.3/install.sh`
+`https://raw.githubusercontent.com/VedangP57/bendit/v0.5.4/install.sh`
 (`/<tag>/` for any other release).
 
 **What it does.** The installer checks that your machine has what bendit needs
@@ -306,12 +306,36 @@ It refuses:
   `cd /tmp && rm -rf node_modules`, node and python one-liners
   (`fs.rmSync` recursive, `shutil.rmtree`), `rimraf`, `find -delete`. Only a
   folder inside `/tmp` or `$TMPDIR` (including macOS's `/var/folders/…/T/`)
-  may be deleted;
+  may be deleted, and a known build cache inside the git repository the
+  session is in: `.next`, `.turbo`, `.parcel-cache`, `.pytest_cache`,
+  `__pycache__`, `node_modules/.cache` and `node_modules/.vite`, at any depth
+  (`rm -rf .next node_modules/.vite`, `rm -r apps/web/.next`). Each must be a
+  plain relative path, not a symlink, and must still be inside the repository
+  once resolved; a plain `rm` only, with no `cd` anywhere in the command.
+  `dist`, `build` and `node_modules` are still refused;
 - destructive SQL through a database client: `DROP`, `TRUNCATE`,
   `ALTER TABLE … DROP`, `DELETE` with no `WHERE`;
 - `supabase db push` and `supabase db reset`; `prisma migrate reset` and
   `prisma db push --force-reset`;
-- force pushes (`--force`, `-f`, `+refspec`, `--mirror`, `--delete`, `:branch`);
+- force pushes (`--force`, `-f`, `+refspec`, `--mirror`, `--delete`, `:branch`),
+  also through git's dashed programs (`git-push`, `/usr/lib/git-core/git-push`);
+- `git send-pack`, the plumbing under push (or `git-send-pack`, by any path),
+  with `--force`/`-f` (any `--force*` form), a `+refspec`, `--mirror`, a
+  `:ref` delete or `--stdin` (rule `send-pack-force`); a plain fast-forward
+  send-pack is allowed. A dashed program run from a folder a command
+  substitution computes (`$(git --exec-path)/git-send-pack`) is refused
+  whatever its options;
+- an interpreter one-liner (`perl -e/-E`, `ruby -e`, `php -r`, `python -c`,
+  `node`/`bun`/`deno -e`, `lua -e`, `Rscript -e`, `osascript -e`,
+  `expect -c`, `pwsh`/`powershell`, and any version suffix such as
+  `python3.13t` or `perl5.36`), or one fed its program by a heredoc, a
+  here-string or a pipe (`python3 - <<'EOF'`, `tclsh <<< …`), whose text names
+  `git` and `push` or `send-pack`. The text is read with escapes decoded
+  (`\x75`, `\x{75}`, `\u0075`, `\u{75}`, `\U00000075`, `\165`,
+  `\N{LATIN SMALL LETTER U}`) and quotes, joining operators and spaces
+  removed, so `"pu"."sh"` counts (rule `push-in-one-liner`). An escape it
+  cannot decode (an unknown `\N{…}` name) and a PowerShell `-EncodedCommand`
+  are refused outright;
 - a lease push that would discard someone else's commits, in any form
   (`--force-with-lease`, `=<ref>`, `=<ref>:<expect>`, `=<sha>`). The expected
   commit is the explicit one, or else the local remote-tracking ref of the
@@ -416,11 +440,28 @@ argument, so `git commit -m "explain rm -rf"` is allowed.
 **Known gaps** (listed in the guard's header): a command behind a variable, a
 script file (`bash clean.sh`), `ssh host 'rm …'`, brace expansion,
 `busybox`/`parallel`/`flock`/`docker run`, `psql -f drop.sql`, symlinks,
-perl and ruby one-liners, and forging bendit's own state files. A plain force
+perl and ruby one-liners that delete files, and forging bendit's own state
+files. A one-liner's text is read, not run, so a push still gets through when
+its words are built at run time (`chr()`, `bytes.fromhex`, base64, a reversed
+string, `.replace()`, `'u'*1`), when the one-liner reads a script file
+(`exec(open('p.py').read())`), from `awk`/`gawk`'s `system()`, when the
+refspec is held in a variable (`R=+a:b; git push origin $R`), and behind
+runners the guard does not unwrap (`uv run`, `uvx` and others not listed
+above). Reading text also refuses some harmless commands (fail-closed): any
+one-liner that only mentions both words (`python3 -c "print('git push')"`,
+a JS `arr.push(…)` next to `github`), a script fed a heredoc whose data names
+both, and a perl `\N{3}` regex (read as an unknown `\N{…}` name). A plain force
 push that comes from git config is not detected: `remote.<r>.mirror`, a `+`
 refspec in `remote.<r>.push`, or an alias to `push --force` (given with `-c`,
 set by `git config`, or on disk). Nor is a push in a script or git hook
-written and then run in the same command.
+written and then run in the same command. Three more force pushes get
+through: `git http-push --force`, `git update-ref` run on a local bare
+remote (it moves the remote's branch without a push), and `git $X -f` with
+the subcommand held in a variable. The build-cache allowance trusts the
+session's folder: a script that changes directory itself
+(`python3 -c "os.chdir(…); os.system('rm -rf .next')"`), or a shell function
+such as `z` or `j` run earlier in the command, can make a cache delete land in
+another folder.
 
 The test suite feeds it more than 360 commands and snapshots every message
 ([`block-dangerous-bash.expected`](../plugins/bendit/scripts/block-dangerous-bash.expected)).
@@ -469,19 +510,61 @@ you, for example `[bendit] <name>: verified by /bendit:verify at <time>`.
 `verified`, deleting the marks log, writing the approval list directly or
 faking a terminal. "The gate stops an agent that is hasty, not one set on lying."
 
-**Known limit: a change made only through a shell command may not be marked.**
-The gate learns that code changed from PostToolUse marks. For Edit, Write and
-MultiEdit it reads the file named in `tool_input`; for Bash it relies on the
-changed files the tool reports (`tool_response.bashEditDiff.changedFiles`, read
-in `edited()` in `require-verification.py`). If that report is missing or
-empty, no mark is recorded and the gate has nothing to verify. In the v0.5.3
-release check, 1 of 32 Haiku runs, with the test command approved, wrote its
-change only with `cat > timesheet/hours.py <<'EOF' ... EOF` and no Edit or Write
-tool. The gate never ran the tests and the run ended with them failing. It was
-the only run that wrote code that way and the only one the gate missed; every
-run that used Edit or Write was checked. Why that run recorded no mark has not
-been established, and it is under investigation. The gap predates v0.5.3:
-`require-verification.py` and `hooks.json` are unchanged since v0.5.2.
+**Changes made through a shell command.** The gate learns that code changed
+from PostToolUse marks. For Edit, Write and MultiEdit it reads the file named in
+`tool_input`. For Bash it takes the union of two lists (`edited()` in
+`require-verification.py`):
+
+- the changed files Claude Code reports (`tool_response.bashEditDiff.changedFiles`).
+  Claude Code sends this only in auto and bypassPermissions mode, and its docs
+  call it best effort;
+- the files git reports as changed (`git status`, plus files named by commits
+  made since the command started), in the shell's repo, the launch folder's
+  repo and every repo the session already marked, kept only if the file was
+  written at or after the command started (the PreToolUse `--pre` record, less
+  one second).
+
+Before v0.5.4 only the first list was read, so outside auto and bypass mode a
+change written with `cat > timesheet/hours.py <<'EOF' ... EOF` and no Edit or
+Write tool was never marked: in the v0.5.3 release check (dontAsk mode) 1 of 32
+runs ended with its tests failing that way. `/bendit:doctor` (`selfcheck.py
+--session`) prints `shell edits: tracked by git (Claude Code reports them only
+in auto/bypass mode)`.
+
+A tracked file the command deleted (`rm`, `git rm`) counts when the folder it
+was in changed after the command started. A folder git does not track yet is
+one entry in `git status` (`--untracked-files=normal`); the gate looks inside
+it and checks each file's time, skipping `node_modules/` and the other folders
+it never gates. File names that are not UTF-8 are read as names, not errors.
+If git cannot answer in a repo, that repo is treated as changed (fail closed):
+the gate asks for verification there once, and the pending list says git could
+not list what changed. The same happens when git fails, or does not answer in
+time: all of git's work for one command, finding the repo included, gets 5
+seconds (`GIT_BUDGET`), and each git call at most 4; a git that hangs is
+killed with everything it started. So the hook finishes inside its 10-second
+limit even when git hangs, and anything it could not check is treated as
+changed: a repo not read in time, or a folder where git could not even say
+which repo it is in. So is a repo where the
+command wrote more than 2,000 code files into untracked folders (`WALK_CAP`).
+`/bendit:doctor` names such a repo: `git could not list changes in <repo>`.
+Each repo is read on its own, so a failure in one does not hide the others.
+
+What is still not caught: files git ignores; files a background command writes
+after the command returns; a second repo the command reaches with `cd` while the
+payload's cwd stays in the first (only the cwd's repo, the launch folder's repo
+and repos the session already marked are read); and a command with no
+start-time record (no `tool_use_id`, or an older `hooks.json` without `--pre`).
+There git's list adds nothing, because marking every dirty file on every read
+would refuse every turn. A file named in a read-only command is not marked on
+the strength of the name alone.
+
+What can be marked when it should not: a file another writer (your editor,
+another session's shell command) changes while the command runs, and an
+already-changed file the command only `touch`es or rewrites with identical
+content, and a deleted folder (`rm -rf src/__pycache__`): the folder it was in
+gets a new timestamp, so a tracked file deleted from it earlier is counted
+again. The cost is one more run of the check, never a wrong pass. Another
+session's Edit-tool writes are recognised and left out.
 
 **Generating a harness.** `scripts/scaffold-verification-skill.sh <repo>
 [--dry-run] [--kind web|cli|library] [--dev] [--pm npm|pnpm|yarn|bun] [--name] [--force]

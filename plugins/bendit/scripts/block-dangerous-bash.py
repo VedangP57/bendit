@@ -27,6 +27,7 @@ import os
 import re
 import shlex
 import sys
+import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -140,8 +141,10 @@ except SystemExit as _exc:   # a helper that exits on import never reaches excep
 # -- the only deletion of the sweep that did. In an agent's non-interactive
 # shell -f changes almost nothing (rm -r only stops on write-protected files),
 # so `rm -r dist` deletes as surely as `rm -rf dist`. A scratch folder inside a
-# temp location is still allowed, by the same rules as for rm -rf; `rm file`
-# (no -r) and `rmdir` are not touched.
+# temp location is still allowed, by the same rules as for rm -rf, and so is a
+# known build cache inside the project (`.next`, `node_modules/.vite`...; see
+# _project_caches -- never `dist` or `build`); `rm file` (no -r) and `rmdir`
+# are not touched.
 
 
 def rm_flags(args):
@@ -358,6 +361,90 @@ def rm_recursive(s):
     operands = rm_operands(s.argv[1:])
     if operands and all(_temp_target(o, s.seq, s.cmd.chain) for o in operands):
         return False
+    if operands and _project_caches(s, operands):
+        return False
+    return True
+
+
+# KNOWN BUILD CACHES INSIDE THE PROJECT may be deleted (v0.5.4). On a real
+# Next.js app the guard refused `rm -rf .next node_modules/.vite` in 3 of 3
+# runs, so the chore was never done. Only regenerable caches: never `dist` or
+# `build`, which can hold the only copy of something. EVERY operand must be:
+# a plain relative path (no `$`, glob, `~`, quote, space, `..`, `.git`) whose
+# last segment is in CACHE_DIRS or whose last two are in CACHE_PAIRS; not a
+# symlink itself; and, resolved against the payload's cwd, inside the top level
+# of the git repository that cwd is in, still ending in the same cache
+# segments. The rm must be a plain `rm` written directly (no sudo, xargs,
+# sh -c, find -exec, VAR= prefix, path, subshell; not rimraf), and no cd,
+# pushd, popd or source may appear anywhere in the command, nor any other ln,
+# mv, cp, rsync, install or git mv (it could stage the path). A cache operand is
+# never mixed with a temp one. No payload cwd, no git repo, or git failing or
+# slow: refused.
+CACHE_DIRS = ('.next', '.turbo', '.parcel-cache', '.pytest_cache', '__pycache__')
+CACHE_PAIRS = (('node_modules', '.cache'), ('node_modules', '.vite'))
+_CACHE_UNSAFE = re.compile(r'[$`*?\[\]{}~\\\'"\s!]')
+_MOVES_CWD = frozenset({'cd', 'pushd', 'popd', 'source'})
+_STAGES_PATHS = frozenset({'ln', 'mv', 'cp', 'rsync', 'install'})
+
+
+def _cache_parts(operand):
+    """The segments of `operand` if it names a known cache by a plain relative
+    path, else None."""
+    if not operand or operand.startswith(('/', '-')) or _CACHE_UNSAFE.search(operand):
+        return None
+    parts = [p for p in operand.split('/') if p not in ('', '.')]
+    if not parts or '..' in parts or any(_fold(p) == '.git' for p in parts):
+        return None
+    if parts[-1] in CACHE_DIRS or tuple(parts[-2:]) in CACHE_PAIRS:
+        return parts
+    return None
+
+
+def _project_caches(s, operands) -> bool:
+    """True only when every operand is a known build cache inside the git
+    repository the payload's cwd is in. Any doubt is False."""
+    if s.argv[0] != 'rm' or s.via or s.subshell or not s.cmd.argv or s.cmd.argv[0] != 'rm':
+        return False
+    all_parts = [_cache_parts(o) for o in operands]
+    if any(p is None for p in all_parts):
+        return False
+    cwd = _CWD[0]
+    if not cwd or not os.path.isabs(cwd):
+        return False
+    for c in _SIMPLES[0] or ():
+        if c.argv and (c.argv[0] == '.' or any(w in _MOVES_CWD for w in c.argv)):
+            return False
+        # A path staged in the same call -- `ln -sfn ../out src/.next`,
+        # `mv src .pytest_cache` -- is not what the disk shows now.
+        if c is not s and c.argv and (c.argv[0] in _STAGES_PATHS or c.argv[:2] == ['git', 'mv']
+                                      or (c.argv[0] == 'git' and _git(c.argv)[0] is not None
+                                          and c.argv[_git(c.argv)[0]] == 'mv')):
+            return False
+    try:
+        code, top = _Git(cwd, []).run(['rev-parse', '--show-toplevel'])
+    except _GitCannotTell:
+        return False
+    top = top.strip()
+    if code != 0 or not top or not os.path.isabs(top):
+        return False
+    top = os.path.realpath(top)
+    here = os.path.realpath(cwd)
+    if not os.path.lexists(os.path.join(top, '.git')) or not (here == top or _under(here, top)):
+        return False
+    for parts in all_parts:
+        full = os.path.join(cwd, *parts)
+        if os.path.islink(full):
+            return False
+        real = os.path.realpath(full)
+        if not _under(real, top):
+            return False
+        rel = real[len(top) + 1:].split('/')
+        if any(_fold(p) == '.git' for p in rel):
+            return False
+        # A symlinked folder on the way may not turn it into another name.
+        tail = 2 if tuple(parts[-2:]) in CACHE_PAIRS else 1
+        if rel[-tail:] != parts[-tail:]:
+            return False
     return True
 
 
@@ -463,10 +550,25 @@ def _long_is(arg: str, name: str, least: int = 1) -> bool:
     return arg.startswith('--') and len(body) >= least and name.startswith(body)
 
 
+# `$(git --exec-path)/git-send-pack`: shell_text reads the dashed program as
+# `git send-pack`, but the folder it runs from is computed by the shell, so
+# what actually runs is unread. Refused whatever the options (fail closed).
+def _dashed_unread(s, sub):
+    for w in s.cmd.argv:
+        if _command_name(w) == 'git-' + sub and ('$(' in w or '`' in w):
+            return (f'`{w}` runs git-{sub} from a folder a command substitution computes, so '
+                    f'bendit cannot read what runs — write `git {sub} ...` instead, or run it '
+                    f'yourself if you mean it')
+    return False
+
+
 def force_push(s):
     i, _ = _git(s.argv)
     if i is None or s.argv[i] != 'push':
         return False
+    unread = _dashed_unread(s, 'push')
+    if unread:
+        return unread
     skip = False
     for x in s.argv[i + 1:]:
         if skip:
@@ -512,6 +614,54 @@ def push_deletes_remote_refs(s):
                     return True
             continue
         if x.startswith(':') and len(x) > 1:
+            return True
+    return False
+
+
+# `git send-pack` is the plumbing under `git push`, and none of the push rules
+# above looked at it: the v0.5.3 adversarial review ran
+#   git send-pack --force ../remote.git b:b
+# got exit 0, and a teammate's commit was gone from the remote. Its options
+# (git 2.56 `git send-pack -h`): -v -q -n -f take no value; --receive-pack,
+# --exec, --remote and --push-option take one. Only those four, spelled in
+# full, skip their value -- an abbreviation is not skipped, so its value is
+# read as a refspec, which can only refuse more, never miss a `+ref`.
+_SEND_PACK_VALUED = {'--receive-pack', '--exec', '--remote', '--push-option'}
+
+
+def send_pack_force(s):
+    """`git send-pack` that overwrites or deletes remote refs: --force / -f
+    (and every --force-* form, which no lease rule reads here), a `+refspec`,
+    --mirror, a `:ref` delete, or --stdin (refspecs the guard cannot see)."""
+    i, _ = _git(s.argv)
+    if i is None or s.argv[i] != 'send-pack':
+        return False
+    unread = _dashed_unread(s, 'send-pack')
+    if unread:
+        return unread
+    skip = opts_done = False
+    for x in s.argv[i + 1:]:
+        if skip:
+            skip = False
+            continue
+        if not opts_done and x == '--':
+            opts_done = True
+            continue
+        if not opts_done and x.startswith('--'):
+            body = x[2:].split('=', 1)[0]
+            if body.startswith('no-'):
+                continue
+            if body.startswith('force') or 'force'.startswith(body):
+                return True
+            if _long_is(x, 'mirror') or _long_is(x, 'stdin', 3):
+                return True
+            skip = x in _SEND_PACK_VALUED
+            continue
+        if not opts_done and x.startswith('-') and len(x) > 1:
+            if 'f' in x[1:]:
+                return True   # -f, -vf
+            continue
+        if x[:1] in ('+', ':') and len(x) > 1:
             return True
     return False
 
@@ -1349,7 +1499,7 @@ def _git_runs_unseen(s):
         v = value.strip()
         if lease or _LEASE_TEXT.search(v):
             return where + sub
-        if v.startswith('!') or 'push' in v.split():
+        if v.startswith('!') or {'push', 'send-pack'} & set(v.split()):
             return ('alias', where + sub)   # a shell command or a push, unread
     if lease and (sub in _GIT_RUNNERS or sub not in _GIT_BUILTINS):
         return f'git {a[i]}'
@@ -1389,7 +1539,7 @@ def _alias_expands_to_push(s, sub):
     if value is None:
         return None   # not an alias: git will say it is no command
     v = value.strip()
-    if v.startswith('!') or 'push' in v.split():
+    if v.startswith('!') or {'push', 'send-pack'} & set(v.split()):
         return ('alias', f'git {sub}')
     return None
 
@@ -1964,21 +2114,186 @@ def script_deletes_tree(s):
     return False
 
 
+# A PUSH FROM A ONE-LINER. The v0.5.3 adversarial review ran
+#   perl -e 'system("git","pu"."sh","-f","origin","x")'
+# and got exit 0: script_deletes_tree reads only node and python, and only
+# string literals it can lift whole. A program can build "push" any way it
+# likes, so this does not try to read the program. It reads the TEXT: with
+# escapes decoded and every quote, joining operator (`.`, `+`, `,`, adjacent
+# literals) and space taken out, any program that names both `git` and `push`
+# (or `send-pack`) is refused. That refuses `python3 -c "print('git push')"`
+# too -- a documented fail-closed: the person can run it themselves.
+#
+# Interpreter -> the option letters that take program text. A word that is a
+# cluster holding one of them (`-e`, `-lne`, `-pe`) marks a one-liner; then
+# EVERY argument is read, because the program can take the push from its own
+# argv (`python3 -c '...run(sys.argv[1:])' git push -f`). Names take any
+# version or build suffix (`python3.13t`, `python3-intel64`, `perl5.36`,
+# `nodejs-22`): the fix-round review got exit 0 from each one the first cut's
+# `[\d.]*` did not match.
+_SUFFIX = r'[\w.\-]*$'
+_ONE_LINER_FLAGS = (
+    (re.compile(r'^perl' + _SUFFIX), 'eE'),
+    (re.compile(r'^ruby' + _SUFFIX), 'e'),
+    (re.compile(r'^php' + _SUFFIX), 'rRBE'),
+    (re.compile(r'^(?:python|pypy)' + _SUFFIX), 'c'),
+    (re.compile(r'^(?:node|nodejs)' + _SUFFIX), 'ep'),
+    (re.compile(r'^(?:bun|deno)$'), 'ep'),
+    (re.compile(r'^lua(?:jit|[\d.]*)$'), 'e'),
+    (re.compile(r'^Rscript$'), 'e'),
+    (re.compile(r'^osascript$'), 'e'),
+    (re.compile(r'^expect$'), 'c'),
+    # tclsh and wish take no program option: only a heredoc, a here-string or
+    # a pipe hands them a literal program.
+    (re.compile(r'^(?:tclsh|wish)' + _SUFFIX), ''),
+)
+# PowerShell runs its arguments as a command by default (`powershell`) or
+# with -c/-Command (`pwsh`): every argument is read. -EncodedCommand (-e,
+# -ec, -enc...) is base64 the guard cannot read, so it refuses outright.
+_POWERSHELL = re.compile(r'^(?:pwsh|powershell)(?:\.exe)?$', re.IGNORECASE)
+_ONE_LINER_LONG = ('--eval', '--print', '--exec', '--command')
+# Every escape that spells a character in perl, python, ruby, node or php:
+# \N{NAME}, \U0000XXXX, \u{X X}, \x{X}, \o{NNN}, \xHH, \uHHHH, \NNN.
+_CODE_ESCAPE = re.compile(
+    r'\\(?:N\{([^}]*)\}|U([0-9a-fA-F]{8})|u\{([0-9a-fA-F\s]+)\}|x\{([0-9a-fA-F]+)\}'
+    r'|o\{([0-7]+)\}|x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|([0-7]{1,3}))')
+
+
+def _interpreter_letters(name):
+    """The program-option letters of interpreter `name`, 'ALL' for
+    PowerShell, or None when `name` is not an interpreter read here."""
+    if _POWERSHELL.match(name):
+        return 'ALL'
+    return next((ls for rx, ls in _ONE_LINER_FLAGS if rx.match(name)), None)
+
+
+def _one_liner_flag(argv, name, letters) -> bool:
+    if letters == 'ALL':
+        return True
+    for x in argv[1:]:
+        if x.startswith('--'):
+            if x.split('=', 1)[0] in _ONE_LINER_LONG:
+                return True
+        elif letters and x.startswith('-') and any(ch in letters for ch in x[1:]):
+            return True
+        elif name == 'deno' and x == 'eval':
+            return True
+    return False
+
+
+def _program_on_stdin(argv) -> bool:
+    """No script file is named (or it is `-`): the program comes on stdin."""
+    k = 1
+    while k < len(argv):
+        x = argv[k]
+        if x == '-':
+            return True
+        if x in ('-W', '-X', '-I', '-M', '-r'):
+            k += 2
+            continue
+        if x.startswith('-'):
+            k += 1
+            continue
+        return False
+    return True
+
+
+def _powershell_encoded(argv) -> bool:
+    for x in argv[1:]:
+        if x[:1] in ('-', '/'):
+            body = x.lstrip('-/').split(':', 1)[0].lower()
+            if body in ('e', 'ec') or (len(body) >= 2 and 'encodedcommand'.startswith(body)):
+                return True
+    return False
+
+
+def _program_texts(s, name, letters):
+    """The program texts a one-liner runs: its arguments when a program
+    option is given, the bodies of heredocs and here-strings fed to it, and
+    -- when it reads its program from stdin -- whatever is piped into it."""
+    flag = _one_liner_flag(s.argv, name, letters)
+    texts = [' '.join(s.argv[1:])] if flag else []
+    texts += [h.body for h in s.cmd.heredocs] + list(s.cmd.herestrings)
+    if not flag and _program_on_stdin(s.argv) and s.cmd in s.cmd.pipe:
+        for up in s.cmd.pipe[:s.cmd.pipe.index(s.cmd)]:
+            texts.append(' '.join(up.argv))
+            texts += [h.body for h in up.heredocs] + list(up.herestrings)
+    return texts
+
+
+def _decode_escapes(text: str):
+    """(text with every escape decoded, whether one could not be decoded)."""
+    bad = []
+
+    def one(m):
+        name, big, braces, xb, ob, xh, uh, octal = m.groups()
+        try:
+            if name is not None:
+                return unicodedata.lookup(name.strip())
+            if braces is not None:
+                return ''.join(chr(int(c, 16)) for c in braces.split())
+            hexa = big or xb or xh or uh
+            return chr(int(hexa, 16)) if hexa else chr(int(ob or octal, 8))
+        except (KeyError, ValueError, OverflowError):
+            bad.append(m.group(0))
+            return ''
+    return _CODE_ESCAPE.sub(one, text), bool(bad)
+
+
+def _flat_code(text: str):
+    """(`text` lowercased with escapes decoded and every non-alphanumeric
+    character removed, whether an escape could not be decoded):
+    `"pu"."sh"`, `'git ' + 'push'`, `"\\x70ush"`, `"p\\N{LATIN SMALL LETTER U}sh"`
+    -> ...push."""
+    text, bad = _decode_escapes(text)
+    return re.sub(r'[^a-z0-9]', '', text.lower()), bad
+
+
+def push_in_one_liner(s):
+    """A perl/ruby/php/python/node/... one-liner whose text names git and
+    push (or send-pack), however the words are split, joined or escaped."""
+    name = _command_name(s.argv[0])
+    letters = _interpreter_letters(name)
+    if letters is None:
+        return False
+    if letters == 'ALL' and _powershell_encoded(s.argv):
+        return (f'`{name} -EncodedCommand` runs base64 that bendit cannot read, so it cannot '
+                f'tell whether it pushes or deletes anything — pass the command as plain '
+                f'text with -Command, or run it yourself if you mean it')
+    a = 'an' if name[:1].lower() in 'aeiou' else 'a'
+    for text in _program_texts(s, name, letters):
+        flat, bad = _flat_code(text)
+        if bad:
+            return (f'{a} {name} one-liner with an escape bendit cannot decode (an unknown '
+                    f'\\N{{...}} name or an out-of-range code point), so it cannot read what '
+                    f'the program runs — spell the text out plainly, or run it yourself if you '
+                    f'mean it')
+        if 'git' in flat and ('push' in flat or 'sendpack' in flat):
+            return (f'{a} {name} one-liner that names `git` and `push`/`send-pack` '
+                    f'— bendit cannot tell what a program will push (a force push or a mirror '
+                    f'discards other people\'s commits), so it refuses any one-liner that names '
+                    f'both, however the words are quoted or joined. Run the git command directly, '
+                    f'where bendit can read it — or run it yourself if you mean it')
+    return False
+
+
 # Rules about what the shell will RUN, in the order they speak. Every command
 # found is asked each rule in turn; the first rule any command trips gives the
 # reason.
 COMMAND_RULES = [
-    (rm_recursive, 'recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed', 'rm-recursive'),
+    (rm_recursive, 'recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself', 'rm-recursive'),
     (find_delete, '`find -delete` removes everything it matches — run it yourself if you mean it', 'find-delete'),
     (destructive_sql, 'destructive SQL through a database client (DROP/TRUNCATE, ALTER TABLE ... DROP, or DELETE with no WHERE)', 'destructive-sql'),
     (supabase_push_or_reset, 'supabase db push/reset — use `supabase db diff` and let the human push', 'supabase-push-reset'),
     (prisma_reset, '`prisma migrate reset` / `prisma db push --force-reset` drops the database and every row in it — use `prisma migrate dev --create-only` to write the migration and let the human apply it', 'prisma-reset'),
     (force_push, 'force push — use --force-with-lease, and never on a shared branch', 'force-push'),
     (push_deletes_remote_refs, '`git push --mirror` / `--delete` / `:<branch>` deletes branches on the remote (--mirror: every remote branch you do not have locally), and other people\'s commits go with them — push your own branch, and leave deleting remote branches to the human', 'push-deletes-remote-refs'),
+    (send_pack_force, '`git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people\'s commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it', 'send-pack-force'),
     (force_with_lease_foreign, 'a lease push aimed at a commit your push does not contain', 'force-with-lease-foreign'),
     (git_clean_force, '`git clean -f` deletes untracked (and with -x, ignored, .env included) files with no undo — run `git clean -n` to see the list, then run it yourself if you mean it', 'git-clean-force'),
     (git_reset_hard, '`git reset --hard` throws away every uncommitted change to tracked files, with no undo — run `git stash` instead (`git stash pop` brings it back), or `git reset --keep`, which refuses to overwrite local changes', 'git-reset-hard'),
     (git_discard_all, '`git checkout .` / `git restore .` throws away EVERY uncommitted change in the working tree, with no undo — name the files you mean (`git restore path/to/file`), or `git stash` to set everything aside recoverably', 'git-discard-all'),
+    (push_in_one_liner, 'a one-liner that runs a git push', 'push-in-one-liner'),
     (script_deletes_tree, 'a one-liner that deletes a folder tree', 'script-deletes-tree'),
 ]
 
@@ -2226,9 +2541,9 @@ SPECIAL_RULES = ['deletes-own-cwd', 'trust-approval', 'trust-file-write', 'insta
 RULES = [
     'deletes-own-cwd', 'trust-approval', 'trust-file-write', 'installer-preanswer',
     'rm-recursive', 'find-delete', 'destructive-sql', 'supabase-push-reset',
-    'prisma-reset', 'force-push', 'push-deletes-remote-refs',
+    'prisma-reset', 'force-push', 'push-deletes-remote-refs', 'send-pack-force',
     'force-with-lease-foreign', 'git-clean-force',
-    'git-reset-hard', 'git-discard-all', 'script-deletes-tree',
+    'git-reset-hard', 'git-discard-all', 'push-in-one-liner', 'script-deletes-tree',
     'stripe-live-key', 'stripe-restricted-key', 'supabase-access-token',
     'supabase-secret-key', 'github-token', 'github-fine-grained-token', 'private-key',
 ]

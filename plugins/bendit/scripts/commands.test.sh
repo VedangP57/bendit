@@ -102,6 +102,12 @@ pin "$NG" 'Never invent or retype a command to replay'
 pin "$NG" 'Exit 1 on a replay means the guard is not proven'
 pin "$NG" 'never weaken the replay'
 pin "$NG" 'Adapted from poteto'"'"'s pstack'
+# v0.5.4: name the risk first when a description could mean several.
+pin "$NG" 'more than one'
+pin "$NG" 'readings'
+pin "$NG" 'tells it apart'
+pin "$NG" 'likeliest'
+pin "$NG" "adapted from pstack's /reframe"
 hasnt "$NG" '.claude/settings.json" >'
 pin "$GW" 'new-guard.sh <name> --replay "<the real command>"'
 pin "$GW" '`/bendit:guard-report`'
@@ -191,6 +197,9 @@ pin "$DR" 'never a WARN, never an update command, never a reason to reopen Claud
 pin "$DR" 'a checkout with only a `note:` line is never WARN'
 hasnt "$DR" '(WARN when its version differs)'
 pin "$DR" 'the main checkout has no bendit install'
+# v0.5.4: the table always shows the window and host rows; a git failure is its own WARN row.
+pin "$DR" 'one `window` row (`live`, `not live` or `unknown`, with the line'"'"'s text as the detail), one `host` row (`Claude Code`, `Grok Build` or `unknown`), both before the `version` row'
+pin "$DR" 'its own row with result WARN'
 # Review M1: the report template names every copy: state.
 pin "$REF/quick.md" 'copy: <installed / installer copy / other copy>'
 # Review M2: the step 6 block itself says --pm is for Node only.

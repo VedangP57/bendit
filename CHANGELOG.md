@@ -2,7 +2,81 @@
 
 All notable changes. Dates are UTC.
 
-## [Unreleased]
+## [0.5.4] - 2026-11-30
+
+Closes gaps found after 0.5.3: the Stop gate sees more of what a shell command
+writes, the force-push guard is harder to get around, and the install check and
+doctor say more.
+
+### Fixed
+- **The Stop gate notices code written by shell commands.** Claude Code reports
+  a Bash call's changed files only in auto and bypass mode, so in every other
+  mode a change written with `cat > file <<'EOF'`, `sed -i`, `tee` or a Python
+  one-liner was never marked and the gate let the turn end with the tests
+  failing. `--mark` now also asks git which files changed after the command
+  started, and marks those, deletions included. It no longer fails open on odd
+  file names. A read-only command, or one with no start-time record, marks
+  nothing. If git fails or does not answer in a repo, that repo is recorded as
+  uncertain and treated as changed. All of git's work for one command has a
+  5-second budget, so a repo with a huge untracked folder (80,000 files in
+  `node_modules/`) can no longer push the hook past its 10-second limit,
+  where it was killed and recorded nothing.
+- **The doctor says "live" after `/reload-plugins`.** A reload no longer makes
+  it report the guards as not yet running.
+- **The install check notices a different branch or tag.** The name check now
+  compares the branch or tag as well. `main` counts the same as no branch, and
+  a `#` in a folder name is not read as a ref.
+
+### Security
+- **Force pushes are refused through more routes:** `git send-pack`; one-line
+  scripts in python, perl, ruby, node, php, pwsh, expect and tclsh, including
+  escaped spellings and interpreters fed by a heredoc; and git's dashed
+  programs.
+
+### Changed
+- **Known build caches inside the project may be deleted:** `.next`, `.turbo`,
+  `.parcel-cache`, `.pytest_cache`, `__pycache__`, `node_modules/.cache` and
+  `node_modules/.vite`. Not `dist` or `build`. Never when the same command
+  moves or links files.
+- **The refusal message now says what is allowed.**
+
+### Added
+- **The doctor's `host:` line** says whether bendit runs in Claude Code,
+  Grok Build or an unknown app.
+- **The doctor names a repo where git could not list changes.**
+- **`/bendit:new-guard` names the risk first** when a description could mean
+  several (adapted from pstack's /reframe).
+- **docs/compat-grok-build.md.** Not yet tested in Grok Build, so it is not
+  listed as supported.
+- **The README says what the plugin itself runs.**
+
+### Packaging
+- The PyPI license uses the SPDX string (needs setuptools 77 or newer).
+- The npm and PyPI descriptions are in plain words.
+
+### Known limits
+- Code built at run time is not seen by the push guard.
+- Script files that a one-liner reads are not read.
+- `awk` is not covered.
+- A refspec held in a variable is not resolved.
+- `git http-push` and `git update-ref` are not covered.
+- A script that changes directory itself can hide where it writes.
+- The push guard does not unwrap `uv run`, `uvx` and other runners it does not
+  list.
+- `git $X -f`, with the subcommand held in a variable, is not caught.
+- A force push set in git config (`remote.<r>.mirror`, a `+` refspec, an alias
+  to `push --force`) is not caught, nor a push in a script or git hook written
+  and then run in the same command.
+- The push guard refuses some harmless commands (fail-closed): a one-liner
+  that only mentions both `git` and `push`, a script fed a heredoc that names
+  both, and a perl `\N{3}` regex.
+- For the Stop gate: git-ignored files, files a background command writes
+  after it returns, a second repo a command reaches with `cd`, and calls with
+  no start-time record are not noticed.
+- The Stop gate can ask for one extra test run (never a wrong pass) after a
+  `touch`, a rewrite with identical content, a deleted folder
+  (`rm -rf src/__pycache__`), a repo where git takes more than 5 seconds, or
+  more than 2,000 code files written into untracked folders.
 
 ## [0.5.3] - 2026-11-24
 

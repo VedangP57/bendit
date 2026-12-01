@@ -354,6 +354,16 @@ def marker_name(sid):
     return ''.join(c for c in sid.strip() if c.isalnum() or c in '-_')[:64]
 
 
+def _tool_of(payload):
+    tool = payload.get('tool_name') if isinstance(payload, dict) else None
+    return tool.strip() if isinstance(tool, str) else ''
+
+
+def _write_marker(d, name, source, tool):
+    with open(os.path.join(d, name), 'w') as f:
+        f.write(str(source) + '\n' + (tool + '\n' if tool else ''))
+
+
 def mark_live(payload_text):
     """--hook: Claude Code started bendit's hooks in this session. Never raises:
     a marker that cannot be written only makes --session say "not live"."""
@@ -372,10 +382,75 @@ def mark_live(payload_text):
                     os.remove(p)
             except OSError:
                 pass
-        with open(os.path.join(d, name), 'w') as f:
-            f.write(str(payload.get('source', '')) + '\n')
+        _write_marker(d, name, payload.get('source', ''), _tool_of(payload))
     except Exception:  # noqa: BLE001 -- this runs at every session start
         pass
+
+
+def ensure_live(payload_text):
+    """PreToolUse(Bash), via require-verification --pre: a /reload-plugins does
+    not fire SessionStart, so a reloaded window has no marker though its hooks
+    fire. Leave one, or add the tool name to a SessionStart one (which has none:
+    --session then knows which app this is). Never raises, writes nothing when
+    the marker is already complete."""
+    try:
+        payload = json.loads(payload_text or '')
+        name = marker_name(payload.get('session_id') if isinstance(payload, dict) else None)
+        if not name:
+            return
+        tool = _tool_of(payload)
+        path = os.path.join(live_dir(), name)
+        if os.path.isfile(path):
+            with open(path) as f:
+                lines = f.read().split('\n')
+            if len(lines) > 1 and lines[1].strip():
+                return
+            if not tool:
+                return
+            _write_marker(os.path.dirname(path), name, lines[0], tool)
+        else:
+            mark_live(payload_text)
+    except Exception:  # noqa: BLE001 -- this runs before every Bash call
+        pass
+
+
+HOSTS = {'Bash': 'Claude Code', 'run_terminal_command': 'Grok Build'}
+
+
+def host_line(name):
+    """`host:` from the marker's tool_name; unknown when it has none."""
+    tool = ''
+    try:
+        with open(os.path.join(live_dir(), name)) as f:
+            lines = f.read().split('\n')
+        tool = lines[1].strip() if len(lines) > 1 else ''
+    except (OSError, IndexError):
+        pass
+    return f"host: {HOSTS.get(tool, 'unknown')}"
+
+
+def uncertain_repos(sid):
+    """Repos this session marked as 'git could not list what a shell call
+    changed': the Stop gate refuses after every shell call there. Paths only.
+    Reads the gate's own session index and pending files (require-verification.py)."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            'bendit_rv', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'require-verification.py'))
+        rv = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rv)
+        key = rv.session_of({'session_id': sid})
+        out = []
+        for root in rv._index_roots(key):
+            try:
+                pend = (root / '.claude' / '.bendit-state' / f'pending-{key}').read_text().splitlines()
+            except OSError:
+                continue
+            if rv.UNCERTAIN in pend:
+                out.append(str(root))
+        return out
+    except Exception:  # noqa: BLE001 -- information only
+        return []
 
 
 def unwritable(d):
@@ -559,6 +634,9 @@ def copy_line():
             f'project scope) -- {reopen}') + note
 
 
+SHELL_EDITS_LINE = 'shell edits: tracked by git (Claude Code reports them only in auto/bypass mode)'
+
+
 def session_report():
     sid = os.environ.get('CLAUDE_CODE_SESSION_ID', '')
     name = marker_name(sid)
@@ -578,8 +656,17 @@ def session_report():
         else:
             print(f"window: not live -- bendit's hooks did not start in this Claude window (session {sid}): "
                   'it was opened before bendit was set up, or bendit is not installed for this project')
+    print(host_line(name) if name else 'host: unknown')
     print(copy_line())
     print(live_test_line())
+    for repo in (uncertain_repos(sid) if name else []):
+        # Uncertain comes from `git status` or `git log` failing, a git call
+        # timing out, or --mark running out of its time budget -- not only status.
+        print(f"git could not list changes in {repo} (run 'git status' there to see why)")
+    # Claude Code sends a Bash call's changed files (`bashEditDiff`) only in
+    # auto and bypassPermissions mode, so the Stop gate asks git instead. Said
+    # here so nobody reads the engine's missing list as "shell edits unseen".
+    print(SHELL_EDITS_LINE)
     return rc
 
 

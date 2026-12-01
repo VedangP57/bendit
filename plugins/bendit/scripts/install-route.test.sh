@@ -158,6 +158,43 @@ chk "git@ entry vs https form -> safe" "$(bash "$S" conflict https://github.com/
 ln -sfn "$T/projA" "$T/linkA"
 printf '{"bendit":{"source":{"source":"directory","path":"%s"}}}' "$T/linkA" > "$T/known.json"
 chk "directory entry via symlink vs real path -> safe" "$(bash "$S" conflict "$T/projA" >/dev/null; echo "rc=$?")" "rc=0"
+# The branch or tag counts too: re-adding the same name with another ref
+# re-points it for every project on this computer.
+printf '{"bendit":{"source":{"source":"git","url":"https://github.com/VedangP57/bendit.git"}}}' > "$T/known.json"
+out=$(bash "$S" conflict "https://github.com/VedangP57/bendit#try"); rc=$?
+chk "no ref on file vs #try -> exit 3" "$rc" "3"
+has "  names the new ref" "every project on this computer that uses bendit would follow try" "$out"
+printf '{"bendit":{"source":{"source":"git","url":"https://github.com/VedangP57/bendit.git","ref":"v1"}}}' > "$T/known.json"
+out=$(bash "$S" conflict "https://github.com/VedangP57/bendit"); rc=$?
+chk "ref v1 on file vs no ref -> exit 3" "$rc" "3"
+has "  names main" "would follow main" "$out"
+has "  names the old ref" "on v1" "$out"
+out=$(bash "$S" conflict "https://github.com/VedangP57/bendit#v1"); chk "same url and ref -> exit 0" "$?" "0"
+chk "  ...and silent" "$out" ""
+# main and no ref are the same branch; a non-string ref fails closed.
+G='https://github.com/VedangP57/bendit'
+printf '{"bendit":{"source":{"source":"git","url":"%s.git","ref":"main"}}}' "$G" > "$T/known.json"
+out=$(bash "$S" conflict "$G"); rc=$?; chk "ref main vs no ref -> exit 0" "$rc" "0"; chk "  ...silent" "$out" ""
+chk "ref main vs #main -> exit 0" "$(bash "$S" conflict "$G#main" >/dev/null; echo $?)" "0"
+out=$(bash "$S" conflict "$G#dev"); chk "ref main vs #dev -> exit 3" "$?" "3"
+has "  says on main" "on main" "$out"
+printf '{"bendit":{"source":{"source":"git","url":"%s.git"}}}' "$G" > "$T/known.json"
+chk "no ref vs #main -> exit 0" "$(bash "$S" conflict "$G#main" >/dev/null; echo $?)" "0"
+printf '{"bendit":{"source":{"source":"git","url":"%s.git","ref":""}}}' "$G" > "$T/known.json"
+chk "empty ref vs no ref -> exit 0" "$(bash "$S" conflict "$G" >/dev/null; echo $?)" "0"
+for bad in 0 5 null false; do
+  printf '{"bendit":{"source":{"source":"git","url":"%s.git","ref":%s}}}' "$G" "$bad" > "$T/known.json"
+  out=$(bash "$S" conflict "$G"); chk "non-string ref $bad -> exit 3" "$?" "3"
+done
+# Another host behaves the same.
+printf '{"bendit":{"source":{"source":"git","url":"https://example.com/x/y.git","ref":"v1"}}}' > "$T/known.json"
+chk "other host, same ref -> exit 0" "$(bash "$S" conflict "https://example.com/x/y#v1" >/dev/null; echo $?)" "0"
+out=$(bash "$S" conflict "https://example.com/x/y#v2"); chk "other host, other ref -> exit 3" "$?" "3"
+chk "other host, ref v1 vs none -> exit 3" "$(bash "$S" conflict "https://example.com/x/y" >/dev/null; echo $?)" "3"
+# A # in a folder name is part of the path, not a ref.
+mkdir -p "$T/a#1/proj"
+printf '{"bendit":{"source":{"source":"directory","path":"%s"}}}' "$T/a#1/proj" > "$T/known.json"
+chk "path containing # matching registry -> exit 0" "$(bash "$S" conflict "$T/a#1/proj" >/dev/null; echo $?)" "0"
 # A URL with credentials in the registry is never echoed.
 printf '{"bendit":{"source":{"source":"git","url":"https://alice:s3cretTOKEN@example.com/x/y.git"}}}' > "$T/known.json"
 out=$(bash "$S" conflict https://github.com/VedangP57/bendit); rc=$?

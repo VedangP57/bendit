@@ -1,7 +1,7 @@
 {
   "name": "bendit",
-  "version": "0.5.3",
-  "description": "Enforced rules for coding agents: fail-closed guard hooks, a verification gate, practice skills, and /bendit:adopt for any project.",
+  "version": "0.5.4",
+  "description": "Stops your AI coding assistant from wrecking your project: a free Claude Code add-on that blocks dangerous commands and makes the AI run your tests before it says done.",
   "license": "MIT",
   "repository": {
     "type": "git",

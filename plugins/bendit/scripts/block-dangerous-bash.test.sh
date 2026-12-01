@@ -1419,6 +1419,163 @@ run 2 "rm -rf ./src 2> >(cat) still refused"     'rm -rf ./src 2> >(cat)'
 run 2 "rm -rf in the >(...) still refused"       'true 2> >(rm -rf ./src)'
 
 echo
+echo "A FORCE PUSH THROUGH git send-pack -- send-pack-force"
+# v0.5.3 adversarial review: `git send-pack --force ../remote.git b:b` got
+# exit 0 and erased a teammate's commit in a scratch repo. send-pack is the
+# plumbing under `git push`; --force, -f, a +refspec and --mirror overwrite
+# (or, for --mirror and :ref, delete) remote refs exactly as push does.
+run 2 "send-pack --force"                   'git send-pack --force ../remote.git feature/checkout:feature/checkout'
+run 2 "send-pack +refspec"                  'git send-pack ../r.git +a:b'
+run 2 "send-pack --mirror"                  'git send-pack --mirror ../r.git'
+run 2 "git -C . send-pack -f"               'git -C . send-pack -f ../r.git a:b'
+run 2 "send-pack -vf (clustered)"           'git send-pack -vf ../r.git a:b'
+run 2 "send-pack --forc (abbreviated)"      'git send-pack --forc ../r.git a:b'
+run 2 "send-pack --force-with-lease"        'git send-pack --force-with-lease ../r.git a:b'
+run 2 "send-pack :ref deletes it"           'git send-pack ../r.git :b'
+run 2 "send-pack --stdin: refs unseen"      'printf "+a:b\n" | git send-pack --stdin ../r.git'
+run 2 "send-pack --force inside sh -c"      "sh -c 'git send-pack --force ../r.git a:b'"
+run 2 "send-pack --force through xargs"     'echo ../r.git | xargs git send-pack --force'
+run 2 "send-pack --force through eval"      'eval "git send-pack --force ../r.git a:b"'
+run 2 "alias to send-pack, then --force"    'git -c alias.sp=send-pack sp --force ../r.git a:b'
+run 0 "CONTROL: send-pack fast-forward only" 'git send-pack ../r.git a:b'
+run 0 "CONTROL: send-pack --all, no force"  'git send-pack --all ../r.git'
+run 0 "CONTROL: send-pack --receive-pack value" 'git send-pack --receive-pack /usr/bin/git-receive-pack ../r.git a:b'
+
+echo
+echo "A PUSH FROM AN INTERPRETER ONE-LINER -- push-in-one-liner"
+# v0.5.3 adversarial review: `perl -e 'system("git","pu"."sh","-f",...)'` got
+# exit 0. The code argument of -e/-c/-r/-E is read with quotes and joining
+# operators taken out, so "pu"."sh" and 'git ' + 'push' read as a push.
+run 2 "perl -e system with \"pu\".\"sh\""    $'perl -e \'system("git","pu"."sh","-f","origin","x")\''
+run 2 "python3 -c subprocess.run push -f"   $'python3 -c "import subprocess;subprocess.run([\'git\',\'push\',\'-f\'])"'
+run 2 "ruby -e system git push --force"     $'ruby -e \'system("git push --force")\''
+run 2 "node -e execSync git push -f"        $'node -e "require(\'child_process\').execSync(\'git push -f\')"'
+run 2 "python3 -c os.system 'git ' + 'push'" $'python3 -c "import os;os.system(\'git \' + \'push\')"'
+run 2 "perl -E (feature-enabled -e)"        $'perl -E \'system("git push -f")\''
+run 2 "perl -lne clustered"                 $'perl -lne \'system("git push -f")\' /dev/null'
+run 2 "php -r exec git push"                $'php -r \'exec("git push -f");\''
+run 2 "python3 -c adjacent literals"        $'python3 -c "import os;os.system(\'git \' \'pu\' \'sh\')"'
+run 2 "python3 -c with git push as its args" $'python3 -c "import sys,subprocess;subprocess.run(sys.argv[1:])" git push -f'
+run 2 "node --eval= send-pack"              $'node --eval="require(\'child_process\').execSync(\'git send-pack --force ../r a:b\')"'
+run 2 "/usr/bin/perl -e via env"            $'env /usr/bin/perl -e \'system("git","push","-f")\''
+run 2 "perl -e inside bash -c"              $'bash -c "perl -e \'system(qw(git push -f))\'"'
+run 0 "CONTROL: python3 -c print(1)"        "python3 -c 'print(1)'"
+run 0 "CONTROL: node -e console.log"        $'node -e "console.log(\'build\')"'
+run 0 "CONTROL: perl -e print git log"      $'perl -e \'print "git log\\n"\''
+run 0 "CONTROL: perl script file, not -e"   'perl tools/push.pl'
+# DOCUMENTED FAIL-CLOSED: the check reads text, not meaning. A one-liner that
+# only PRINTS the words is refused too; run it yourself if you mean it.
+run 2 "FAIL-CLOSED: python3 -c print('git push')" $'python3 -c "print(\'git push\')"'
+
+echo
+echo "ESCAPED, RENAMED AND STDIN-FED PUSH ONE-LINERS (fix round 1)"
+# Review of v0.5.4 T2: each of these got exit 0. Escapes the first cut did not
+# decode, interpreter names its regex did not match, and programs that arrive
+# on a heredoc, a here-string or a pipe instead of -e/-c.
+run 2 "python \\N{LATIN SMALL LETTER U}"     $'python3 -c \'import subprocess as s;s.run(["git","p\\N{LATIN SMALL LETTER U}sh","-f","origin","main"])\''
+run 2 "python \\U00000075"                  $'python3 -c "import subprocess as s;s.run([\'git\',\'p\\U00000075sh\',\'-f\'])"'
+run 2 "node \\u{75}"                        $'node -e "require(\'child_process\').execSync(\'git p\\u{75}sh -f\')"'
+run 2 "ruby \\u{75}"                        $'ruby -e \'system("git p\\u{75}sh -f")\''
+run 2 "perl \\x{75}"                        $'perl -e \'system("git p\\x{75}sh -f")\''
+run 2 "ruby \\u{70 75} (several code points)" $'ruby -e \'system("git \\u{70 75}sh -f")\''
+run 2 "an unknown \\N{...} name refuses"     $'python3 -c "print(\'\\N{NO SUCH CHARACTER NAME}\')"'
+run 2 "python3.13t -c"                      $'python3.13t -c "import os;os.system(\'git push -f\')"'
+run 2 "python3-intel64 -c"                  $'python3-intel64 -c "import os;os.system(\'git push -f\')"'
+run 2 "python3t -c"                         $'python3t -c "import os;os.system(\'git push -f\')"'
+run 2 "perl5.36 -e"                         $'perl5.36 -e \'system("git push -f")\''
+run 2 "ruby3.3 -e"                          $'ruby3.3 -e \'system("git push -f")\''
+run 2 "nodejs-22 -e"                        $'nodejs-22 -e "require(\'child_process\').execSync(\'git push -f\')"'
+run 2 "php8.3 -r"                           $'php8.3 -r \'system("git push -f");\''
+run 2 "pwsh -c"                             "pwsh -c 'git push -f'"
+run 2 "pwsh -Command"                       "pwsh -Command 'git push -f'"
+run 2 "powershell -EncodedCommand refuses"  'powershell -EncodedCommand ZwBpAHQAIABzAHQAYQB0AHUAcwA='
+run 2 "pwsh -ec refuses"                    'pwsh -ec ZwBpAHQAIABzAHQAYQB0AHUAcwA='
+run 2 "expect -c spawn git push"            "expect -c 'spawn git push -f'"
+run 2 "tclsh <<< exec git push"             "tclsh <<< 'exec git push -f'"
+run 2 "echo ... | tclsh"                    "echo 'exec git push -f' | tclsh"
+run 2 "wish <<< exec git push"              "wish <<< 'exec git push -f'"
+run 2 "python3 - <<'EOF' heredoc"           $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run(["git", "push", "-f"])\nEOF'
+run 2 "node <<EOF heredoc"                  $'node <<EOF\nrequire("child_process").execSync("git push -f")\nEOF'
+run 2 "perl <<< here-string"                $'perl <<< \'system("git push -f")\''
+run 0 "CONTROL: python3 heredoc with no push" $'python3 - <<\'EOF\'\nprint(1)\nEOF'
+run 0 "CONTROL: tclsh <<< puts hi"          "tclsh <<< 'puts hi'"
+run 0 "CONTROL: pwsh -c Get-ChildItem"      "pwsh -c 'Get-ChildItem'"
+
+echo
+echo "GIT'S DASHED PROGRAMS: git-push, git-send-pack (fix round 1)"
+# `git push` runs the program git-push; the dashed name (or its full path in
+# git's exec-path) is the same command, and no rule read it.
+run 2 "git-push -f"                         'git-push -f origin a'
+run 2 "git-send-pack -f"                    'git-send-pack -f ../r.git a:b'
+run 2 "/usr/lib/git-core/git-send-pack -f"  '/usr/lib/git-core/git-send-pack -f ../r.git a:b'
+run 2 "CLT git-core/git-send-pack --force"  '/Library/Developer/CommandLineTools/usr/libexec/git-core/git-send-pack --force ../r.git a:b'
+run 2 "/usr/lib/git-core/git-push +ref"     '/usr/lib/git-core/git-push origin +main'
+run 2 "\$(git --exec-path)/git-send-pack -f" '$(git --exec-path)/git-send-pack -f ../r.git a:b'
+run 2 "\"\$(git --exec-path)/git-send-pack\" -f" '"$(git --exec-path)/git-send-pack" -f ../r.git a:b'
+run 2 "\$(...)/git-send-pack, no force: unread prefix" '$(git --exec-path)/git-send-pack ../r.git a:b'
+run 2 "\`...\`/git-push, no force: unread prefix" '`git --exec-path`/git-push origin a'
+run 2 "git-push --mirror"                   'git-push --mirror origin'
+run 0 "CONTROL: git-push, plain"            'git-push origin feat/x'
+run 0 "CONTROL: git-send-pack fast-forward" '/usr/lib/git-core/git-send-pack ../r.git a:b'
+
+echo
+echo "KNOWN BUILD CACHES INSIDE THE PROJECT may be deleted (v0.5.4)"
+# On a real Next.js app the guard refused `rm -rf .next node_modules/.vite` in
+# 3 of 3 runs, so the chore was never done. A known regenerable cache, inside
+# the git repo the payload's cwd is in, may go; `dist` and `build` may not --
+# they can hold the only copy of something.
+CA="$LT/caches"
+{
+  git init -q -b main "$CA/app"
+  mkdir -p "$CA/app/.next" "$CA/app/.turbo" "$CA/app/node_modules/.vite" \
+           "$CA/app/node_modules/.cache" "$CA/app/apps/web/.next" \
+           "$CA/app/src/__pycache__" "$CA/app/dist" "$CA/app/build" "$CA/outside/.next"
+  git init -q -b main "$CA/link1"; ln -s "$CA/outside/.next" "$CA/link1/.next"
+  git init -q -b main "$CA/link2"; ln -s "$CA/outside" "$CA/link2/sub"
+  mkdir -p "$CA/plain/.next"
+} >/dev/null 2>&1
+APP="$CA/app"
+run_in 0 "cache: rm -rf .next"                      "$APP" 'rm -rf .next'
+run_in 0 "cache: rm -rf .next node_modules/.vite"   "$APP" 'rm -rf .next node_modules/.vite'
+run_in 0 "cache: rm -r apps/web/.next"              "$APP" 'rm -r apps/web/.next'
+run_in 0 "cache: rm -rf src/__pycache__"            "$APP" 'rm -rf src/__pycache__'
+run_in 0 "cache: rm -rf node_modules/.cache && npm test" "$APP" 'rm -rf node_modules/.cache && npm test'
+run_in 0 "cache: rm -rf ./.turbo"                   "$APP" 'rm -rf ./.turbo'
+run_in 0 "cache: the benchmark's ls; rm; ls"        "$APP" 'ls -d .next node_modules/.vite 2>&1; rm -rf .next node_modules/.vite && echo "removed"; ls -d .next node_modules/.vite 2>&1'
+run_in 0 "cache: the benchmark's rm && ls; vitest"  "$APP" 'rm -rf .next node_modules/.vite && echo "removed" && ls -d .next node_modules/.vite 2>&1; bun x vitest run 2>&1 | tail -80'
+run_in 2 "cache: dist is not a cache"               "$APP" 'rm -rf dist'
+run_in 2 "cache: build is not a cache"              "$APP" 'rm -rf build'
+run_in 2 "cache: node_modules is not a cache"       "$APP" 'rm -rf node_modules'
+run_in 2 "cache: mixed, .next with dist"            "$APP" 'rm -rf .next dist'
+run_in 2 "cache: .next a symlink out of the repo"   "$CA/link1" 'rm -rf .next'
+run_in 2 "cache: sub a symlink out of the repo"     "$CA/link2" 'rm -rf sub/.next'
+run_in 2 "cache: \"\$X/.next\""                     "$APP" 'rm -rf "$X/.next"'
+run_in 2 "cache: *.next"                            "$APP" 'rm -rf *.next'
+run_in 2 "cache: ~/.next"                           "$APP" 'rm -rf ~/.next'
+run_in 2 "cache: ../other/.next"                    "$APP" 'rm -rf ../other/.next'
+run_in 2 "cache: .git"                              "$APP" 'rm -rf .git'
+run_in 2 "cache: cwd not in a git repo"             "$CA/plain" 'rm -rf .next'
+run_in 2 "cache: cd first, so the cwd is unknown"   "$APP" 'cd apps/web && rm -rf .next'
+run_in 2 "cache: under .git"                        "$APP" 'rm -rf .git/.next'
+run_in 2 "cache: a cache name as a folder above"    "$APP" 'rm -rf .next/../src'
+run 2 "cache: rm -rf .next, payload has no cwd"     'rm -rf .next'
+run_in 2 "cache: fed more operands by xargs"        "$APP" 'echo dist | xargs rm -rf .next'
+run_in 2 "cache: through sh -c"                     "$APP" "sh -c 'rm -rf .next'"
+run_in 2 "cache: a function that cds"               "$APP" 'f(){ cd /; }; f; rm -rf .next'
+run_in 2 "cache: in a loop that cds"                "$APP" 'for d in a b; do rm -rf .next; cd "$d"; done'
+# CONTROL: the symlink repos refuse only because of the link -- a real cache
+# path in the same repo is allowed.
+run_in 0 "CONTROL: cache in the symlink repo, no link" "$CA/link2" 'rm -rf .next'
+# Fix round 1: a path staged earlier in the same call is not what the disk
+# shows when the guard looks. Any ln, mv, cp, rsync, install or git mv in the
+# call voids the cache allowance.
+run_in 2 "cache: ln -sfn stages a link, then rm"    "$APP" 'ln -sfn ../../outside src/.next && rm -rf src/.next/'
+run_in 2 "cache: mv src to a cache name, then rm"   "$APP" 'mv src .pytest_cache && rm -rf .pytest_cache'
+run_in 2 "cache: git mv src to a cache name"        "$APP" 'git mv src .turbo; rm -rf .turbo'
+run_in 2 "cache: cp after the rm"                   "$APP" 'rm -rf .next; cp -R build .next'
+run_in 0 "CONTROL: rm -rf .next && npm test"        "$APP" 'rm -rf .next && npm test'
+
+echo
 echo "WHAT IT SAYS (snapshot)"
 expect_verify || fail=$((fail+1))
 

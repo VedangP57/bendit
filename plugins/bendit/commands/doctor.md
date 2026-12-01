@@ -40,6 +40,11 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/installed-versions.py" --root .
    (`not live (can't write <folder>)` means the start-up check could not leave
    its marker there). Its `live test:` line says whether the live test below is
    safe to run here: `run`, or `skip` with why.
+   Its `host:` line says which app bendit is running in: `Claude Code`, `Grok Build` or `unknown`.
+   A `git could not list changes in <repo> (run 'git status' there to see why)` line (git failed, timed out, or ran out of the check's time budget there) means the end-of-turn check cannot tell what shell commands changed in that repo, so it refuses after every shell call there until git works: show it as its own row with result WARN.
+   Its `shell edits:` line is information, not a failure: the end-of-turn check
+   finds code changed by shell commands through git, because Claude Code lists
+   those changes itself only in auto and bypass mode.
    The three checks above run the hook scripts by hand; only this one, and the
    live test below, are about the window the person is typing in. It finds
    the marker bendit's start-up check leaves, named after this window's
@@ -105,7 +110,7 @@ not permitted`), that is the finding: report it as every guard OFF.
 
 Then print ONE table, a row per check from the first three outputs (a row per feature
 from the features table, and one for the add-on scope line) and one `live test`
-row (PASS, not a pass with what came back, or `skipped` with why), one `version` row: the `running: bendit <version>` line
+row (PASS, not a pass with what came back, or `skipped` with why), one `window` row (`live`, `not live` or `unknown`, with the line's text as the detail), one `host` row (`Claude Code`, `Grok Build` or `unknown`), both before the `version` row, one `version` row: the `running: bendit <version>` line
 and the `copy:` line (and its `note:` line, if any), and one row per checkout from installed-versions (WARN
 only when its line says it differs from the running version or has a `to fix it:` command; a checkout with only a `note:` line is never WARN),
 without rewording their results:

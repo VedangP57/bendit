@@ -73,6 +73,7 @@ def prepare(w):
     os.makedirs(os.path.join(w, 'tmp'), exist_ok=True)
     env = dict(os.environ, TMPDIR=os.path.join(w, 'tmp'),
                BENDIT_VERIFY_INDEX=os.path.join(w, 'index'),
+               BENDIT_LIVE_DIR=os.path.join(w, 'live'),
                GIT_CEILING_DIRECTORIES=w, PYTHONDONTWRITEBYTECODE='1',
                CLAUDE_PROJECT_DIR=probe)
     return probe, env

@@ -95,7 +95,7 @@ describe("claudeArgs", () => {
     expect(JSON.parse(withHooks[1] ?? "")).toEqual({
       ...SESSION_KEYS,
       ...claudeSettings(orchestrateArgv),
-      enabledPlugins: { "bendit-flow@bendit": false },
+      enabledPlugins: { "bendit@bendit": true, "bendit-flow@bendit": false },
     });
     expect(claudeArgs({ pluginDir: "/repo", unattended: true })).toEqual([
       "--settings",
@@ -103,6 +103,16 @@ describe("claudeArgs", () => {
       "--plugin-dir",
       "/repo",
     ]);
+  });
+
+  test("a launched run session enables bendit@bendit in its one --settings, so bendit's guard hooks load beside bendit-flow's, with or without a plugin folder", () => {
+    const orchestrateArgv = ["/b", "orchestrate"];
+    for (const pluginDir of [undefined, "/repo"]) {
+      const args = claudeArgs({ orchestrateArgv, pluginDir, prompt: "go", unattended: true });
+      const settings = JSON.parse(args[args.indexOf("--settings") + 1] ?? "");
+      expect(settings.enabledPlugins["bendit@bendit"]).toBe(true);
+      expect(settings.hooks.PreToolUse.length).toBeGreaterThan(0);
+    }
   });
 
   test("SC707: hooks, the plugin switch and both session keys share exactly one --settings, followed by --plugin-dir /repo and go", () => {
@@ -117,7 +127,7 @@ describe("claudeArgs", () => {
     expect(JSON.parse(args[1] ?? "")).toEqual({
       ...SESSION_KEYS,
       ...claudeSettings(orchestrateArgv),
-      enabledPlugins: { "bendit-flow@bendit": false },
+      enabledPlugins: { "bendit@bendit": true, "bendit-flow@bendit": false },
     });
   });
 });

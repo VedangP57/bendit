@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { Exec, ExecResult } from "@bendit-flow/sdk";
-import { installPlugin, pluginCheck, uninstallPlugin } from "./plugin.ts";
+import { evaluate, summarize, verdict } from "./doctor.ts";
+import {
+  benditCheck,
+  benditCodexCheck,
+  installPlugin,
+  pluginCheck,
+  uninstallPlugin,
+} from "./plugin.ts";
 import type { WorkflowAgent } from "./workflow/types.ts";
 
 type Replies = Readonly<Record<string, Partial<ExecResult>>>;
@@ -275,5 +282,89 @@ describe("uninstallPlugin", () => {
         removed,
       ]);
     }
+  });
+});
+
+describe("benditCheck", () => {
+  const INSTALL = "/cache/bendit/bendit/0.6.0";
+  const SELFCHECK = `${INSTALL}/scripts/selfcheck.py`;
+  const bendit = (extra: Record<string, unknown> = {}) => ({
+    id: "bendit@bendit",
+    version: "0.6.0",
+    scope: "project",
+    enabled: true,
+    installPath: INSTALL,
+    projectPath: "/p",
+    ...extra,
+  });
+  const rowFor = async (replies: Replies) => {
+    const { exec, calls } = recordingExec(replies);
+    const row = await evaluate(benditCheck("claude-bin"), { root: "/p", exec });
+    return { row, calls, report: summarize([row]) };
+  };
+
+  test.each<[string, Replies]>([
+    ["bendit is not installed", { [LIST]: { stdout: JSON.stringify([claudeEntry("0.0.2")]) } }],
+    [
+      "bendit is installed but off",
+      { [LIST]: { stdout: JSON.stringify([bendit({ enabled: false })]) } },
+    ],
+    [
+      "bendit is on only for another project",
+      { [LIST]: { stdout: JSON.stringify([bendit({ projectPath: "/elsewhere" })]) } },
+    ],
+    ["claude cannot list its plugins", { [LIST]: { code: 1, stderr: "boom" } }],
+    ["the plugin list is not JSON", { [LIST]: { stdout: "nope" } }],
+    [
+      "a bendit hook cannot start",
+      {
+        [LIST]: { stdout: JSON.stringify([bendit()]) },
+        [SELFCHECK]: {
+          code: 1,
+          stdout: "block-dangerous-bash.py | PreToolUse Bash | OFF: python3 missing\n",
+        },
+      },
+    ],
+  ])("FAIL, so the doctor is BLOCKED, when %s", async (_label, replies) => {
+    const { row, report } = await rowFor(replies);
+
+    expect(row).toMatchObject({ name: "bendit", status: "fail", optional: false });
+    expect(verdict(report)).toBe("BLOCKED bendit");
+    expect(row.fix.join(" ")).toContain("bendit@bendit");
+  });
+
+  test("a failing self-check names the hook that is off", async () => {
+    const { row } = await rowFor({
+      [LIST]: { stdout: JSON.stringify([bendit()]) },
+      [SELFCHECK]: {
+        code: 1,
+        stdout: "hook | event | result\nblock-ls-parsing.py | PreToolUse Bash | OFF: cannot open\n",
+      },
+    });
+
+    expect(row.detail).toContain("block-ls-parsing.py");
+  });
+
+  test("OK when bendit is on for this project and every one of its hooks answers its self-check", async () => {
+    for (const entry of [bendit(), bendit({ scope: "user", projectPath: undefined })]) {
+      const { row, calls, report } = await rowFor({
+        [LIST]: { stdout: JSON.stringify([entry]) },
+        [SELFCHECK]: { code: 0, stdout: "selfcheck: all 12 hooks answered their probe\n" },
+      });
+
+      expect(row.status).toBe("ok");
+      expect(row.detail).toContain("bendit 0.6.0");
+      expect(calls).toEqual([LIST, SELFCHECK]);
+      expect(verdict(report)).toBe("READY");
+    }
+  });
+
+  test("Codex sessions run without bendit's guards, which the codex row says as a WARN", async () => {
+    const { exec } = recordingExec({});
+    const row = await evaluate(benditCodexCheck, { root: "/p", exec });
+
+    expect(row).toMatchObject({ name: "bendit", status: "warn" });
+    expect(row.detail).toContain("Codex");
+    expect(verdict(summarize([row]))).toBe("DEGRADED bendit");
   });
 });

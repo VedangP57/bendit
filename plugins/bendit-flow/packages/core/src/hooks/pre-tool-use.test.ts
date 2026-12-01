@@ -19,6 +19,7 @@ import {
 import { appendRunEvent, memoryStorage } from "@bendit-flow/sdk/internal";
 import {
   bashAntipatterns,
+  checkShell,
   databaseFileOf,
   questionGuard,
   questionNotice,
@@ -316,16 +317,23 @@ describe("recordGuard through runPreToolUse", () => {
     expect(await events()).toEqual([]);
   });
 
-  test("SC11 — a failing handler allows, and a failing log still answers", async () => {
+  test("SC11 — a safety handler that throws refuses the call naming itself, an advisory one allows, and a failing log still answers", async () => {
     const { cwd, deps } = await setUp();
-    const boom: PreToolUseHandler = {
+    const boom = (advisory: boolean): PreToolUseHandler => ({
       name: "boom",
+      ...(advisory ? { advisory: true as const } : {}),
       run: async () => {
-        throw new Error("boom");
+        throw new Error("disk gone");
       },
-    };
+    });
 
-    expect(await runPreToolUse(use(cwd, write("notes.md")), boom, deps)).toEqual({ kind: "allow" });
+    const refused = await runPreToolUse(use(cwd, write("notes.md")), boom(false), deps);
+    expect(refused.kind).toBe("deny");
+    expect(refused.kind === "deny" && refused.message).toContain("boom");
+    expect(refused.kind === "deny" && refused.message).toContain("disk gone");
+    expect(await runPreToolUse(use(cwd, write("notes.md")), boom(true), deps)).toEqual({
+      kind: "allow",
+    });
 
     const storage: IStorage = {
       ...deps.storage,
@@ -345,6 +353,17 @@ describe("recordGuard through runPreToolUse", () => {
       },
     );
     expect(second.kind).toBe("deny");
+  });
+
+  test("record-guard that fails refuses the call instead of letting a write through", async () => {
+    const { cwd, deps } = await setUp();
+    // a call whose shape no adapter would build makes the guard itself throw
+    const broken = { kind: "shell", command: undefined } as unknown as ToolCall;
+
+    const verdict = await runPreToolUse(use(cwd, broken), recordGuard, deps);
+
+    expect(verdict.kind).toBe("deny");
+    expect(verdict.kind === "deny" && verdict.message).toContain("record-guard");
   });
 
   test("SC12 — a session the run does not own is still guarded but not logged", async () => {
@@ -687,6 +706,30 @@ describe("a question in a run", () => {
     });
   });
 
+  test("question-guard refuses a question when the run cannot be read, while question-notice, advisory, lets it through", async () => {
+    const { cwd, deps } = await setUp(running);
+    const storage: IStorage = {
+      ...deps.storage,
+      runs: {
+        ...deps.storage.runs,
+        readState: async () => {
+          throw new Error("bendit-flow.db is locked");
+        },
+      },
+    };
+    const ask = use(cwd, {
+      kind: "question",
+      questions: [{ question: "Ship?", options: ["Yes"] }],
+    });
+
+    const guarded = await runPreToolUse(ask, questionGuard, { ...deps, storage });
+    const noticed = await runPreToolUse(ask, questionNotice, { ...deps, storage });
+
+    expect(guarded.kind).toBe("deny");
+    expect(guarded.kind === "deny" && guarded.message).toContain("bendit-flow.db is locked");
+    expect(noticed).toEqual({ kind: "allow" });
+  });
+
   test("SC521 (regression): with no saved policies, or from a session no run knows, questionGuard allows and records nothing, and questionNotice still records the question", async () => {
     const { cwd, deps, events } = await runWithDesignOpen();
     const call = use(cwd, ask, { toolName: "AskUserQuestion" });
@@ -749,14 +792,23 @@ describe("bashAntipatterns", () => {
     });
   });
 
-  test("SC22, SC88 — a script that cannot run lets the call through", async () => {
-    const saved = process.env.PATH;
-    // /bin has bash and cat but not jq, which the script needs to read its input.
-    process.env.PATH = "/bin";
-    try {
-      expect(await run("echo hi > notes.md")).toEqual({ kind: "allow" });
-    } finally {
-      process.env.PATH = saved;
-    }
+  test.each<[string, string, number]>([
+    ["exits 1", "exit 1", 10_000],
+    ["is killed by its time limit", "sleep 5", 200],
+    ["prints nothing and exits 3", "cat >/dev/null; exit 3", 10_000],
+  ])("SC22, SC88 — a guard script that %s refuses the call", async (_label, script, timeoutMs) => {
+    const verdict = await checkShell(script, use(tmpdir(), shell("ls")), timeoutMs);
+
+    expect(verdict.kind).toBe("deny");
+    expect(verdict.kind === "deny" && verdict.message).toContain("bash-antipatterns");
+  });
+
+  test("a guard script's own refusal (exit 2) passes its reason on, and exit 0 allows", async () => {
+    const call = use(tmpdir(), shell("ls"));
+    expect(await checkShell("echo 'no, because' >&2; exit 2", call, 10_000)).toEqual({
+      kind: "deny",
+      message: "no, because",
+    });
+    expect(await checkShell("cat >/dev/null; exit 0", call, 10_000)).toEqual({ kind: "allow" });
   });
 });

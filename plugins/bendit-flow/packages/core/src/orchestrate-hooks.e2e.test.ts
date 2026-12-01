@@ -32,6 +32,41 @@ nodes:
     input: {}
 `;
 
+describe("orchestrate hook pre-tool-use fails closed", () => {
+  const hook = (run: Readonly<{ repo: string; home: string }>, handler: string, input: string) =>
+    orchestrate(
+      run.repo,
+      run.home,
+      ["hook", "pre-tool-use", "--agent", "claude", "--handler", handler],
+      { BENDIT_FLOW_RUN_ID: "r-1" },
+      input,
+    );
+  const denied = (result: Readonly<{ code: number | null; stdout: string; stderr: string }>) =>
+    result.code === 2 ||
+    JSON.parse(result.stdout || "{}").hookSpecificOutput?.permissionDecision === "deny";
+
+  test("input it cannot read is refused by record-guard and let through by record-resumed", async () => {
+    const run = await startedRun(ONE_AGENT);
+
+    expect(denied(hook(run, "record-guard", "not json"))).toBe(true);
+    expect(hook(run, "record-resumed", "not json")).toMatchObject({ code: 0, stdout: "" });
+  });
+
+  test("a bendit-flow.db that cannot be opened refuses question-guard's call", async () => {
+    const run = await startedRun(ONE_AGENT);
+    rmSync(join(run.home, "bendit-flow.db-wal"), { force: true });
+    writeFileSync(join(run.home, "bendit-flow.db"), "corrupt");
+    const input = JSON.stringify({
+      session_id: "s1",
+      tool_name: "AskUserQuestion",
+      tool_input: { questions: [{ question: "Ship?", options: [{ label: "Yes" }] }] },
+    });
+
+    expect(denied(hook(run, "question-guard", input))).toBe(true);
+    expect(hook(run, "question-notice", input)).toMatchObject({ code: 0, stdout: "" });
+  });
+});
+
 describe("SC26: orchestrate hook stop", () => {
   const STOP = JSON.stringify({ session_id: "s1", stop_hook_active: false });
   const RUN_ENV = { BENDIT_FLOW_RUN_ID: "r-1" };
@@ -147,12 +182,25 @@ nodes:
     expect(reply.reason).toContain("bendit-flow orchestrate next --run feat-x");
   });
 
-  test("SC23 — a bendit-flow.db that cannot be opened lets the turn end", async () => {
+  test("SC23 — a bendit-flow.db that cannot be opened refuses the run's turn, then lets it end once a stop hook already sent the agent back", async () => {
     const run = await openNodeRun();
     rmSync(join(run.home, "bendit-flow.db-wal"), { force: true });
     writeFileSync(join(run.home, "bendit-flow.db"), "corrupt");
 
-    expect(stop(run)).toMatchObject({ code: 0, stdout: "" });
+    const first = stop(run);
+    const refused = first.code === 2 ? first.stderr : JSON.parse(first.stdout).reason;
+    expect(first.code === 2 || JSON.parse(first.stdout).decision === "block").toBe(true);
+    expect(refused).toContain("bendit-flow");
+    const again = stop(run, JSON.stringify({ session_id: "s1", stop_hook_active: true }));
+    expect(again).toMatchObject({ code: 0, stdout: "" });
+  });
+
+  test("a session outside any run ends its turn even with a bendit-flow.db that cannot be opened", async () => {
+    const run = await openNodeRun();
+    rmSync(join(run.home, "bendit-flow.db-wal"), { force: true });
+    writeFileSync(join(run.home, "bendit-flow.db"), "corrupt");
+
+    expect(stop(run, STOP, {})).toMatchObject({ code: 0, stdout: "" });
   });
 
   describe("orchestrate await-approval", () => {
@@ -390,12 +438,13 @@ describe("SC26: orchestrate hook pre-tool-use", () => {
     expect(state).not.toHaveProperty("blocker");
   });
 
-  test("an unknown handler prints nothing, so no agent is ever trapped", async () => {
+  test("an unknown handler refuses the call with exit 2 and a reason naming it; a refused call traps no agent, which can still end its turn", async () => {
     const run = await openNodeRun();
 
     const result = preToolUse(run, "Bash", { command: `rm ${run.home}/bendit-flow.db` }, "nope");
 
-    expect(result).toMatchObject({ code: 0, stdout: "" });
+    expect(result).toMatchObject({ code: 2, stdout: "" });
+    expect(result.stderr).toContain("nope");
   });
 });
 

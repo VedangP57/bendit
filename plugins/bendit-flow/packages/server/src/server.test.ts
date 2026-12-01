@@ -15,13 +15,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentBinary, summarize } from "@bendit-flow/core";
 import type { WorkflowRun } from "@bendit-flow/sdk";
-import { runDirOf } from "@bendit-flow/sdk";
+import { fail, runDirOf } from "@bendit-flow/sdk";
 import { VERSION, withStorage } from "@bendit-flow/sdk/internal";
 import { createBenditFlowClient } from "./client.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, seedRun, seedState, seedUser } from "./fake-host.ts";
 import { hashToken } from "./identity.ts";
 import { publicOrigin, readPort, serverDomain, updateHomeEnv } from "./protocol.ts";
-import { type CheckCheckout, runtimeChecks, startServer } from "./server.ts";
+import { type CheckCheckout, checkCheckoutWith, runtimeChecks, startServer } from "./server.ts";
 
 const readyCheckout: CheckCheckout = () =>
   Promise.resolve({ env: { ok: true, value: {} }, report: summarize([]) });
@@ -192,6 +192,23 @@ test("SC716: claude's runtime checks, which a run start and bendit-flow doctor r
   expect(runtimeChecks("claude").map((check) => check.name)).toEqual(
     expect.arrayContaining(["claude-plugin", "claude-config"]),
   );
+});
+
+test("a run start and bendit-flow doctor check bendit for either agent, and a FAIL there blocks the run like any required row", async () => {
+  for (const agent of ["claude", "codex"] as const) {
+    const bendit = runtimeChecks(agent).find((check) => check.name === "bendit");
+    expect(bendit?.optional).not.toBe(true);
+  }
+  const failing = {
+    name: "bendit",
+    fix: ["install bendit"],
+    run: async () => fail("not installed"),
+  };
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "bendit-flow-bendit-row-")));
+
+  const { report } = await checkCheckoutWith([failing], { cwd, env: { ok: true, value: {} } });
+
+  expect(report.failed).toContain("bendit");
 });
 
 test("SC106: a named port is bound or the start fails, and an unnamed start falls back from a taken saved port", async () => {

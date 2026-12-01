@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,10 +18,18 @@ import {
 } from "@bendit-flow/sdk";
 import { memoryStorage } from "@bendit-flow/sdk/internal";
 import { answerNotice } from "../hooks/post-tool-use.ts";
-import { preToolUseHandlers, questionNotice, recordGuard } from "../hooks/pre-tool-use.ts";
+import {
+  bashAntipatterns,
+  preToolUseHandlers,
+  questionGuard,
+  questionNotice,
+  recordGuard,
+  recordResumed,
+} from "../hooks/pre-tool-use.ts";
 import { continueWorkflow, stopHandlers } from "../hooks/stop.ts";
 import { recordAgentError } from "../hooks/stop-failure.ts";
 import { claudeAdapter, claudeSettings, readClaudeTranscript } from "./claude-hooks.ts";
+import { refuseOnCrash } from "./common.ts";
 // Hand-written, not captured from a live session: whether Claude fills tool_input.answers or
 // tool_response.answers is still unproven.
 import CLAUDE_POST_TOOL_USE_ASK from "./fixtures/claude-post-tool-use-ask.synthetic.json";
@@ -81,7 +90,7 @@ describe("readClaudeTranscript", () => {
 });
 
 describe("claudeAdapter.stop", () => {
-  test("SC16 — input Claude's hook cannot read lets the turn end without looking up a run", async () => {
+  test("SC16 — input Claude's hook cannot read refuses a run session's turn without looking up a run, unless a stop hook already sent it back; outside a run it ends", async () => {
     let lookups = 0;
     const store = memoryStorage();
     const storage: IStorage = {
@@ -96,8 +105,13 @@ describe("claudeAdapter.stop", () => {
     };
     const deps = { storage, env: { BENDIT_FLOW_RUN_ID: "r-1" }, log: noopLogger };
 
-    expect(await claudeStop?.("not json", deps, continueWorkflow)).toBe("");
-    expect(await claudeStop?.("{}", deps, continueWorkflow)).toBe("");
+    for (const input of ["not json", "{}"]) {
+      const reply = JSON.parse((await claudeStop?.(input, deps, continueWorkflow)) ?? "");
+      expect(reply).toEqual({ decision: "block", reason: expect.stringContaining("bendit-flow") });
+    }
+    const active = JSON.stringify({ stop_hook_active: true });
+    expect(await claudeStop?.(active, deps, continueWorkflow)).toBe("");
+    expect(await claudeStop?.("not json", { ...deps, env: {} }, continueWorkflow)).toBe("");
     expect(lookups).toBe(0);
   });
 });
@@ -159,8 +173,13 @@ describe("claudeSettings", () => {
       command: `${argv} 'hook' '${event}' '--agent' 'claude' '--handler' '${handler}'`,
       timeout: 30,
     });
+    const guard = (handler: string) => ({
+      ...entry("pre-tool-use", handler),
+      command: refuseOnCrash(entry("pre-tool-use", handler).command, handler),
+    });
 
     expect(claudeSettings(["/usr/bin/bun", "/opt/it's here/orchestrate.ts"])).toEqual({
+      enabledPlugins: { "bendit@bendit": true },
       statusLine: { type: "command", command: `${argv} 'statusline'`, refreshInterval: 5 },
       hooks: {
         SessionStart: [{ hooks: [entry("session-start", "link-session")] }],
@@ -172,15 +191,12 @@ describe("claudeSettings", () => {
         PreToolUse: [
           {
             matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash",
-            hooks: [entry("pre-tool-use", "record-guard"), entry("pre-tool-use", "record-resumed")],
+            hooks: [guard("record-guard"), entry("pre-tool-use", "record-resumed")],
           },
-          { matcher: "Bash", hooks: [entry("pre-tool-use", "bash-antipatterns")] },
+          { matcher: "Bash", hooks: [guard("bash-antipatterns")] },
           {
             matcher: "AskUserQuestion",
-            hooks: [
-              entry("pre-tool-use", "question-guard"),
-              entry("pre-tool-use", "question-notice"),
-            ],
+            hooks: [guard("question-guard"), entry("pre-tool-use", "question-notice")],
           },
         ],
         PostToolUse: [
@@ -188,6 +204,30 @@ describe("claudeSettings", () => {
         ],
       },
     });
+  });
+});
+
+describe("a safety hook command that crashes", () => {
+  const sh = (command: string) => spawnSync("/bin/sh", ["-c", command], { encoding: "utf8" });
+  const guardCommand = (script: string, handler: string) =>
+    claudeSettings(["sh", "-c", script, "x"])
+      .hooks.PreToolUse.flatMap((group) => group.hooks)
+      .find((hook) => hook.command.includes(`'${handler}'`))?.command ?? "";
+
+  test("refuses the call with exit 2 and a plain reason, and a guard's own answer passes through", () => {
+    const crashed = sh(guardCommand("exit 1", "record-guard"));
+    expect(crashed.status).toBe(2);
+    expect(crashed.stderr).toContain("record-guard");
+
+    const refused = sh(guardCommand("echo 'not that' >&2; exit 2", "bash-antipatterns"));
+    expect(refused).toMatchObject({ status: 2, stderr: "not that\n" });
+
+    const answered = sh(guardCommand("echo '{}'", "question-guard"));
+    expect(answered).toMatchObject({ status: 0, stdout: "{}\n", stderr: "" });
+  });
+
+  test("an advisory hook command is not wrapped, so its crash refuses nothing", () => {
+    expect(sh(guardCommand("exit 1", "record-resumed")).status).toBe(1);
   });
 });
 
@@ -224,9 +264,25 @@ describe("claudeAdapter.preToolUse", () => {
     }
     const read = stdin("Read", { file_path: TARGET });
     expect(await claudePreToolUse?.(read, deps, recordGuard)).toBe("");
-    expect(await claudePreToolUse?.("not json", deps, recordGuard)).toBe("");
+  });
+
+  test("input the hook cannot read is refused by every safety handler and let through by the advisory ones", async () => {
     const missingTool = JSON.stringify({ session_id: "s1", tool_input: {} });
-    expect(await claudePreToolUse?.(missingTool, deps, recordGuard)).toBe("");
+    for (const input of ["not json", missingTool]) {
+      for (const handler of [recordGuard, bashAntipatterns, questionGuard]) {
+        const out = (await claudePreToolUse?.(input, deps, handler)) ?? "";
+        expect(JSON.parse(out || "{}")).toEqual({
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "deny",
+            permissionDecisionReason: expect.stringContaining(handler.name),
+          },
+        });
+      }
+      for (const handler of [recordResumed, questionNotice]) {
+        expect(await claudePreToolUse?.(input, deps, handler)).toBe("");
+      }
+    }
   });
 
   test.each([

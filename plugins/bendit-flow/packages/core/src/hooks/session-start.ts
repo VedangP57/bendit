@@ -6,6 +6,8 @@ import { completeContextOnSessionStart } from "../context-step.ts";
 // before it runs `init`.
 export const linkSession: SessionStartHandler = {
   name: "link-session",
+  // advisory: session sync; an unlinked session is not refused anything (ADVISORY_HOOKS)
+  advisory: true,
   run: async (input, deps) => {
     const runId = deps.env.BENDIT_FLOW_RUN_ID;
     if (!runId) return;

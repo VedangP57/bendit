@@ -9,6 +9,7 @@ import {
   type RunRef,
   type SessionRef,
   type State,
+  type StopHandler,
   type ToolVerdict,
 } from "@bendit-flow/sdk";
 import { appendRunEventIf } from "@bendit-flow/sdk/internal";
@@ -144,6 +145,89 @@ export const runNoReplyHook = async <AgentInput, HandlerInput>(
   });
   return "";
 };
+
+// The hooks that only observe or nudge, as `event:handler`. Each is marked `advisory: true` where it
+// is defined, and an error in one lets the agent go on. Every other hook is a safety hook: an error
+// in it refuses the tool call, or the end of a run session's turn. docs/guide/06-concepts.md lists both.
+export const ADVISORY_HOOKS = [
+  "pre-tool-use:record-resumed",
+  "pre-tool-use:question-notice",
+  "stop:offer-learn",
+  "session-start:link-session",
+  "post-tool-use:answer-notice",
+  "stop-failure:resume-after-limit",
+  "stop-failure:record-agent-error",
+] as const;
+
+const errorText = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+type Named = Readonly<{ name: string; advisory?: true }>;
+
+// What a safety PreToolUse handler answers when it could not decide: no.
+export const guardFailed = (handler: string, error: unknown): ToolVerdict => ({
+  kind: "deny",
+  message:
+    `bendit-flow's ${handler} guard failed (${errorText(error)}), so this call was refused. ` +
+    "Try it again; if it keeps failing, stop and tell the user to run `bendit-flow doctor`.",
+});
+
+// A PreToolUse input the adapter cannot read: a safety handler refuses it, an advisory one lets it by.
+export const unreadToolUse = (handler: Named, error: string, deps: HookDeps): string => {
+  if (handler.advisory === true) {
+    deps.log.warn({ error }, `pre-tool-use allowed: ${handler.name} could not read its input`);
+    return "";
+  }
+  deps.log.error({ error }, `pre-tool-use refused: ${handler.name} could not read its input`);
+  return preToolUseReply(guardFailed(handler.name, `hook input not understood: ${error}`));
+};
+
+const ALLOW_STOP: HookReply = { kind: "allow" };
+
+// A Stop handler that failed. Outside a run, or for an advisory handler, the turn ends. A run
+// session's turn is refused, since work may still be owed; once a stop hook has sent the agent back
+// this turn, a second refusal could trap the session, so the turn ends and the error is logged.
+export const stopFailed = (
+  handler: Named,
+  stopHookActive: boolean,
+  deps: HookDeps,
+  error: unknown,
+): HookReply => {
+  if (handler.advisory === true || !deps.env.BENDIT_FLOW_RUN_ID) {
+    deps.log.error({ err: error }, `stop allowed: ${handler.name} failed`);
+    return ALLOW_STOP;
+  }
+  if (stopHookActive) {
+    deps.log.error({ err: error }, `stop allowed after one refusal: ${handler.name} failed again`);
+    return ALLOW_STOP;
+  }
+  deps.log.error({ err: error }, `stop refused: ${handler.name} failed`);
+  return {
+    kind: "continue",
+    message:
+      `bendit-flow's ${handler.name} check failed (${errorText(error)}), so it cannot tell whether ` +
+      "this run still owes work, and the turn was not ended. Run `bendit-flow orchestrate next` for " +
+      "the run and do what it prints; if that fails too, tell the user, then stop.",
+  };
+};
+
+// Whether a Stop input the adapter could not read says a stop hook already sent the agent back.
+export const readStopHookActive = (stdin: string): boolean => {
+  const json = parseJson(stdin);
+  return z.looseObject({ stop_hook_active: z.literal(true) }).safeParse(json.ok ? json.value : null)
+    .success;
+};
+
+// A Stop input the adapter cannot read is a failure of the handler it was meant for.
+export const unreadStop = (
+  handler: StopHandler,
+  stdin: string,
+  error: string,
+  deps: HookDeps,
+): string =>
+  stopReply(
+    stopFailed(handler, readStopHookActive(stdin), deps, `hook input not understood: ${error}`),
+  );
 
 // The agent runs its own permission prompt on empty output, so a call is never answered "allow".
 export const preToolUseReply = (verdict: ToolVerdict): string =>

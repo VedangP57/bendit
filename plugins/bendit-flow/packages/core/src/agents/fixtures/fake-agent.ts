@@ -4,13 +4,19 @@
 // Claude, it shows an input box, which bendit-flow waits for before it types.
 // --env-file=/dev/null: Bun would load the repo's .env itself, hiding what the bendit-flow passed.
 import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { VERSION } from "@bendit-flow/sdk/internal";
 
-// A compiled bendit-flow's plugin check asks for the installed plugins; this one matches the binary.
+// The doctor asks for the installed plugins: bendit-flow matching the binary, and bendit, from this
+// repository's own copy, which the doctor's bendit row self-checks.
 if (process.argv[2] === "plugin") {
+  const bendit = join(import.meta.dir, "..", "..", "..", "..", "..", "..", "bendit");
   console.log(
-    JSON.stringify([{ id: "bendit-flow@bendit", version: VERSION, scope: "user", enabled: true }]),
+    JSON.stringify([
+      { id: "bendit-flow@bendit", version: VERSION, scope: "user", enabled: true },
+      { id: "bendit@bendit", version: "dev", scope: "user", enabled: true, installPath: bendit },
+    ]),
   );
   process.exit(0);
 }

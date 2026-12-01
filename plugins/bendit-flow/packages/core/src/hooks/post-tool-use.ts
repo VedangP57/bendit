@@ -4,6 +4,8 @@ import { recordSessionEvent } from "./common.ts";
 // Records the person's answers to the agent's questions.
 export const answerNotice: PostToolUseHandler = {
   name: "answer-notice",
+  // advisory: telemetry; Claude ignores what PostToolUse answers (ADVISORY_HOOKS)
+  advisory: true,
   run: async (input, deps) => {
     if (input.result.kind !== "answers") return;
     const { agent, sessionId, toolUseId } = input;

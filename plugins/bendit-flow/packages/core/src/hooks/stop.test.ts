@@ -28,7 +28,15 @@ import {
 import { appendRunEvent, memoryStorage } from "@bendit-flow/sdk/internal";
 import { orchestrateArgv } from "../stage.ts";
 import { questionGuard, recordGuard, runPreToolUse } from "./pre-tool-use.ts";
-import { decideStop, finishedBySession, offerLearn, runStopHook, type StopCheck } from "./stop.ts";
+import {
+  continueWorkflow,
+  decideStop,
+  finishedBySession,
+  offerLearn,
+  runStop,
+  runStopHook,
+  type StopCheck,
+} from "./stop.ts";
 
 const seed: State = {
   schemaVersion: 1,
@@ -684,7 +692,7 @@ describe("runStopHook", () => {
     expect(reasons).toEqual(["node-not-done", "node-not-done"]);
   });
 
-  test("a block that cannot be logged lets the turn end, so an unsaved count can't trap the session", async () => {
+  test("a stop check that cannot log its decision refuses the run's turn once, then lets it end when a stop hook already sent the agent back", async () => {
     const { deps } = await setUp(planOpen);
     const storage: IStorage = {
       ...deps.storage,
@@ -696,8 +704,54 @@ describe("runStopHook", () => {
       },
     };
 
-    expect(await runStopHook(input(undefined), { ...deps, storage })).toEqual({ kind: "allow" });
+    const first = await runStop(input(undefined), continueWorkflow, { ...deps, storage });
+    const again = await runStop({ ...input(undefined), stopHookActive: true }, continueWorkflow, {
+      ...deps,
+      storage,
+    });
+
+    expect(first).toEqual({ kind: "continue", message: expect.stringContaining("read-only") });
+    expect(again).toEqual({ kind: "allow" });
     expect(await deps.storage.runs.readEvents("r-1")).toEqual([]);
+  });
+
+  test("a run that cannot be read refuses the run session's turn, and a session outside any run still ends", async () => {
+    const { deps } = await setUp(planOpen);
+    const storage: IStorage = {
+      ...deps.storage,
+      runs: {
+        ...deps.storage.runs,
+        findRun: async () => {
+          throw new Error("bendit-flow.db cannot open");
+        },
+      },
+    };
+
+    const reply = await runStop(input(undefined), continueWorkflow, { ...deps, storage });
+
+    expect(reply.kind).toBe("continue");
+    expect(reply.kind === "continue" && reply.message).toContain("bendit-flow.db cannot open");
+    expect(
+      await runStop(input(undefined), continueWorkflow, { ...deps, storage, env: {} }),
+    ).toEqual({ kind: "allow" });
+  });
+
+  test("offer-learn, an advisory nudge, lets the turn end when it fails", async () => {
+    const { deps } = await setUp(planOpen);
+    const storage: IStorage = {
+      ...deps.storage,
+      runs: {
+        ...deps.storage.runs,
+        findRun: async () => {
+          throw new Error("bendit-flow.db cannot open");
+        },
+      },
+    };
+
+    expect(offerLearn.advisory).toBe(true);
+    expect(await runStop(input(undefined), offerLearn, { ...deps, storage })).toEqual({
+      kind: "allow",
+    });
   });
 
   test("a session the run does not own is never blocked and nothing is logged", async () => {
@@ -801,13 +855,21 @@ describe("an open context node", () => {
     ]);
   });
 
-  test("a helper that cannot start still lets the stop through", async () => {
+  test("a helper that cannot start refuses the turn, since the context step would never run, and lets it end on the next stop", async () => {
     const { deps } = await setUp(contextOpen);
     spawn.mockImplementation(() => {
       throw new Error("spawn failed");
     });
 
-    expect(await runStopHook(input(orchestrateAfterPrompt), deps)).toEqual({ kind: "allow" });
+    const first = await runStop(input(orchestrateAfterPrompt), continueWorkflow, deps);
+    const again = await runStop(
+      { ...input(orchestrateAfterPrompt), stopHookActive: true },
+      continueWorkflow,
+      deps,
+    );
+
+    expect(first).toEqual({ kind: "continue", message: expect.stringContaining("spawn failed") });
+    expect(again).toEqual({ kind: "allow" });
   });
 });
 

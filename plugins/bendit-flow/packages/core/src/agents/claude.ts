@@ -17,7 +17,7 @@ import {
 } from "@bendit-flow/sdk";
 import { VERSION } from "@bendit-flow/sdk/internal";
 import * as z from "zod";
-import { pluginCheck } from "../plugin.ts";
+import { benditCheck, pluginCheck } from "../plugin.ts";
 import { claudeSettings } from "./claude-hooks.ts";
 import { limitMenuKeys, readResetWait } from "./claude-limit.ts";
 import {
@@ -158,16 +158,24 @@ export type ClaudeArgOptions = Readonly<{
 }>;
 
 // A plugin folder loads as bendit-flow@inline, and Claude keeps an installed bendit-flow@bendit on beside
-// it, so the installed one is turned off. Claude reads only the last --settings, hence one object.
+// it, so the installed one is turned off; a run session also turns bendit@bendit on (claudeSettings). Claude reads only the last --settings, hence one object.
 // The first two keys answer the auto-mode warning and the project .mcp.json prompt, since no one
 // watches the pane; only an unattended launch carries them.
-const sessionSettings = (options: ClaudeArgOptions): Record<string, unknown> => ({
-  ...(options.unattended === true
-    ? { skipAutoPermissionPrompt: true, enableAllProjectMcpServers: true }
-    : {}),
-  ...(options.orchestrateArgv !== undefined ? claudeSettings(options.orchestrateArgv) : {}),
-  ...(options.pluginDir !== undefined ? { enabledPlugins: { "bendit-flow@bendit": false } } : {}),
-});
+const sessionSettings = (options: ClaudeArgOptions): Record<string, unknown> => {
+  const run =
+    options.orchestrateArgv === undefined ? undefined : claudeSettings(options.orchestrateArgv);
+  const enabledPlugins = {
+    ...run?.enabledPlugins,
+    ...(options.pluginDir !== undefined ? { "bendit-flow@bendit": false } : {}),
+  };
+  return {
+    ...(options.unattended === true
+      ? { skipAutoPermissionPrompt: true, enableAllProjectMcpServers: true }
+      : {}),
+    ...run,
+    ...(Object.keys(enabledPlugins).length > 0 ? { enabledPlugins } : {}),
+  };
+};
 
 export const claudeArgs = (options: ClaudeArgOptions): string[] => {
   const settings = sessionSettings(options);
@@ -348,6 +356,7 @@ export const claudeProvider = ({
         run: checkBinary(binary),
       },
       pluginCheck("claude", binary, VERSION),
+      benditCheck(binary),
       claudeConfigCheck(process.env),
     ],
     launch,

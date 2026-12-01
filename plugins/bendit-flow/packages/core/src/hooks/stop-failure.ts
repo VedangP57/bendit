@@ -31,6 +31,8 @@ const recordAndWait = async (
 
 export const resumeAfterLimit: StopFailureHandler = {
   name: "resume-after-limit",
+  // advisory: the turn has already ended on an API error; this only records and resumes (ADVISORY_HOOKS)
+  advisory: true,
   run: async (input, deps) => {
     if (!input.usageLimit) return;
     await recordAndWait(
@@ -45,6 +47,8 @@ export const resumeAfterLimit: StopFailureHandler = {
 // a handler of its own: a session launched before the retry existed lists only this handler.
 export const recordAgentError: StopFailureHandler = {
   name: "record-agent-error",
+  // advisory: the turn has already ended on an API error; this only records and resumes (ADVISORY_HOOKS)
+  advisory: true,
   run: async (input, deps) => {
     if (input.usageLimit) return;
     if (input.retryable) {

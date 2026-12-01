@@ -29,7 +29,7 @@ import { stopTerminal } from "../agents/common.ts";
 import { benditFlowTerminalHost } from "../agents/tmux.ts";
 import { startContextStep, startModelStep } from "../context-step.ts";
 import { completeContextStep, findContextPlanNode, finishStep, orchestrateLine } from "../runs.ts";
-import { findSessionRun, noAnswerMessage, recordRunEvent } from "./common.ts";
+import { findSessionRun, noAnswerMessage, recordRunEvent, stopFailed } from "./common.ts";
 import { isLearnOfferOpen } from "./pre-tool-use.ts";
 
 const RUN_ENDED: ReadonlySet<string> = new Set(["workflow.completed", "workflow.failed"]);
@@ -371,7 +371,7 @@ const failUnansweredNode = async (
 };
 
 // Decides whether the agent may end its turn and logs the call as hooks.stop.called. It never
-// throws: a hook that fails must let the turn end, or it could trap the session.
+// throws: a failure refuses a run session's turn once (stopFailed), and never one outside a run.
 export const runStopHook = async (input: StopInput, deps: HookDeps): Promise<HookReply> => {
   try {
     const run = await findSessionRun(input, deps);
@@ -401,11 +401,9 @@ export const runStopHook = async (input: StopInput, deps: HookDeps): Promise<Hoo
       run,
       stopCalledEvent(input, check, decision, toolCalls),
     );
-    if (!stored.ok) {
-      // An unrecorded block would reset the count, so it could block forever.
-      deps.log.warn({ error: stored.error }, "stop allowed: the hook call was not recorded");
-      return ALLOW;
-    }
+    // An unrecorded block would reset the count, so it is not sent; the failure refuses the turn
+    // once, as any other does.
+    if (!stored.ok) throw new Error(`the stop check was not recorded: ${stored.error}`);
     if (decision.reason === "context-node") {
       await startContextStep(run, input.sessionId, decision.nodeRunId);
     }
@@ -424,13 +422,15 @@ export const runStopHook = async (input: StopInput, deps: HookDeps): Promise<Hoo
     }
     return replyOf(decision);
   } catch (error) {
-    deps.log.error({ err: error }, "stop allowed: the stop hook failed");
-    return ALLOW;
+    return stopFailed({ name: CONTINUE_WORKFLOW }, input.stopHookActive === true, deps, error);
   }
 };
 
-// Keeps a workflow run moving: sends the agent back when it stops with work still owed.
-export const continueWorkflow: StopHandler = { name: "continue-workflow", run: runStopHook };
+const CONTINUE_WORKFLOW = "continue-workflow";
+
+// Keeps a workflow run moving: sends the agent back when it stops with work still owed. A safety
+// hook: on an error it refuses a run session's turn.
+export const continueWorkflow: StopHandler = { name: CONTINUE_WORKFLOW, run: runStopHook };
 
 // `git push` or `git -C dir push`, but not `git commit -m "fix and push"`
 const PUSH = /(?:^|[\s;&|(])git\s+(?:-[Cc]\s+\S+\s+|-\S+\s+)*push\b/;
@@ -525,21 +525,28 @@ const runLearnOffer = async (input: StopInput, deps: HookDeps): Promise<HookRepl
 // `git push` since the user's last message, and that message came after the last learning
 // session, it sends the agent LEARN_OFFER. The agent asks the user if it can start a learning
 // session only if there are user corrections since the previous learning session.
-export const offerLearn: StopHandler = { name: "offer-learn", run: runLearnOffer };
+export const offerLearn: StopHandler = {
+  name: "offer-learn",
+  // advisory: a nudge to learn; a failure only skips the offer (ADVISORY_HOOKS)
+  advisory: true,
+  run: runLearnOffer,
+};
 
 // The handlers an agent can register, by the name `orchestrate hook stop --handler` takes.
 export const stopHandlers: Readonly<Record<string, StopHandler>> = Object.fromEntries(
   [continueWorkflow, offerLearn].map((handler) => [handler.name, handler]),
 );
 
-// Runs one Stop handler. It never throws: a handler that fails lets the turn end, or it could
-// trap the session.
+// Runs one Stop handler. It never throws: a safety handler that fails refuses a run session's
+// turn once, and an advisory one lets it end (stopFailed).
 export const runStop = (
   input: StopInput,
   handler: StopHandler,
   deps: HookDeps,
 ): Promise<HookReply> =>
-  handler.run(input, deps).catch((error: unknown): HookReply => {
-    deps.log.error({ err: error }, `stop allowed: ${handler.name} failed`);
-    return ALLOW;
-  });
+  handler
+    .run(input, deps)
+    .catch(
+      (error: unknown): HookReply =>
+        stopFailed(handler, input.stopHookActive === true, deps, error),
+    );

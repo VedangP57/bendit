@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type { ITerminal, ITerminalHost, TerminalSpec } from "@bendit-flow/sdk";
 import * as z from "zod";
 import { codexArgs, codexProvider, codexRunArgs, redactCodexRunArgs } from "./codex.ts";
+import { refuseOnCrash } from "./common.ts";
 
 const ARGV = ["/b", "/o.ts"];
 
@@ -37,6 +38,20 @@ describe("codexArgs", () => {
     expect(overrides[2]).toContain("'record-guard'");
     expect(overrides[2]).toContain("'record-resumed'");
     expect(overrides[2]).not.toContain("bash-antipatterns");
+  });
+
+  test("a safety hook's command refuses the call when it crashes; an advisory one's does not", () => {
+    const args = codexArgs({ orchestrateArgv: ARGV, prompt: "go" });
+    const preToolUse = args.find((arg) => arg.startsWith("hooks.PreToolUse=")) ?? "";
+    const command = (handler: string) =>
+      `'/b' '/o.ts' 'hook' 'pre-tool-use' '--agent' 'codex' '--handler' '${handler}'`;
+
+    for (const handler of ["record-guard", "question-guard"]) {
+      expect(preToolUse).toContain(
+        `command = ${JSON.stringify(refuseOnCrash(command(handler), handler))}`,
+      );
+    }
+    expect(preToolUse).toContain(`command = ${JSON.stringify(command("record-resumed"))}`);
   });
 
   test("a trusted folder becomes a projects override before the prompt, its path quoted", () => {

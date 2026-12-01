@@ -20,6 +20,7 @@ import { orchestrateLine } from "../runs.ts";
 import {
   findSessionRun,
   findSessionState,
+  guardFailed,
   noAnswerBetweenNodesMessage,
   noAnswerMessage,
   noAnswerSubagentMessage,
@@ -109,6 +110,8 @@ export const recordGuard: PreToolUseHandler = {
 // person. Always allows: a failed record must not refuse the call.
 export const recordResumed: PreToolUseHandler = {
   name: "record-resumed",
+  // advisory: it records the agent working again and never refuses (ADVISORY_HOOKS)
+  advisory: true,
   run: async (use, deps) => {
     if (use.subagent) return ALLOW;
     try {
@@ -132,35 +135,36 @@ export const recordResumed: PreToolUseHandler = {
   },
 };
 
-// The vendored script reads a Claude-shaped Bash payload and refuses with exit 2, so any agent's
-// shell command is handed to it in that shape. Any other failure allows the call, with a warning.
+// Hands a shell command to a guard script in Claude's Bash payload shape. Exit 2 is its refusal and
+// exit 0 its allow; anything else (a missing jq, a crash, the time limit) refuses the call too, since
+// a guard that could not look has not allowed anything.
+export const checkShell = async (
+  script: string,
+  { cwd, call }: ToolUse,
+  timeoutMs: number,
+): Promise<ToolVerdict> => {
+  if (call.kind !== "shell") return ALLOW;
+  const input = JSON.stringify({ tool_name: "Bash", tool_input: { command: call.command } });
+  const { code, stopped, stderr } = await spawn("bash", ["-c", script], { cwd, input, timeoutMs });
+  if (code === 0 && stopped === null) return ALLOW;
+  if (code === 2 && stopped === null) {
+    return { kind: "deny", message: stderr.trim() || "Refused by bash-antipatterns.sh" };
+  }
+  const why = stopped === null ? `exit ${code}: ${stderr.trim().slice(0, 300)}` : stopped;
+  return guardFailed("bash-antipatterns", why);
+};
+
+// Any agent's shell command, through the vendored bash-antipatterns script.
 export const bashAntipatterns: PreToolUseHandler = {
   name: "bash-antipatterns",
-  run: async ({ cwd, call }, { log }) => {
-    if (call.kind !== "shell") return ALLOW;
-    const input = JSON.stringify({ tool_name: "Bash", tool_input: { command: call.command } });
-    const result = await spawn("bash", ["-c", BASH_ANTIPATTERNS], {
-      cwd,
-      input,
-      timeoutMs: BASH_ANTIPATTERNS_TIMEOUT_MS,
-    });
-    if (result.code === 2 && result.stopped === null) {
-      return { kind: "deny", message: result.stderr.trim() || "Refused by bash-antipatterns.sh" };
-    }
-    if (result.code !== 0 || result.stopped !== null) {
-      const { code, stopped, stderr } = result;
-      log.warn(
-        { code, stopped, stderr: stderr.slice(0, 500) },
-        "bash-antipatterns.sh failed; allowed",
-      );
-    }
-    return ALLOW;
-  },
+  run: (use) => checkShell(BASH_ANTIPATTERNS, use, BASH_ANTIPATTERNS_TIMEOUT_MS),
 };
 
 // Records the questions an agent puts to the person, so the notifier can post them.
 export const questionNotice: PreToolUseHandler = {
   name: "question-notice",
+  // advisory: it records the question for the notifier; question-guard decides (ADVISORY_HOOKS)
+  advisory: true,
   run: async ({ agent, sessionId, toolUseId, call }, deps) => {
     // a question whose input could not be read has nothing to post
     if (call.kind !== "question" || call.questions.length === 0) return ALLOW;
@@ -267,15 +271,20 @@ const logCall = async (
   if (run !== undefined) await recordRunEvent(run, calledEvent(use, handler, verdict), deps);
 };
 
-// A handler that fails lets the call through, or it could trap the session.
+// A safety handler that fails refuses the call; an advisory one lets it through. A refused call
+// does not trap the session: the agent can still end its turn.
 export const runPreToolUse = async (
   use: ToolUse,
   handler: PreToolUseHandler,
   deps: HookDeps,
 ): Promise<ToolVerdict> => {
   const verdict = await handler.run(use, deps).catch((error: unknown): ToolVerdict => {
-    deps.log.error({ err: error }, `pre-tool-use allowed: ${handler.name} failed`);
-    return ALLOW;
+    if (handler.advisory === true) {
+      deps.log.error({ err: error }, `pre-tool-use allowed: ${handler.name} failed`);
+      return ALLOW;
+    }
+    deps.log.error({ err: error }, `pre-tool-use refused: ${handler.name} failed`);
+    return guardFailed(handler.name, error);
   });
   if (verdict.kind === "allow") return verdict;
   await logCall(use, handler.name, verdict, deps);

@@ -14,11 +14,18 @@ import {
   type TranscriptEntry,
 } from "@bendit-flow/sdk";
 import * as z from "zod";
-import { parseStdin, preToolUseReply, runNoReplyHook, stopReply } from "../hooks/common.ts";
+import {
+  parseStdin,
+  preToolUseReply,
+  runNoReplyHook,
+  stopReply,
+  unreadStop,
+  unreadToolUse,
+} from "../hooks/common.ts";
 import { questionGuard, recordGuard, recordResumed, runPreToolUse } from "../hooks/pre-tool-use.ts";
 import { sessionStartHandlers } from "../hooks/session-start.ts";
 import { continueWorkflow, offerLearn, runStop } from "../hooks/stop.ts";
-import { parseQuestionCall, shellQuote } from "./common.ts";
+import { parseQuestionCall, refuseOnCrash, shellQuote } from "./common.ts";
 
 const HOOK_TIMEOUT_S = 30;
 const SHELL_TOOLS = ["Bash", "shell", "exec_command", "local_shell"] as const;
@@ -27,6 +34,7 @@ const QUESTION_TOOL = "request_user_input";
 
 const CodexStopInputSchema = z.looseObject({
   session_id: NonEmptyStringSchema,
+  stop_hook_active: z.boolean().nullish(),
   transcript_path: z.string().nullish(),
   last_assistant_message: z.string().nullish(),
 });
@@ -77,12 +85,10 @@ const toToolCalls = (
 
 const codexStop = async (stdin: string, deps: HookDeps, handler: StopHandler): Promise<string> => {
   const parsed = parseStdin(stdin, CodexStopInputSchema);
-  if (!parsed.ok) {
-    deps.log.warn({ error: parsed.error }, "stop allowed: hook input not understood");
-    return "";
-  }
+  if (!parsed.ok) return unreadStop(handler, stdin, parsed.error, deps);
   const {
     session_id: sessionId,
+    stop_hook_active: stopHookActive,
     transcript_path: transcriptPath,
     last_assistant_message: lastMessage,
   } = parsed.value;
@@ -94,6 +100,7 @@ const codexStop = async (stdin: string, deps: HookDeps, handler: StopHandler): P
       waitingOnBackground: false,
       readTranscript: () => readCodexTranscript(transcriptPath ?? undefined),
       ...(lastMessage == null ? {} : { lastMessage }),
+      ...(stopHookActive == null ? {} : { stopHookActive }),
     },
     handler,
     deps,
@@ -152,10 +159,7 @@ const codexPreToolUse = async (
   handler: PreToolUseHandler,
 ): Promise<string> => {
   const uses = parsePreToolUseInput(stdin);
-  if (!uses.ok) {
-    deps.log.warn({ error: uses.error }, "pre-tool-use allowed: hook input not understood");
-    return "";
-  }
+  if (!uses.ok) return unreadToolUse(handler, uses.error, deps);
   return preToolUseReply(await firstDeny(uses.value, handler, deps));
 };
 
@@ -275,17 +279,24 @@ const codexHooks = () =>
 // A JSON string is a valid TOML basic string.
 const toml = (value: string | number): string => JSON.stringify(value);
 
-const hookToml = (orchestrateArgv: readonly string[], event: string, handler: string): string => {
-  const cmd = [...orchestrateArgv, "hook", event, "--agent", "codex", "--handler", handler]
+type Handler = Readonly<{ name: string; advisory?: true }>;
+
+// A safety PreToolUse handler's command refuses the call even when it cannot run.
+const hookToml = (orchestrateArgv: readonly string[], event: string, handler: Handler): string => {
+  const cmd = [...orchestrateArgv, "hook", event, "--agent", "codex", "--handler", handler.name]
     .map(shellQuote)
     .join(" ");
-  return `{type = "command", command = ${toml(cmd)}, timeout = ${HOOK_TIMEOUT_S}}`;
+  const guarded =
+    event === HOOK_COMMANDS.PreToolUse && handler.advisory !== true
+      ? refuseOnCrash(cmd, handler.name)
+      : cmd;
+  return `{type = "command", command = ${toml(guarded)}, timeout = ${HOOK_TIMEOUT_S}}`;
 };
 
-type HookGroup = Readonly<{ matcher?: string; handlers: readonly Readonly<{ name: string }>[] }>;
+type HookGroup = Readonly<{ matcher?: string; handlers: readonly Handler[] }>;
 
 const groupToml = (orchestrateArgv: readonly string[], event: string, group: HookGroup): string => {
-  const hooks = group.handlers.map((h) => hookToml(orchestrateArgv, event, h.name)).join(", ");
+  const hooks = group.handlers.map((h) => hookToml(orchestrateArgv, event, h)).join(", ");
   const matcher = group.matcher === undefined ? "" : `matcher = ${toml(group.matcher)}, `;
   return `{${matcher}hooks = [${hooks}]}`;
 };

@@ -16,7 +16,14 @@ import {
   type TranscriptEntry,
 } from "@bendit-flow/sdk";
 import * as z from "zod";
-import { parseStdin, preToolUseReply, runNoReplyHook, stopReply } from "../hooks/common.ts";
+import {
+  parseStdin,
+  preToolUseReply,
+  runNoReplyHook,
+  stopReply,
+  unreadStop,
+  unreadToolUse,
+} from "../hooks/common.ts";
 import { answerNotice } from "../hooks/post-tool-use.ts";
 import {
   bashAntipatterns,
@@ -29,7 +36,13 @@ import {
 import { sessionStartHandlers } from "../hooks/session-start.ts";
 import { continueWorkflow, offerLearn, runStop } from "../hooks/stop.ts";
 import { recordAgentError, resumeAfterLimit } from "../hooks/stop-failure.ts";
-import { OTHER_TOOL, parseQuestionCall, QuestionInputSchema, shellQuote } from "./common.ts";
+import {
+  OTHER_TOOL,
+  parseQuestionCall,
+  QuestionInputSchema,
+  refuseOnCrash,
+  shellQuote,
+} from "./common.ts";
 
 const HOOK_TIMEOUT_S = 30;
 // Claude's tools that write a file, and the input field that names it; Bash is parsed separately.
@@ -51,6 +64,7 @@ const BackgroundTaskSchema = z.looseObject({ status: z.string() }).nullable().ca
 
 const ClaudeStopInputSchema = z.looseObject({
   session_id: NonEmptyStringSchema,
+  stop_hook_active: z.boolean().optional(),
   transcript_path: z.string().optional(),
   last_assistant_message: z.string().optional(),
   // absent from older Claude Code and when its task registry is unreachable
@@ -146,12 +160,10 @@ export const readClaudeTranscript = async (
 
 const claudeStop = async (stdin: string, deps: HookDeps, handler: StopHandler): Promise<string> => {
   const parsed = parseStdin(stdin, ClaudeStopInputSchema);
-  if (!parsed.ok) {
-    deps.log.warn({ error: parsed.error }, "stop allowed: hook input not understood");
-    return "";
-  }
+  if (!parsed.ok) return unreadStop(handler, stdin, parsed.error, deps);
   const {
     session_id: sessionId,
+    stop_hook_active: stopHookActive,
     transcript_path: transcriptPath,
     background_tasks: waitingOnBackground,
     last_assistant_message: lastMessage,
@@ -164,6 +176,7 @@ const claudeStop = async (stdin: string, deps: HookDeps, handler: StopHandler): 
       waitingOnBackground,
       readTranscript: () => readClaudeTranscript(transcriptPath),
       ...(lastMessage === undefined ? {} : { lastMessage }),
+      ...(stopHookActive === undefined ? {} : { stopHookActive }),
     },
     handler,
     deps,
@@ -280,10 +293,7 @@ const claudePreToolUse = async (
   handler: PreToolUseHandler,
 ): Promise<string> => {
   const use = parsePreToolUseInput(stdin);
-  if (!use.ok) {
-    deps.log.warn({ error: use.error }, "pre-tool-use allowed: hook input not understood");
-    return "";
-  }
+  if (!use.ok) return unreadToolUse(handler, use.error, deps);
   return preToolUseReply(await runPreToolUse(use.value, handler, deps));
 };
 
@@ -395,6 +405,17 @@ const hookEntry = (orchestrateArgv: readonly string[], event: string, handler: s
   timeout: HOOK_TIMEOUT_S,
 });
 
+// A safety PreToolUse handler's entry refuses the call even when its command cannot run.
+const guardEntry = (
+  orchestrateArgv: readonly string[],
+  handler: Readonly<{ name: string; advisory?: true }>,
+) => {
+  const entry = hookEntry(orchestrateArgv, "pre-tool-use", handler.name);
+  return handler.advisory === true
+    ? entry
+    : { ...entry, command: refuseOnCrash(entry.command, handler.name) };
+};
+
 const STATUSLINE_REFRESH_S = 5;
 
 const statusLineEntry = (orchestrateArgv: readonly string[]) => ({
@@ -403,11 +424,12 @@ const statusLineEntry = (orchestrateArgv: readonly string[]) => ({
   refreshInterval: STATUSLINE_REFRESH_S,
 });
 
-// Settings for `claude --settings`: the status line, and one hook command per registered handler,
-// grouped by matcher.
+// Settings for `claude --settings`: bendit turned on, so its guard hooks run in the session beside
+// these; the status line; and one hook command per registered handler, grouped by matcher.
 export const claudeSettings = (orchestrateArgv: readonly string[]) => {
   const registered = claudeHooks();
   return {
+    enabledPlugins: { "bendit@bendit": true } as Record<string, boolean>,
     statusLine: statusLineEntry(orchestrateArgv),
     hooks: {
       SessionStart: registered.SessionStart.map(({ handlers }) => ({
@@ -422,7 +444,7 @@ export const claudeSettings = (orchestrateArgv: readonly string[]) => {
       })),
       PreToolUse: registered.PreToolUse.map(({ matcher, handlers }) => ({
         matcher,
-        hooks: handlers.map((handler) => hookEntry(orchestrateArgv, "pre-tool-use", handler.name)),
+        hooks: handlers.map((handler) => guardEntry(orchestrateArgv, handler)),
       })),
       PostToolUse: registered.PostToolUse.map(({ matcher, handlers }) => ({
         matcher,

@@ -1,4 +1,4 @@
-import { type Check, type Exec, fail, ok, type Result } from "@bendit-flow/sdk";
+import { type Check, type Exec, fail, ok, parseJson, type Result, warn } from "@bendit-flow/sdk";
 import { isCompiled } from "@bendit-flow/sdk/internal";
 import * as z from "zod";
 import type { WorkflowAgent } from "./workflow/types.ts";
@@ -86,6 +86,76 @@ export const pluginCheck = (
     ]);
   },
 });
+
+const BenditPluginsSchema = z.array(
+  z.looseObject({
+    id: z.string(),
+    version: z.string(),
+    enabled: z.boolean(),
+    installPath: z.string().optional(),
+    projectPath: z.string().optional(),
+  }),
+);
+
+const BENDIT_FIX = [
+  "claude plugin marketplace add VedangP57/bendit",
+  "claude plugin install bendit@bendit --scope project (in this repository), then run /bendit:doctor",
+];
+
+// The bendit install Claude turns on in this repository (a project install counts only here);
+// null when the list cannot be read.
+const findBendit = (listJson: string, root: string) => {
+  const json = parseJson(listJson);
+  const parsed = BenditPluginsSchema.safeParse(json.ok ? json.value : undefined);
+  if (!parsed.success) return null;
+  return parsed.data.find(
+    (p) =>
+      p.id === "bendit@bendit" &&
+      p.enabled &&
+      p.installPath !== undefined &&
+      (p.projectPath === undefined || p.projectPath === root),
+  );
+};
+
+const offLine = (stdout: string): string =>
+  stdout.split("\n").find((line) => line.includes("OFF")) ?? firstLine(stdout);
+
+// bendit-flow requires bendit: its guards must be live in every session a run launches. The run's
+// settings turn bendit@bendit on (claudeSettings), so the row checks that Claude has it installed and
+// on for this repository, and that every bendit hook still starts: bendit's own self-check fires
+// each one's probe. (selfcheck.py --session answers only for the window it runs in, not a session
+// yet to launch.)
+export const benditCheck = (binary: string): Check => ({
+  name: "bendit",
+  fix: BENDIT_FIX,
+  run: async ({ root, exec }) => {
+    const listed = await exec(binary, ["plugin", "list", "--json"], root);
+    if (listed.code !== 0) return fail(`claude plugin list failed: ${firstLine(listed.stderr)}`);
+    const found = findBendit(listed.stdout, root);
+    if (found === null)
+      return fail("claude plugin list printed no list, so bendit cannot be found");
+    if (found === undefined) {
+      return fail(
+        "bendit is not installed and on for this repository, so runs would have no guards",
+      );
+    }
+    const selfcheck = `${found.installPath}/scripts/selfcheck.py`;
+    const checked = await exec("python3", [selfcheck], root);
+    if (checked.code !== 0)
+      return fail(`bendit ${found.version}: a hook is off: ${offLine(checked.stdout)}`);
+    return ok(
+      `bendit ${found.version}: on for this repository, every hook answered its self-check`,
+    );
+  },
+});
+
+// bendit's guards are Claude Code hooks; Codex cannot load them.
+export const benditCodexCheck: Check = {
+  name: "bendit",
+  fix: ["run the workflow on Claude (agent: claude) to have bendit's guards"],
+  run: async () =>
+    warn("Codex sessions run without bendit's guards: bendit's hooks load only in Claude Code"),
+};
 
 // undefined: no marketplace named bendit; null: one exists but records no source.
 const marketplaceSource = (agent: WorkflowAgent, listJson: string): string | null | undefined => {

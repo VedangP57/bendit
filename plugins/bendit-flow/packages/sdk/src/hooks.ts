@@ -48,11 +48,16 @@ export type StopInput = Readonly<{
   readTranscript: () => Promise<readonly TranscriptEntry[] | undefined>;
   // the text the agent ended its turn with, when the agent reports it
   lastMessage?: string;
+  // whether a Stop hook already sent the agent back this turn; a failing check then lets it end
+  stopHookActive?: boolean;
 }>;
 
 // One rule for the end of a turn, shared by every agent: it sees only the parsed input.
 export type StopHandler = Readonly<{
   name: string;
+  // true: it only observes or nudges, so an error lets the agent go on. Unset: it is a
+  // safety hook, and an error refuses (the call, or the end of a run's turn).
+  advisory?: true;
   run: (input: StopInput, deps: HookDeps) => Promise<HookReply>;
 }>;
 
@@ -84,6 +89,9 @@ export type ToolVerdict =
 // One rule for a tool call, shared by every agent: it sees only the parsed input.
 export type PreToolUseHandler = Readonly<{
   name: string;
+  // true: it only observes or nudges, so an error lets the agent go on. Unset: it is a
+  // safety hook, and an error refuses (the call, or the end of a run's turn).
+  advisory?: true;
   run: (use: ToolUse, deps: HookDeps) => Promise<ToolVerdict>;
 }>;
 
@@ -97,6 +105,9 @@ export type SessionStartInput = Readonly<{
 // One rule for a session starting, shared by every agent: it sees only the parsed input.
 export type SessionStartHandler = Readonly<{
   name: string;
+  // true: it only observes or nudges, so an error lets the agent go on. Unset: it is a
+  // safety hook, and an error refuses (the call, or the end of a run's turn).
+  advisory?: true;
   run: (input: SessionStartInput, deps: HookDeps) => Promise<void>;
 }>;
 
@@ -116,6 +127,9 @@ export type StopFailureInput = Readonly<{
 // The agent ignores this hook's answer, so a handler only observes.
 export type StopFailureHandler = Readonly<{
   name: string;
+  // true: it only observes or nudges, so an error lets the agent go on. Unset: it is a
+  // safety hook, and an error refuses (the call, or the end of a run's turn).
+  advisory?: true;
   run: (input: StopFailureInput, deps: HookDeps) => Promise<void>;
 }>;
 
@@ -135,5 +149,8 @@ export type PostToolUseInput = Readonly<{
 // The agent ignores this hook's answer, so a handler only observes.
 export type PostToolUseHandler = Readonly<{
   name: string;
+  // true: it only observes or nudges, so an error lets the agent go on. Unset: it is a
+  // safety hook, and an error refuses (the call, or the end of a run's turn).
+  advisory?: true;
   run: (input: PostToolUseInput, deps: HookDeps) => Promise<void>;
 }>;

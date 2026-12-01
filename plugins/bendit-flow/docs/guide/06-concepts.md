@@ -192,8 +192,24 @@ A point in the agent's own session where it calls out and waits for an answer. b
 | SessionStart | `link-session` | records the session id on the run |
 | Stop | `continue-workflow` | sends the agent back when it ends a turn with work owed, unless the open node waits for approval |
 | StopFailure | `resume-after-limit`, `record-agent-error` | on a usage limit, or an API error that may pass (`server_error`, `unknown`), pauses and resumes the run; otherwise records the error |
-| PreToolUse | `record-guard`, `record-resumed`, `bash-antipatterns`, `question-notice` | refuses writes to the run's records, records `agent.resumed` for the main agent's Bash call or file edit on a blocked run, flags risky shell, records a question being asked |
+| PreToolUse | `record-guard`, `record-resumed`, `bash-antipatterns`, `question-guard`, `question-notice` | refuses writes to the run's records, records `agent.resumed` for the main agent's Bash call or file edit on a blocked run, refuses risky shell, refuses a question no one will answer, records a question being asked |
 | PostToolUse | `answer-notice` | records the person's answers to questions |
+
+Every hook is a **safety** hook or an **advisory** one. A safety hook fails closed: when it cannot decide (its handler throws, it cannot read its input, its guard script fails or times out, `bendit-flow.db` will not open, its handler name is unknown, or its command cannot even start) it refuses, with exit 2 and a plain reason on stderr or the agent's own deny reply. A refused tool call never traps a session, since the agent can still end its turn. The Stop hook refuses only a run session's turn, and only once: when a stop hook has already sent the agent back this turn (`stop_hook_active`), a second failure lets the turn end and is logged, so a broken check cannot loop forever. An advisory hook only observes or nudges, so its failure is logged and the agent goes on. Advisory hooks carry `advisory: true` in code and are listed in `ADVISORY_HOOKS` in [common.ts](../../packages/core/src/hooks/common.ts); a test keeps that list, the code and this page in step.
+
+- `pre-tool-use record-guard`: **safety**. Refuses writes, moves and deletes of `bendit-flow.db`, `sessions.db` and the folders holding them.
+- `pre-tool-use bash-antipatterns`: **safety**. Refuses risky shell through the vendored script; a script that cannot run (no `jq`, a crash, its 10 second limit) refuses too.
+- `pre-tool-use question-guard`: **safety**. Refuses a question when the run's interaction policy is off.
+- `stop continue-workflow`: **safety**. Sends the agent back when it ends a run's turn with work owed.
+- `pre-tool-use record-resumed`: **advisory**. Records `agent.resumed` on a blocked run.
+- `pre-tool-use question-notice`: **advisory**. Records a question for the notifier.
+- `stop offer-learn`: **advisory**. Offers a learning session after a push.
+- `session-start link-session`: **advisory**. Links the session to its run.
+- `post-tool-use answer-notice`: **advisory**. Records the person's answers.
+- `stop-failure resume-after-limit`: **advisory**. Waits out a usage limit and resumes.
+- `stop-failure record-agent-error`: **advisory**. Records an API error, and retries one that may pass.
+
+Codex registers `link-session`, `continue-workflow`, `offer-learn`, `record-guard`, `record-resumed` and `question-guard`, and they fail closed the same way; it has no `bash-antipatterns` and no PostToolUse or StopFailure hook.
 
 Agent hooks are about the session. Subscribers are about the run. They are different things with the same English word. The handlers live in [packages/core/src/hooks](../../packages/core/src/hooks).
 
@@ -225,7 +241,7 @@ The release binary's home is `~/.bendit-flow`. The dev build's is `~/.bendit-flo
 
 ## Doctor
 
-`bendit-flow doctor` checks what a run needs: git and a repo, jq, curl, tmux 3.3 or newer, the agent binary, the plugin at the binary's version, `.bendit-flow/` in `.gitignore`, exactly one `orchestrate.config.yaml`, and for QA `agent-browser` and `ffmpeg`. `gh`, `samskara` and `agent-device` (which the qa stage uses to drive iOS and Android apps) are optional, but while `samskara` is on, the `samskara-upload` row requires a paired CLI that has `artifacts upload`. A workflow adds its own `doctor` block. The server runs the same checks when a run starts, and refuses the run on any failure. Adding a project runs no checks. The list is [CHECKS](../../packages/core/src/doctor.ts#L194).
+`bendit-flow doctor` checks what a run needs: git and a repo, jq, curl, tmux 3.3 or newer, the agent binary, the plugin at the binary's version, `.bendit-flow/` in `.gitignore`, exactly one `orchestrate.config.yaml`, and for QA `agent-browser` and `ffmpeg`. `gh`, `samskara` and `agent-device` (which the qa stage uses to drive iOS and Android apps) are optional, but while `samskara` is on, the `samskara-upload` row requires a paired CLI that has `artifacts upload`. A workflow adds its own `doctor` block. bendit-flow requires bendit: the required `bendit` row fails, so the doctor is BLOCKED and `bendit-flow run` refuses to start, unless Claude has `bendit@bendit` installed and on for the repository and bendit's own self-check finds every bendit hook able to start; each Claude session a run launches turns `bendit@bendit` on in its `--settings`, so bendit's guards run beside bendit-flow's hooks. Codex cannot load bendit's hooks, so for a Codex workflow the row is a WARN: Codex sessions run without bendit's guards. The server runs the same checks when a run starts, and refuses the run on any failure. Adding a project runs no checks. The list is [CHECKS](../../packages/core/src/doctor.ts#L194).
 
 ## Trigger
 

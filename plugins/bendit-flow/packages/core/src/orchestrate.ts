@@ -48,7 +48,7 @@ import { benditFlowTerminalHost, currentTerminal } from "./agents/tmux.ts";
 import { closeAudit, finishAudit, listAuditWork, recordAuditWork, startAudit } from "./audits.ts";
 import { runAutoResume } from "./auto-resume.ts";
 import { runContextStep, runModelStep } from "./context-step.ts";
-import { findEnvRun } from "./hooks/common.ts";
+import { findEnvRun, readStopHookActive } from "./hooks/common.ts";
 import { postToolUseHandlers } from "./hooks/post-tool-use.ts";
 import { preToolUseHandlers } from "./hooks/pre-tool-use.ts";
 import { sessionStartHandlers } from "./hooks/session-start.ts";
@@ -595,13 +595,33 @@ type HookSpec<H> = Readonly<{
   name: string;
   description: string;
   handlers: Readonly<Record<string, H>>;
+  // whether a failure here refuses (a tool call, or the end of a run session's turn); the hooks
+  // whose answer the agent ignores only log
+  failClosed: boolean;
   answer: (
     adapter: AgentAdapter,
   ) => ((stdin: string, deps: HookDeps, handler: H) => Promise<string>) | undefined;
 }>;
 
-// Always exits 0: an error here must never trap a session.
-const addHookCommand = <H>(hook: Command, spec: HookSpec<H>): void => {
+// Exit 2 with a plain reason, the refusal both agents read for a PreToolUse or Stop hook. A Stop
+// refuses only a run session's turn, and only once: after a stop hook sent the agent back, a
+// second refusal could trap the session.
+const refuseHook = (event: string, handler: string, stdin: string, why: string): void => {
+  if (event === "stop" && (!process.env.BENDIT_FLOW_RUN_ID || readStopHookActive(stdin))) return;
+  const what = event === "stop" ? "the turn was not ended" : "this call was refused";
+  process.stderr.write(`bendit-flow: the ${event} hook ${handler} failed (${why}), so ${what}.\n`);
+  process.exitCode = 2;
+};
+
+const errorText = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+// A safety hook (failClosed, and a handler not marked advisory) refuses on any failure here: an
+// unknown handler, a bendit-flow.db that cannot open, a throw. An advisory one exits 0 and logs.
+const addHookCommand = <H extends Readonly<{ advisory?: true }>>(
+  hook: Command,
+  spec: HookSpec<H>,
+): void => {
   hook
     .command(spec.name)
     .description(spec.description)
@@ -616,13 +636,20 @@ const addHookCommand = <H>(hook: Command, spec: HookSpec<H>): void => {
       const handler = Object.hasOwn(spec.handlers, opts.handler)
         ? spec.handlers[opts.handler]
         : undefined;
-      if (answer === undefined || handler === undefined) return;
+      const failClosed = spec.failClosed && handler?.advisory !== true;
       const stdin = await Bun.stdin.text();
-      // A bendit-flow.db that cannot open, like any other failure here, must not trap the session.
+      if (answer === undefined || handler === undefined) {
+        const why =
+          handler === undefined ? "no such handler" : `no ${spec.name} hook for ${opts.agent}`;
+        log.error({ handler: opts.handler, agent: opts.agent }, `hook ${spec.name}: ${why}`);
+        if (failClosed) refuseHook(spec.name, opts.handler, stdin, why);
+        return;
+      }
       const reply = await Promise.resolve()
         .then(() => answer(stdin, { storage: storage(), env: process.env, log }, handler))
         .catch((error: unknown) => {
           log.error({ err: error }, `hook ${spec.name} failed`);
+          if (failClosed) refuseHook(spec.name, opts.handler, stdin, errorText(error));
           return "";
         });
       process.stdout.write(reply);
@@ -635,30 +662,35 @@ const hookCommand = () => {
   );
   addHookCommand(hook, {
     name: "stop",
+    failClosed: true,
     description: "Decide whether the agent may end its turn",
     handlers: stopHandlers,
     answer: (adapter) => adapter.stop,
   });
   addHookCommand(hook, {
     name: "session-start",
+    failClosed: false,
     description: "Link a newly started agent session to its run",
     handlers: sessionStartHandlers,
     answer: (adapter) => adapter.sessionStart,
   });
   addHookCommand(hook, {
     name: "pre-tool-use",
+    failClosed: true,
     description: "Decide whether the agent may make a tool call",
     handlers: preToolUseHandlers,
     answer: (adapter) => adapter.preToolUse,
   });
   addHookCommand(hook, {
     name: "stop-failure",
+    failClosed: false,
     description: "Log a turn an API error ended, and wait out a usage limit",
     handlers: stopFailureHandlers,
     answer: (adapter) => adapter.stopFailure,
   });
   addHookCommand(hook, {
     name: "post-tool-use",
+    failClosed: false,
     description: "Record what a tool call returned, such as the person's answers",
     handlers: postToolUseHandlers,
     answer: (adapter) => adapter.postToolUse,

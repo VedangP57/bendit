@@ -18,7 +18,7 @@ import {
 } from "@bendit-flow/sdk";
 import { VERSION } from "@bendit-flow/sdk/internal";
 import * as z from "zod";
-import { pluginCheck } from "../plugin.ts";
+import { benditCodexCheck, pluginCheck } from "../plugin.ts";
 import { codexHookOverrides } from "./codex-hooks.ts";
 import {
   parseJsonAnswer,
@@ -299,6 +299,7 @@ export const codexProvider = ({
     checks: [
       { name: "codex", fix: ["npm i -g @openai/codex"], run: checkBinary(binary) },
       pluginCheck("codex", binary, VERSION),
+      benditCodexCheck,
     ],
     launch,
     relaunch,

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGit, noopLogger, readState, runDirOf, type SavedPolicies } from "@bendit-flow/sdk";
 import { memoryStorage } from "@bendit-flow/sdk/internal";
-import { questionGuard, recordGuard } from "../hooks/pre-tool-use.ts";
+import { questionGuard, recordGuard, recordResumed } from "../hooks/pre-tool-use.ts";
 import { continueWorkflow } from "../hooks/stop.ts";
 import { initializeRun, nextStep } from "../runs.ts";
 import { claudeAdapter } from "./claude-hooks.ts";
@@ -75,9 +75,14 @@ const openAgentRun = async (policies?: SavedPolicies, agent: "codex" | "claude" 
 };
 
 describe("codexAdapter.stop", () => {
-  test("SC9: unreadable input lets the turn end", async () => {
-    expect(await codexAdapter.stop?.("not json", deps, continueWorkflow)).toBe("");
-    expect(await codexAdapter.stop?.("{}", deps, continueWorkflow)).toBe("");
+  test("SC9: input the hook cannot read refuses a run session's turn, unless a stop hook already sent it back, and never blocks outside a run", async () => {
+    for (const input of ["not json", "{}"]) {
+      const reply = JSON.parse((await codexAdapter.stop?.(input, deps, continueWorkflow)) ?? "");
+      expect(reply).toEqual({ decision: "block", reason: expect.stringContaining("bendit-flow") });
+    }
+    const active = JSON.stringify({ stop_hook_active: true });
+    expect(await codexAdapter.stop?.(active, deps, continueWorkflow)).toBe("");
+    expect(await codexAdapter.stop?.("not json", { ...deps, env: {} }, continueWorkflow)).toBe("");
   });
 
   test("SC9: a continue reply is Codex's block JSON, an allow prints nothing", async () => {
@@ -229,15 +234,26 @@ describe("codexAdapter.preToolUse", () => {
     });
   });
 
-  test("SC10: other tools, harmless commands and unreadable input pass silently", async () => {
+  test("SC10: other tools and harmless commands pass silently", async () => {
     const allowed = [
       stdin("Read", { command: TARGET }),
       stdin("shell", { command: "echo hi" }),
       stdin("apply_patch", { command: "*** Begin Patch\n*** Add File: a.md\n+x\n*** End Patch" }),
-      "not json",
     ];
     for (const input of allowed) {
       expect(await codexAdapter.preToolUse?.(input, deps, recordGuard)).toBe("");
+    }
+  });
+
+  test("input the hook cannot read is refused by a safety handler and let through by an advisory one", async () => {
+    for (const input of ["not json", JSON.stringify({ session_id: "s1", tool_input: {} })]) {
+      for (const handler of [recordGuard, questionGuard]) {
+        const out = (await codexAdapter.preToolUse?.(input, deps, handler)) ?? "";
+        expect(JSON.parse(out || "{}")).toMatchObject({
+          hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" },
+        });
+      }
+      expect(await codexAdapter.preToolUse?.(input, deps, recordResumed)).toBe("");
     }
   });
 });

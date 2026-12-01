@@ -10,3 +10,9 @@ exit 2
 [bendit] types.gen.ts is generated (.gen.*): edit the generator, not its output.
 If this file is no longer generated, rename it.
 
+=== state: Write to bendit's own state refused
+exit 2
+--- stderr
+[bendit] /x/.claude/.bendit-state/pending-s1 is bendit's own state: the record the Stop gate judges this session by (what changed, what verified it, when each shell call began, which harness the person approved). Only bendit's hooks and scripts write it; reading it is fine.
+To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate's message says: the person is shown it.
+

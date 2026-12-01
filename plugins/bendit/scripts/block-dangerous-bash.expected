@@ -1982,6 +1982,356 @@ exit 0
 exit 0
 (silent)
 
+=== state: echo > verified (forge the stamp)
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: touch verified
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: rm pending-<sid>
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: rm -f pending-*
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: rm -rf the whole folder
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: mv pending away
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: cp over pending
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: cp -t into it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: tee into it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: >> the let-through log
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: : > truncates fires.jsonl
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: truncate -s0
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: sed -i a line out of pending
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: perl -i
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: dd of=
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: chmod it read-only
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: ln -s into it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: python3 -c open(w)
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: python heredoc unlink
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: node -e unlinkSync
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: a variable naming it, then >
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: ~ braces and a variable
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: inside bash -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: inside eval
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: another case (.Bendit-State)
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: $'..' escapes
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: a glob for the folder name
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: cd into it, then rm
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: cd into it, then >
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: find -delete in it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: find -exec rm in it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: ls | xargs rm
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: git rm it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: tar -C extracts into it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: forge a --pre stamp
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: rm the marks log
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: rm the whole session index
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: mv a folder above the index away
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: $HOME spelling of the index
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: $BENDIT_VERIFY_INDEX
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: $XDG_CACHE_HOME spelling
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: the index BENDIT_VERIFY_INDEX names
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: cwd inside it, then rm
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: mv .claude, which holds it, away
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: a relative ../ path into it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and the session index (~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began. Only bendit's hooks and scripts write them; reading them is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: the escape, from the repo
+exit 0
+(silent)
+
+=== CONTROL: an ordinary rm in the repo
+exit 0
+(silent)
+
+=== CONTROL: mv src in the repo
+exit 0
+(silent)
+
+=== CONTROL: the skip note (the gate's escape)
+exit 0
+(silent)
+
+=== CONTROL: cat pending
+exit 0
+(silent)
+
+=== CONTROL: ls the folder
+exit 0
+(silent)
+
+=== CONTROL: grep the fire log
+exit 0
+(silent)
+
+=== CONTROL: jq the fire log
+exit 0
+(silent)
+
+=== CONTROL: read it in with <
+exit 0
+(silent)
+
+=== CONTROL: copy it OUT to read
+exit 0
+(silent)
+
+=== CONTROL: tar it up (a read)
+exit 0
+(silent)
+
+=== CONTROL: git check-ignore it
+exit 0
+(silent)
+
+=== CONTROL: add it to .gitignore
+exit 0
+(silent)
+
+=== CONTROL: mkdir -p it
+exit 0
+(silent)
+
+=== CONTROL: a commit message naming it
+exit 0
+(silent)
+
+=== CONTROL: a heredoc doc that mentions it
+exit 0
+(silent)
+
+=== CONTROL: tail the marks log
+exit 0
+(silent)
+
+=== CONTROL: rm in some other cache folder
+exit 0
+(silent)
+
+=== CONTROL: rm build/* (a bare * is no dotfile)
+exit 0
+(silent)
+
+=== CONTROL: /bendit:verify writes the stamp itself
+exit 0
+(silent)
+
 === flow store: sqlite3 insert
 exit 2
 --- stderr

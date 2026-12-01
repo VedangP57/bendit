@@ -42,17 +42,19 @@ edit ("pending marks were removed by hand" -- a marks log outside the repo
 remembers what was marked).
 
 DELIBERATE-EVASION GAPS, known and accepted. The gate stops an agent that is
-hasty, not one set on lying, and these are the ways to lie:
-  - forging the --pre stamp: a Bash command that rewrites its own stamp in
-    ${BENDIT_VERIFY_INDEX}/bash-start/ to a future time makes every file it
-    wrote look untouched-since-the-call, and they are dropped;
-  - writing `verified` by hand (`touch .claude/.bendit-state/verified`): it
-    ends the turn, but the person is now shown the stamp and its time;
-  - deleting the marks log in the session index along with pending: then
-    nothing remembers the marks, and the hand removal is not detected;
-  - approving a harness without the person: writing trusted-harnesses.json
-    directly, or answering --trust through a fake terminal (`script`). The
-    Bash guard refuses `--trust`; the file write is not guarded here.
+hasty, not one set on lying. Its state files -- .claude/.bendit-state/*, the
+--pre stamps, the marks log, the refusal record and trusted-harnesses.json --
+are guarded: path-contracts.py refuses an Edit/Write to them and
+block-dangerous-bash.py (rule bendit-state-write, and trust-file-write) a shell
+write that names them; skipped-<sid>, the sanctioned escape, stays writable.
+That guard reads command TEXT, so these ways to lie remain:
+  - a write the command line does not name: a path built inside a script or
+    program, or held in a variable set by an earlier Bash call. It can forge
+    the --pre stamp (every file the call wrote then looks untouched), write
+    `verified` (the turn ends, but the person is shown the stamp and its time),
+    or delete the marks log with pending (the hand removal is not detected);
+  - approving a harness by answering --trust through a fake terminal
+    (`script`); the Bash guard refuses `--trust` itself.
 
 CHANNELS. A refusal is exit 2 with the reason on stderr: that is the documented
 block (`decision: "block"`, the reason handed back to the model). Anything said

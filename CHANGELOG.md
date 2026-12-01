@@ -27,6 +27,13 @@ own data.
   or write bendit-flow's database or its token key: shell commands, file tools
   and searches that reach into its folder are refused, in bendit and in
   bendit-flow's own guard (best effort; see Known limits).
+- **bendit guards its own state.** An Edit, Write, MultiEdit or NotebookEdit
+  to `.claude/.bendit-state/*`, the session index (the `--pre` stamps, the marks
+  log, the Stop gate's refusal record) or `trusted-harnesses.json` is refused,
+  and so is a shell command that writes, moves or deletes them (new rule
+  `bendit-state-write`). Reading stays allowed, and so does the skip note the
+  Stop gate asks for. Best effort for the shell: a path built inside a script
+  or held in a variable from an earlier call is not caught.
 - **bendit-flow is set up to be built and tested on macOS and Linux** in CI
   (by design: no CI run on GitHub yet), and a release-consistency check fails when a version number is out of step across
   the files that carry it.

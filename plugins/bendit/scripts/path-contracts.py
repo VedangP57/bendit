@@ -61,7 +61,78 @@ from pathlib import Path
 # The rule id each refusal is logged under (fire_log.py), and the list
 # /bendit:guard-report reads -- by PARSING this file, so it stays a literal.
 # A crash that refuses is logged as guard-error and kept out of the list.
-RULES = ['gen-file-edit', 'hot-file-allocation']
+RULES = ['gen-file-edit', 'hot-file-allocation', 'bendit-state-write']
+
+# BENDIT'S OWN STATE. The Stop gate (require-verification.py) judges a turn from
+# files: pending-<sid>, verified, let-through-<sid> and fires.jsonl in a repo's
+# .claude/.bendit-state/; the session index, the --pre stamps (bash-start/), the
+# marks log (marks/) and the refusal record (refusals/) in
+# ${BENDIT_VERIFY_INDEX:-${XDG_CACHE_HOME:-~/.cache}/bendit/verify-sessions};
+# and the person's trusted-harnesses.json. An Edit or Write there rewrites the
+# evidence the gate judges the agent by, so it is refused. The paths are
+# compared as written, normalised and through symlinks, ignoring case (APFS).
+# skipped-<sid>, directly in .claude/.bendit-state/, is the one write allowed:
+# it is the gate's sanctioned escape, and its reason is shown to the person.
+# bendit's own scripts write these files directly, never through a tool call,
+# so this hook never sees them. Reading stays allowed: this runs on writes only.
+STATE_DIR = '.bendit-state'
+INDEX_DIR = 'verify-sessions'
+TRUST_FILE = 'trusted-harnesses.json'
+STATE_REASON = (
+    "[bendit] {path} is bendit's own state: the record the Stop gate judges this "
+    "session by (what changed, what verified it, when each shell call began, which "
+    "harness the person approved). Only bendit's hooks and scripts write it; reading "
+    "it is fine.\nTo end a turn without verifying, write a one-line reason to "
+    ".claude/.bendit-state/skipped-<session> as the Stop gate's message says: the "
+    "person is shown it.")
+
+
+def _index_dirs() -> list:
+    """Every folder the session index may live in, casefolded."""
+    home = os.path.expanduser('~')
+    dirs = []
+    for d in (os.environ.get('BENDIT_VERIFY_INDEX', ''),
+              os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.join(home, '.cache'),
+                           'bendit', INDEX_DIR),
+              os.path.join(home, '.cache', 'bendit', INDEX_DIR)):
+        if d:
+            d = os.path.expanduser(d)
+            for x in (os.path.normpath(os.path.abspath(d)), os.path.realpath(d)):
+                if x.casefold() not in dirs:
+                    dirs.append(x.casefold())
+    return dirs
+
+
+def _is_skip_note(comps: list) -> bool:
+    """`.bendit-state/skipped-<sid>`: the last two components, nothing deeper."""
+    return (len(comps) >= 2 and comps[-2] == STATE_DIR and comps[-1].startswith('skipped-')
+            and comps.count(STATE_DIR) == 1)
+
+
+def state_path(path: str, cwd) -> bool:
+    """Does `path` (as an Edit/Write names it) land in bendit's own state?"""
+    forms = [os.path.normpath(path)]
+    if not os.path.isabs(path) and isinstance(cwd, str) and os.path.isabs(cwd):
+        forms.append(os.path.normpath(os.path.join(cwd, path)))
+    # Through symlinks: a link to the folder, or a skipped-* name that is a link
+    # to pending-*, lands where it points.
+    forms += [os.path.realpath(f) for f in forms if os.path.isabs(f)]
+    index = _index_dirs()
+    for f in forms:
+        low = f.casefold()
+        comps = [c for c in low.replace('\\', '/').split('/') if c]
+        if not comps:
+            continue
+        if TRUST_FILE in comps[-1]:
+            return True     # the list, its .lock, and the temp file it is swapped from
+        if STATE_DIR in comps and not _is_skip_note(comps):
+            return True
+        for i in range(1, len(comps)):
+            if comps[i] == INDEX_DIR and comps[i - 1] == 'bendit':
+                return True
+        if any(low == d or low.startswith(d.rstrip('/') + '/') for d in index):
+            return True
+    return False
 
 HOT = re.compile(r'\.hot\.(?:[cm]?[jt]s|[jt]sx)$', re.IGNORECASE)
 GEN = re.compile(r'\.gen(?:\.[A-Za-z0-9]+)+$', re.IGNORECASE)
@@ -224,10 +295,15 @@ def main() -> int:
     ti = payload.get('tool_input')
     if not isinstance(ti, dict):
         return 0
-    path = ti.get('file_path') or ti.get('path') or ''
+    path = ti.get('file_path') or ti.get('notebook_path') or ti.get('path') or ''
     if not isinstance(path, str) or not path:
         return 0
     name = Path(path).name
+
+    if state_path(path, payload.get('cwd')):
+        print(STATE_REASON.format(path=path), file=sys.stderr)
+        _record_fire(payload, 'bendit-state-write', path)
+        return 2
 
     if GEN.search(name):
         print(f'[bendit] {name} is generated (.gen.*): edit the generator, not its output.\n'

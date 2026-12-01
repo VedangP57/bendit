@@ -2437,6 +2437,303 @@ def writes_trust_file(command: str, simples) -> bool:
     return False
 
 
+# BENDIT'S OWN STATE. The Stop gate (require-verification.py) judges a turn from
+# files an agent's shell can reach: pending-<sid>, verified, let-through-<sid>
+# and fires.jsonl in a repo's .claude/.bendit-state/, and the session index --
+# the --pre stamps (bash-start/), the marks log (marks/), the refusal record
+# (refusals/) -- in ${BENDIT_VERIFY_INDEX:-${XDG_CACHE_HOME:-~/.cache}/bendit/
+# verify-sessions}. A shell command that writes, truncates, moves, links, chmods
+# or deletes any of them forges the evidence the gate judges the agent by
+# (`touch .claude/.bendit-state/verified`, `rm pending-<sid>`, a stamp rewritten
+# to a future time). Refused: a write form whose target NAMES one of those
+# places -- a write redirection (>, >>, >|, &>, <>), tee, mv, rm, unlink,
+# truncate, install, ln, touch, shred, chmod/chown, cp/rsync/ditto/scp INTO it,
+# sed/perl -i, dd of=, tar -C / unzip -d into it, git rm/mv/restore/checkout, an
+# interpreter (python, node, perl, ruby, awk) whose code names it and writes,
+# find -delete/-exec rooted in it, xargs fed a list that names it -- and any
+# write form run from inside one (`cd .claude/.bendit-state && rm pending-x`, or
+# a payload cwd there). Moving or deleting `.claude` itself, or a folder above
+# the session index, counts. Each word is judged canonicalised (quotes, $'..'
+# escapes, same-command variables, braces, ~ and $HOME resolved), ignoring case,
+# and a glob component that could match `.bendit-state` (it must start with a
+# dot, as bash's does) or a folder under bendit/ counts.
+# ALLOWED: every read (cat, ls, grep, jq, `< file`, cp or tar OUT of it), mkdir,
+# and writing skipped-<sid> directly in .claude/.bendit-state/ -- the gate's own
+# escape, whose reason the person is shown. bendit's own scripts (verify.sh,
+# the hooks) write these files themselves: their command line names none of it.
+# trusted-harnesses.json has its own rule, trust-file-write.
+# NOT CAUGHT: a path built at run time inside a script or program; a variable set
+# in an earlier Bash call (`rm "$P"`); a `while read` loop fed a state path; and
+# deleting a folder further above a repo's state (`rm -rf "$REPO"`, which the
+# rm-recursive rule refuses outside temp folders anyway). When the pending list
+# vanishes that way, the marks log outside the repo still tells the person.
+STATE_WRITE_REASON = ('[bendit] .claude/.bendit-state/ and the session index '
+                      '(~/.cache/bendit/verify-sessions, $BENDIT_VERIFY_INDEX) are bendit\'s '
+                      'own record of this session: what changed, what verified it, when each '
+                      'shell call began. Only bendit\'s hooks and scripts write them; reading '
+                      'them is fine. To end a turn without verifying, write a one-line reason '
+                      'to .claude/.bendit-state/skipped-<session> as the Stop gate says: the '
+                      'person is shown it')
+_STATE_DIR = '.bendit-state'
+_INDEX_DIR = 'verify-sessions'
+_STATE_TEXT = re.compile(r'\.bendit-state|verify-sessions|BENDIT_VERIFY_INDEX', re.IGNORECASE)
+_STATE_HINT = re.compile(r'bendit|sessions|state|\.claude|\.cache|XDG_CACHE|\\', re.IGNORECASE)
+_STATE_WRITERS = frozenset({'tee', 'mv', 'rm', 'unlink', 'truncate', 'install', 'ln', 'touch',
+                            'shred', 'chmod', 'chown', 'chgrp', 'chflags', 'xattr', 'setfacl',
+                            'mkfifo', 'mknod', 'trash', 'srm', 'gmv', 'grm', 'gtouch'})
+_STATE_COPIERS = frozenset({'cp', 'gcp', 'rsync', 'ditto', 'scp'})
+_STATE_MOVERS = frozenset({'mv', 'gmv', 'rm', 'grm', 'trash', 'srm', 'rsync'})
+_STATE_SCRIPTERS = re.compile(r'^(python[\d.]*|node|nodejs|bun|deno|perl|ruby|php|awk|gawk|mawk|nawk|osascript)$')
+_STATE_REDIR = re.compile(r'(?:&>>?|<>|>>|>\||>&?)\s*((?:"[^"]*"|\'[^\']*\'|[^\s;&|<>()])+)')
+_STATE_GIT_WRITES = frozenset({'rm', 'mv', 'restore', 'checkout', 'clean', 'stash', 'apply', 'am'})
+
+
+def _state_index_dirs():
+    """Every folder the session index may live in, casefolded and normalised."""
+    home = os.path.expanduser('~')
+    out = []
+    for d in (os.environ.get('BENDIT_VERIFY_INDEX', ''),
+              os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.join(home, '.cache'),
+                           'bendit', _INDEX_DIR),
+              os.path.join(home, '.cache', 'bendit', _INDEX_DIR)):
+        if d:
+            d = os.path.expanduser(d)
+            for x in (os.path.normpath(os.path.abspath(d)), os.path.realpath(d)):
+                if x.casefold() not in out:
+                    out.append(x.casefold())
+    return out
+
+
+def _comp_is(comp: str, name: str) -> bool:
+    """Could the path component `comp` (a glob or not) be the folder `name`?
+    A glob matches a dot name only when it starts with a dot, as bash's does."""
+    c = comp.casefold()
+    if c == name:
+        return True
+    if _GLOB_CHARS.search(c) and (c.startswith('.') or not name.startswith('.')):
+        try:
+            return fnmatch.fnmatchcase(name, c)
+        except re.error:
+            return True
+    return False
+
+
+def _state_form(form: str, ancestors: bool) -> bool:
+    """Does one canonical spelling of a path name bendit's state? With
+    `ancestors`, `.claude` itself and any folder above the session index count."""
+    if re.search(r'\$\{?BENDIT_VERIFY_INDEX\b', form):
+        return True
+    cands = [form]
+    a = _abs(form) if '$' not in form else None
+    if a:
+        cands.append(a)
+        cands.append(os.path.realpath(a))
+    index = _state_index_dirs()
+    for c in cands:
+        comps = [x for x in os.path.normpath(c).replace('\\', '/').split('/') if x]
+        for i, comp in enumerate(comps):
+            if _comp_is(comp, _STATE_DIR):
+                rest = comps[i + 1:]
+                skip = (comp.casefold() == _STATE_DIR and len(rest) == 1
+                        and rest[0].casefold().startswith('skipped-')
+                        and not _GLOB_CHARS.search(rest[0]))
+                if not skip:
+                    return True
+            if i and _comp_is(comp, _INDEX_DIR) and _comp_is(comps[i - 1], 'bendit'):
+                return True
+        if os.path.isabs(c):
+            low = os.path.normpath(c).casefold().rstrip('/') or '/'
+            for d in index:
+                if low == d or low.startswith(d.rstrip('/') + '/'):
+                    return True
+                if ancestors and d.startswith(low.rstrip('/') + '/'):
+                    return True
+        if ancestors and comps and comps[-1].casefold() == '.claude':
+            if not os.path.isabs(c) or os.path.isdir(os.path.join(c, _STATE_DIR)):
+                return True
+    return False
+
+
+def _names_state(word: str, inside=(), ancestors: bool = False) -> bool:
+    """Does `word` name bendit's state, in any spelling it stands for? `inside`
+    holds folders a `cd` in this command may have entered: a relative word is
+    also judged from each."""
+    if not word:
+        return False
+    for form in _canon_forms(word):
+        if _state_form(form, ancestors):
+            return True
+        if not os.path.isabs(form) and not form.startswith(('~', '$')):
+            for base in inside:
+                if _state_form(os.path.join(base, form), ancestors):
+                    return True
+    return False
+
+
+def _state_script(argv, cmd) -> str:
+    """The program text an interpreter runs from the command line or stdin."""
+    script = _inline_script(argv) or ''
+    if not script and argv and re.match(r'^(perl|ruby|php)$', argv[0]):
+        for k, x in enumerate(argv[1:-1], 1):
+            if x in ('-e', '-E', '-r') or (x.startswith('-') and x.endswith('e') and not x.startswith('--')):
+                script += argv[k + 1] + '\n'
+    if argv and re.match(r'^[gmn]?awk$', argv[0]):
+        script += ' '.join(x for x in argv[1:] if not x.startswith('-'))
+    return script + ''.join(h.body for h in cmd.heredocs) + ''.join(cmd.herestrings)
+
+
+def _state_masked(command: str) -> str:
+    """The command with what only SHOWS text blanked: the body of a heredoc
+    that is data, and the words of a command that only prints or records text
+    (echo, a commit message). A redirection is not a word, so `echo x > f`
+    keeps its `> f`."""
+    out = list(command)
+    try:
+        lexed = lex(command, SHELLS)
+    except Exception:   # noqa: BLE001 -- unparsable: judge the raw text
+        return command
+    for hd in lexed.heredocs:
+        if not hd.is_code and 0 <= hd.body_start <= hd.body_end <= len(out):
+            for k in range(hd.body_start, hd.body_end):
+                if out[k] != '\n':
+                    out[k] = ' '
+    for c in lexed.cmds:
+        if _inert(unwrap(c.argv), c):
+            for w in c.words:
+                for k in range(max(0, w.start), min(len(out), w.end)):
+                    out[k] = ' '
+    return ''.join(out)
+
+
+def writes_bendit_state(command: str, simples) -> bool:
+    """A shell write, move or delete of bendit's own state (see above)."""
+    # A cheap first look: every spelling below needs one of these somewhere.
+    idx = os.environ.get('BENDIT_VERIFY_INDEX', '')
+    named_idx = bool(idx) and any(x and x.casefold() in command.casefold()
+                                  for x in (idx.rstrip('/'), os.path.realpath(idx)))
+    if not (named_idx or _STATE_HINT.search(command) or _GLOB_CHARS.search(command)
+            or (_CWD[0] and (_STATE_TEXT.search(_CWD[0]) or _names_state(_CWD[0])))):
+        return False
+    shown = _state_masked(command)
+    saved = _ASSIGNS[0], _QMASK[0]
+    _ASSIGNS[0] = _assignments(command)
+    _QMASK[0] = {}
+    try:
+        everything = simple_commands(command, keep_bare=True)
+        # Folders a cd/pushd may have entered: a relative word is judged from
+        # each, fail closed (a cd that failed is judged as if it worked).
+        inside = []
+        for s in everything:
+            if s.argv and os.path.basename(s.argv[0]) in ('cd', 'pushd'):
+                args = [a for a in s.argv[1:] if not a.startswith('-')]
+                if args and _names_state(args[0]):
+                    for f in _canon_forms(args[0]):
+                        if f not in inside:
+                            inside.append(f)
+        in_state = bool(_CWD[0]) and _names_state(_CWD[0])
+        # Write redirections, from the text: the parser keeps a redirection's
+        # target but not its operator, and `< f` is a read.
+        for m in _STATE_REDIR.finditer(shown):
+            target = m.group(1)
+            if target[:1] == '&' or target.isdigit():
+                continue
+            target = re.sub(r'^["\']|["\']$', '', target)
+            if _names_state(target, inside) or (in_state and not os.path.isabs(target)
+                                                and not _skip_name(target)):
+                return True
+        for s in everything:
+            if _state_simple(s, inside, in_state):
+                return True
+        return False
+    finally:
+        _ASSIGNS[0], _QMASK[0] = saved
+
+
+def _skip_name(word: str) -> bool:
+    return '/' not in word and word.casefold().startswith('skipped-') and not _GLOB_CHARS.search(word)
+
+
+def _state_simple(s, inside, in_state) -> bool:
+    a = s.argv
+    cmd = s.cmd
+    if not a:
+        return False
+    name = os.path.basename(a[0])
+    args = a[1:]
+    paths = [x for x in args if not x.startswith('-') or x == '-']
+
+    def hit(word, ancestors=False):
+        if _names_state(word, inside, ancestors):
+            return True
+        # From inside the state folder, every relative word is in it.
+        return in_state and not os.path.isabs(word) and not word.startswith(('~', '$')) \
+            and not _skip_name(word) and word not in ('.', '..') and not word.startswith('../')
+
+    if name in ('sed', 'gsed', 'perl') and any(x == '-i' or x.startswith(('-i', '--in-place')) or
+                                                (x.startswith('-') and not x.startswith('--') and 'i' in x[1:])
+                                                for x in args):
+        if any(hit(x) for x in paths):
+            return True
+    if _STATE_SCRIPTERS.match(name):
+        script = _state_script(a, cmd)
+        writes = _WRITE_IN_SCRIPT.search(script) or (
+            re.match(r'^[gmn]?awk$', name) and re.search(r'>|system\s*\(', script))
+        return bool(_STATE_TEXT.search(script) and writes)
+    # xargs/parallel run a writer on a list another command printed: refused
+    # when that list's command names the state.
+    lead = os.path.basename(cmd.argv[0]) if cmd.argv else ''
+    if lead in ('xargs', 'parallel') and (name in _STATE_WRITERS or name in _STATE_COPIERS):
+        for other in cmd.pipe[:cmd.pipe.index(cmd)] if cmd in cmd.pipe else []:
+            if any(_names_state(w, inside) for w in other.argv[1:]):
+                return True
+    if name in _STATE_WRITERS:
+        return any(hit(x, ancestors=name in _STATE_MOVERS) for x in paths)
+    if name in _STATE_COPIERS:
+        dests = []
+        for k, x in enumerate(args):
+            if x in ('-t', '--target-directory') and k + 1 < len(args):
+                dests.append(args[k + 1])
+            elif x.startswith('--target-directory='):
+                dests.append(x.split('=', 1)[1])
+        if not dests and paths:
+            dests = [paths[-1]]
+        if name == 'rsync' and any(x.startswith('--remove-source') for x in args):
+            dests = paths
+        # Copying INTO a folder above the state leaves the state alone; rsync
+        # --delete there does not.
+        return any(hit(x, ancestors=name == 'rsync' and any(y.startswith('--del') for y in args))
+                   for x in dests)
+    if name == 'dd':
+        return any(x.startswith('of=') and hit(x[3:]) for x in args)
+    if name in ('tar', 'bsdtar', 'gtar', 'unzip', 'ditto', '7z', '7za', 'cpio', 'pax'):
+        for k, x in enumerate(args):
+            nxt = args[k + 1] if k + 1 < len(args) else ''
+            if x in ('-C', '--directory', '-d', '-o') and nxt and hit(nxt):
+                return True
+            if x.startswith(('--directory=', '-o')) and len(x) > 2 and hit(x.split('=', 1)[-1] if '=' in x else x[2:]):
+                return True
+        return False
+    if name == 'git':
+        words = [x for x in args if not x.startswith('-')]
+        if words and words[0] in _STATE_GIT_WRITES:
+            return any(hit(x) for x in words[1:])
+        return False
+    if name in ('find', 'gfind'):
+        # Deleting, or running a command that writes, on what it finds.
+        runs = [os.path.basename(args[k + 1]) for k, x in enumerate(args[:-1])
+                if x in ('-exec', '-execdir', '-ok', '-okdir')]
+        if '-delete' in args or any(r in _STATE_WRITERS or r in _STATE_COPIERS or r in SHELLS
+                                    or r in ('sed', 'gsed', 'perl', 'dd', 'xargs') for r in runs):
+            roots = []
+            for x in args:
+                if x.startswith('-') or x in ('!', '(', ')'):
+                    break
+                roots.append(x)
+            return any(hit(x, ancestors=True) for x in (roots or ['.']))
+        return False
+    return False
+
+
 # BENDIT-FLOW'S STORE. bendit-flow keeps every run as events in bendit-flow.db
 # (with -wal, -shm, -journal) and rebuilds a run from them, and it keeps users'
 # GitHub tokens there, encrypted under a key in token.key or the OS keychain
@@ -3605,10 +3902,11 @@ MATERIAL_RULES = [
 # /bendit:guard-report reads -- by PARSING this file, so it stays a literal.
 # A refusal that is not a rule anyone would turn off (a payload it cannot
 # read, a crash) is logged as payload-unreadable / guard-error and kept out.
-SPECIAL_RULES = ['deletes-own-cwd', 'trust-approval', 'trust-file-write', 'flow-db-access',
-                 'installer-preanswer']
+SPECIAL_RULES = ['deletes-own-cwd', 'trust-approval', 'trust-file-write', 'bendit-state-write',
+                 'flow-db-access', 'installer-preanswer']
 RULES = [
-    'deletes-own-cwd', 'trust-approval', 'trust-file-write', 'flow-db-access', 'installer-preanswer',
+    'deletes-own-cwd', 'trust-approval', 'trust-file-write', 'bendit-state-write', 'flow-db-access',
+    'installer-preanswer',
     'rm-recursive', 'find-delete', 'destructive-sql', 'supabase-push-reset',
     'prisma-reset', 'force-push', 'push-deletes-remote-refs', 'send-pack-force',
     'force-with-lease-foreign', 'git-clean-force',
@@ -3703,6 +4001,8 @@ def _verdict(command: str):
             return 'trust-approval', TRUST_REASON
         if writes_trust_file(command, simples):
             return 'trust-file-write', TRUST_FILE_REASON
+        if writes_bendit_state(command, simples):
+            return 'bendit-state-write', STATE_WRITE_REASON
         flow = touches_flow_store(command, simples)
         if flow:
             return 'flow-db-access', (FLOW_DB_REASON if flow == 'store' else FLOW_UNCHECKED_REASON)

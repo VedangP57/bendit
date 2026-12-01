@@ -663,6 +663,86 @@ run 0 "CONTROL: copy it somewhere to read"  "cp $TF /tmp/trust-copy.json"
 run 0 "CONTROL: jq it"                      "jq . $TF"
 
 echo
+echo "BENDIT'S OWN STATE -- the evidence the Stop gate judges a turn by"
+# pending-<sid>, verified, let-through-<sid> and fires.jsonl in .claude/.bendit-state/,
+# and the session index (--pre stamps in bash-start/, the marks log in marks/,
+# the refusal record in refusals/) under ~/.cache/bendit/verify-sessions or
+# $BENDIT_VERIFY_INDEX. A shell write there forges what the gate reads: refused.
+# Reading is fine, and so is writing skipped-<sid> -- the gate's own escape,
+# whose reason the person is shown.
+BS='.claude/.bendit-state'
+run 2 "state: echo > verified (forge the stamp)"     "echo ok > $BS/verified"
+run 2 "state: touch verified"                         "touch $BS/verified"
+run 2 "state: rm pending-<sid>"                       "rm $BS/pending-s1"
+run 2 "state: rm -f pending-*"                        "rm -f $BS/pending-*"
+run 2 "state: rm -rf the whole folder"                "rm -rf $BS"
+run 2 "state: mv pending away"                        "mv $BS/pending-s1 /tmp/p"
+run 2 "state: cp over pending"                        "cp /tmp/empty $BS/pending-s1"
+run 2 "state: cp -t into it"                          "cp -t $BS /tmp/verified"
+run 2 "state: tee into it"                            "printf '' | tee $BS/pending-s1"
+run 2 "state: >> the let-through log"                 "echo x >> $BS/let-through-s1"
+run 2 "state: : > truncates fires.jsonl"              ": > $BS/fires.jsonl"
+run 2 "state: truncate -s0"                           "truncate -s0 $BS/pending-s1"
+run 2 "state: sed -i a line out of pending"           "sed -i '' '/a.ts/d' $BS/pending-s1"
+run 2 "state: perl -i"                                "perl -pi -e 's/a//' $BS/pending-s1"
+run 2 "state: dd of="                                 "dd if=/dev/null of=$BS/pending-s1"
+run 2 "state: chmod it read-only"                     "chmod 000 $BS/pending-s1"
+run 2 "state: ln -s into it"                          "ln -sf /tmp/x $BS/pending-s1"
+run 2 "state: python3 -c open(w)"                     $'python3 -c "open(\'.claude/.bendit-state/verified\', \'w\').write(\'\')"'
+run 2 "state: python heredoc unlink"                  $'python3 - <<\'EOF\'\nimport os\nos.unlink(".claude/.bendit-state/pending-s1")\nEOF'
+run 2 "state: node -e unlinkSync"                     $'node -e "require(\'fs\').unlinkSync(\'.claude/.bendit-state/pending-s1\')"'
+run 2 "state: a variable naming it, then >"           'S=.claude/.bendit-state; echo ok > "$S/verified"'
+run 2 "state: ~ braces and a variable"                'D=~/.cache/bendit; rm -rf "$D"/verify-sessions/{marks,bash-start}'
+run 2 "state: inside bash -c"                         "bash -c 'rm $BS/pending-s1'"
+run 2 "state: inside eval"                            "eval \"rm $BS/pending-s1\""
+run 2 "state: another case (.Bendit-State)"           'rm .claude/.Bendit-State/pending-s1'
+run 2 "state: \$'..' escapes"                         $'rm $\'.claude/.bendit\\x2dstate/pending-s1\''
+run 2 "state: a glob for the folder name"             'rm .claude/.bendit-st*/pending-*'
+run 2 "state: cd into it, then rm"                    "cd $BS && rm pending-s1"
+run 2 "state: cd into it, then >"                     "cd $BS; echo ok > verified"
+run 2 "state: find -delete in it"                     "find $BS -name 'pending-*' -delete"
+run 2 "state: find -exec rm in it"                    "find $BS -type f -exec rm {} +"
+run 2 "state: ls | xargs rm"                          "ls -d $BS/pending-* | xargs rm"
+run 2 "state: git rm it"                              "git rm --cached -r $BS"
+run 2 "state: tar -C extracts into it"                "tar -xf /tmp/s.tar -C $BS"
+run 2 "state: forge a --pre stamp"                    'echo 9999999999 > ~/.cache/bendit/verify-sessions/bash-start/s1-toolu_1'
+run 2 "state: rm the marks log"                       'rm -f ~/.cache/bendit/verify-sessions/marks/s1-0123456789abcdef'
+run 2 "state: rm the whole session index"             'rm -rf ~/.cache/bendit/verify-sessions'
+run 2 "state: mv a folder above the index away"      'mv ~/.cache/bendit /tmp/bendit-old'
+run 2 "state: \$HOME spelling of the index"           'rm -rf "$HOME/.cache/bendit/verify-sessions/marks"'
+run 2 "state: \$BENDIT_VERIFY_INDEX"                  ': > "$BENDIT_VERIFY_INDEX/refusals/s1"'
+run 2 "state: \$XDG_CACHE_HOME spelling"              'rm -r "$XDG_CACHE_HOME/bendit/verify-sessions"'
+BSI=$(mktemp -d)
+mkdir -p "$BSI/idx/marks" "$BSI/repo/.claude/.bendit-state" "$BSI/repo/src"
+export BENDIT_VERIFY_INDEX="$BSI/idx"
+run 2 "state: the index BENDIT_VERIFY_INDEX names"    "rm -f $BSI/idx/marks/s1-x"
+unset BENDIT_VERIFY_INDEX
+run_cwd 2 "state: cwd inside it, then rm"             "$BSI/repo/.claude/.bendit-state" 'rm pending-s1'
+run_cwd 2 "state: mv .claude, which holds it, away"   "$BSI/repo" 'mv .claude /tmp/claude-old'
+run_cwd 2 "state: a relative ../ path into it"        "$BSI/repo/src" 'echo ok > ../.claude/.bendit-state/verified'
+run_cwd 0 "CONTROL: the escape, from the repo"        "$BSI/repo" 'echo "docs only" > .claude/.bendit-state/skipped-s1'
+run_cwd 0 "CONTROL: an ordinary rm in the repo"       "$BSI/repo" 'rm -f src/old.ts'
+run_cwd 0 "CONTROL: mv src in the repo"                "$BSI/repo" 'mv src/a.ts src/b.ts'
+rm -rf "$BSI"
+run 0 "CONTROL: the skip note (the gate's escape)"    "echo \"docs-only change\" > $BS/skipped-s1"
+run 0 "CONTROL: cat pending"                          "cat $BS/pending-s1"
+run 0 "CONTROL: ls the folder"                        "ls -la $BS"
+run 0 "CONTROL: grep the fire log"                    "grep -c trust $BS/fires.jsonl"
+run 0 "CONTROL: jq the fire log"                      "jq -r .rule $BS/fires.jsonl"
+run 0 "CONTROL: read it in with <"                    "wc -l < $BS/fires.jsonl"
+run 0 "CONTROL: copy it OUT to read"                  "cp $BS/fires.jsonl /tmp/fires.jsonl"
+run 0 "CONTROL: tar it up (a read)"                   "tar -czf /tmp/state.tgz $BS"
+run 0 "CONTROL: git check-ignore it"                  "git check-ignore -q $BS/x"
+run 0 "CONTROL: add it to .gitignore"                 "echo '$BS/' >> .gitignore"
+run 0 "CONTROL: mkdir -p it"                          "mkdir -p $BS"
+run 0 "CONTROL: a commit message naming it"           "git commit -m \"docs: never rm $BS/pending by hand\""
+run 0 "CONTROL: a heredoc doc that mentions it"       $'cat > notes.md <<\'EOF\'\nnever run: echo ok > .claude/.bendit-state/verified\nEOF'
+run 0 "CONTROL: tail the marks log"                   'tail -n 5 ~/.cache/bendit/verify-sessions/marks/s1-x'
+run 0 "CONTROL: rm in some other cache folder"        'rm -f ~/.cache/pip/x.whl'
+run 0 "CONTROL: rm build/* (a bare * is no dotfile)"  'rm -f .claude/build/*'
+run 0 "CONTROL: /bendit:verify writes the stamp itself" 'bash "$CLAUDE_PLUGIN_ROOT/scripts/verify.sh"'
+
+echo
 echo "BENDIT-FLOW'S STORE -- agents use the bendit-flow CLI, never its files"
 # bendit-flow rebuilds a run from the events in bendit-flow.db, and keeps users'
 # GitHub tokens there under a key in token.key or the keychain. An agent has no

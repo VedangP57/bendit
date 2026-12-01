@@ -266,6 +266,7 @@ same command. Which install Claude Code loads in that case is unverified.
 | **Enforced** | parsing the output of `ls` (a pipe into `wc`, `$(ls)`, a `for` list), only in a project whose `.claude/bendit.json` turns `ls-guard` on because `ls` there is a formatting alias or function; not yet measured | `PreToolUse` hook, exit 2 |
 | **Enforced** | edits in the primary checkout (not a `git worktree`) while it is on the integration branch (the `integrationBranch` field of the `primary-checkout-guard` entry in `.claude/bendit.json`, else `origin/HEAD`), only where `.claude/bendit.json` turns `primary-checkout-guard` on; the refusal gives the exact `git worktree add` command; not yet measured | `PreToolUse` hook on Edit, Write, MultiEdit and NotebookEdit, exit 2 |
 | **Enforced** | edits to files named `*.gen.*` ("edit the generator, not its output"); allocations in `*.hot.*` files (code that runs every frame or tick) | `PreToolUse` hook, exit 2 (opt in by file name; nothing fires until you rename a file) |
+| **Enforced** | edits to bendit's own state (`.claude/.bendit-state/*` except the skip note `skipped-<session>`, the session index with its `--pre` stamps, marks log and refusal record, `trusted-harnesses.json`), by Edit, Write, MultiEdit or NotebookEdit (`path-contracts`, rule `bendit-state-write`) or by a shell command that names them (the Bash guard, same rule id); reading them is allowed | `PreToolUse` hook, exit 2; the shell half reads command text, so it is best effort (see [the Bash guard](#the-bash-guard)) |
 | **Enforced** | ending a turn that edited code without running the project's verification command | `Stop` hook runs `.claude/verify-harness`; an escape exists and is always shown to you |
 | **Enforced** | a web app's behaviour in a real browser: a `scenarios/<name>.json` in the generated verify skill is run in Google Chrome by `lib/drive/drive.mjs` (Playwright 1.65.1, which `scripts/drive-setup.sh` installs into bendit's cache, never into the project; no browser is downloaded); only as far as your harness runs the verify skill's `verify`; not yet measured | the Stop gate runs the harness, `verify` runs every scenario, and a failing scenario fails the harness |
 | Check | that every guard can still run and refuse (python3 missing, a folder macOS made unreadable, a broken install) | `SessionStart` hook: silent when healthy; otherwise tells you and the agent which guards are off and how to fix it. Run `/bendit:doctor` any time |
@@ -423,6 +424,14 @@ It refuses:
   Supabase secret keys and access tokens, GitHub personal access tokens;
 - approving a check (`--trust`), writing bendit's approval list, or
   pre-answering the bendit installer;
+- writing, moving, linking, `chmod`-ing or deleting bendit's own state
+  (`bendit-state-write`): `.claude/.bendit-state/*` and the session index
+  (`~/.cache/bendit/verify-sessions`, `$BENDIT_VERIFY_INDEX`: the `--pre`
+  stamps, the marks log, the refusal record), by a redirection, `tee`, `cp`
+  into it, `sed -i`, an interpreter one-liner, `find -delete`, `xargs`, or any
+  write run after a `cd` into it. Reading is allowed, and so is writing the
+  skip note `skipped-<session>`, the gate's own escape. Not caught: a path
+  built inside a script or held in a variable set by an earlier call;
 - any command that names bendit-flow's store (`flow-db-access`):
   `bendit-flow.db` (and its `-wal`, `-shm`, `-journal`), the bendit-flow home
   (`~/.bendit-flow`, `$HOME/.bendit-flow`, a user home's `.bendit-flow`,
@@ -561,9 +570,12 @@ you see "verification skipped: …". A second stop in the same turn is allowed
 once, and shown. Any stop that rests on evidence a file could fake is said to
 you, for example `[bendit] <name>: verified by /bendit:verify at <time>`.
 
-**Known gaps** (in the gate's header): forging its stamps, hand-writing
-`verified`, deleting the marks log, writing the approval list directly or
-faking a terminal. "The gate stops an agent that is hasty, not one set on lying."
+**Known gaps** (in the gate's header): its state files are guarded (an Edit or
+Write to them, or a shell command that names them, is refused), but a write
+the command line does not name -- a path built inside a script, or held in a
+variable an earlier call set -- can still forge a stamp, write `verified` or
+delete the marks log; and a fake terminal can answer `--trust`. "The gate stops
+an agent that is hasty, not one set on lying."
 
 **Changes made through a shell command.** The gate learns that code changed
 from PostToolUse marks. For Edit, Write and MultiEdit it reads the file named in
@@ -906,10 +918,10 @@ Per-user state never lives in the plugin folder.
 
 | Where | What |
 |---|---|
-| `.claude/.bendit-state/` in your project | which files changed, verified stamps, skip notes, the refusal log `fires.jsonl` (git-ignored) |
+| `.claude/.bendit-state/` in your project | which files changed, verified stamps, skip notes, the refusal log `fires.jsonl` (git-ignored; agents may read it, and write only the skip note) |
 | `~/.cache/bendit/v<version>/` | the copy the installer fetched |
 | `~/.cache/bendit/drive/<version>/` | Playwright, if you accepted it |
-| `~/.cache/bendit/verify-sessions/`, `live-sessions/` | per-session index, and markers that let `/bendit:doctor` say whether bendit is live in this window (live markers removed after 30 days; stale verify entries after 7) |
+| `~/.cache/bendit/verify-sessions/`, `live-sessions/` | per-session index (with the `--pre` stamps, the marks log and the Stop gate's refusal record; agents may not write it), and markers that let `/bendit:doctor` say whether bendit is live in this window (live markers removed after 30 days; stale verify entries after 7) |
 | `~/.config/bendit/trusted-harnesses.json` | your check approvals |
 | `~/.config/bendit/ports.json` | each web project's port block (a repo under the system temp folder is never registered) |
 | `.git/bendit-ports.json` in your project | which port each worktree holds |

@@ -297,8 +297,9 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
 - **bendit-flow's keychain item spelled through variables.** The guard refuses
   any command or file tool that reaches bendit-flow's home, and `security`
   calls naming `bendit-flow` in any spelling, but a service or account built
-  only from variables (`a=bendit; b=flow; security find-generic-password -s
-  "$a-$b-token-key"`) cannot be decided from the command, and gets through.
+  from a value only a command's output or an earlier call knows
+  (`a=$(printf bendit); security find-generic-password -s "$a-flow-token-key"`)
+  cannot be decided from the command, and gets through.
 - **It refuses once per turn.** If the agent tries to stop a second time in the
   same turn, the turn ends and you are told the code is NOT verified. A gate
   that refused forever would trap the session.

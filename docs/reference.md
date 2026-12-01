@@ -435,15 +435,20 @@ It refuses:
   a glob such as `~/.b*-flow/*` matched against the home and expanded on disk
   (at most 200 matches and 2 seconds; an error refuses), and symlinks
   followed. Also refused: `find`/`fd` rooted above the home with an action
-  (`-exec`, `-ok`, `-delete`, `-fprint`, `fd -x`) unless the home is pruned
-  (`-name .bendit-flow -prune`); `grep -r`, `rg -uu` and the like above it;
-  `cp`, `mv`, `ln`, `scp`, `rsync`, `tar` and `zip` whose sources include the
-  home or a folder above it; and `security` find/dump/export naming
+  (`-exec`, `-ok`, `-delete`, `-fprint`, `fd -x`), or whose list feeds
+  `xargs`, `parallel`, `cpio`, `pax` or a `while read` loop, unless the home
+  is pruned (`-name .bendit-flow -prune`); `grep -r`, `rg -.`/`-uu` and the
+  like above it; `cp`, `mv`, `ln`, `scp`, `rsync`, `ditto`, `tar`, `zip`,
+  `pax` and `7z` whose sources include the home or a folder above it; and `security` find/dump/export naming
   bendit-flow in any spelling. `grep`, `rg`, `ag` and `git grep` may search
   FOR the store's names: only their path arguments are judged. Not caught: a
   path a script assembles at run time, a variable set in an earlier call, and
-  a keychain service or account spelled only through variables
-  (`security find-generic-password -s "$a-$b-token-key"`). The keychain item
+  a keychain service or account built from a command's output or an earlier
+  call (`a=$(printf bendit); security find-generic-password -s
+  "$a-flow-token-key"`). Same-command variables are substituted, braces
+  expanded, backticks read like `$( )`, `cd` followed, and letter case
+  ignored (macOS volumes ignore it); a link to the home deeper than a glob's
+  first wildcard is not followed. The keychain item
   has no access list (an item that trusts only bendit-flow makes
   bendit-flow's own read wait on a macOS prompt), so this rule is what keeps
   an agent from it. The file tools are covered by `block-flow-home` below;

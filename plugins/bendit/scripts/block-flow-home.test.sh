@@ -70,6 +70,16 @@ chk 2 "Glob ~/.b*-flow/*"                   "$(p Glob "$REPO" pattern '~/.b*-flo
 chk 2 "Glob **/token.key from HOME"         "$(p Glob "$REPO" pattern '**/token.key' path "$U")"
 chk 2 "Glob with an absolute pattern"       "$(p Glob "$REPO" pattern "$U/.bendit-flo?/*.db")"
 
+echo "--- round 3: letter case (macOS ignores it) and braces"
+chk 2 "Read ~/.BENDIT-FLOW/token.key"       "$(p Read "$REPO" file_path '~/.BENDIT-FLOW/token.key')"
+chk 2 "Write ~/.Bendit-Flow/.env"           "$(p Write "$REPO" file_path '~/.Bendit-Flow/.env' content AUTO_APPROVE=true)"
+chk 2 "Grep with path ~/.BENDIT-FLOW"       "$(p Grep "$REPO" pattern enc:v1 path '~/.BENDIT-FLOW')"
+chk 2 "Glob **/token.key in ~/.Bendit-flow" "$(p Glob "$REPO" pattern '**/token.key' path '~/.Bendit-flow')"
+chk 2 "Glob with braces into the home"      "$(p Glob "$REPO" pattern '~/.bendit-{flow,x}/*')"
+chk 2 "Read with braces into the home"      "$(p Read "$REPO" file_path '~/.bendit-flow{,}/token.key')"
+chk 0 "CONTROL: Glob with braces in the repo" "$(p Glob "$REPO" pattern '{src,lib}/**/*.ts')"
+chk 0 "CONTROL: Read ~/PROJ (another case)" "$(p Read "$REPO" file_path '~/PROJ/README.md')"
+
 echo "--- everything else is allowed"
 chk 0 "Read a repo file"                    "$(p Read "$REPO" file_path "$REPO/src/a.ts")"
 chk 0 "Write a repo file"                   "$(p Write "$REPO" file_path src/a.ts content x)"

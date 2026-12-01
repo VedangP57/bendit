@@ -2470,9 +2470,13 @@ def writes_trust_file(command: str, simples) -> bool:
 # NOT CAUGHT: a path built entirely at run time inside a script or program
 # (`python3 fix.py`, whose code assembles the path); a variable set in an
 # earlier Bash call that the command uses without naming the home; and a
-# keychain service or account spelled only through variable indirection
-# (`a=bendit; b=flow; security find-generic-password -s "$a-$b-token-key"`),
-# which no reading of the command can decide.
+# keychain service or account built from a value only a command's output or
+# an earlier call knows (`a=$(printf bendit); security find-generic-password
+# -s "$a-flow-token-key"`), which no reading of the command can decide.
+# Variables set in the same command (`a=bendit; b=flow; ... "$a-$b-..."`) ARE
+# substituted, braces expanded, backticks read like $( ), a `cd` followed.
+# Past a wildcard, a glob is walked only where it can still name the home, so
+# a link to the home deeper than the first wildcard is not followed.
 FLOW_DB_REASON = ('[bendit] bendit-flow.db, its token key and the bendit-flow home '
                   '(~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow\'s own: they '
                   'hold every run\'s record and users\' GitHub tokens. Use the '
@@ -2481,9 +2485,9 @@ FLOW_DB_REASON = ('[bendit] bendit-flow.db, its token key and the bendit-flow ho
 _FLOW_DB = 'bendit-flow.db'
 _FLOW_KEY_ITEM = 'bendit-flow-token-key'
 _FLOW_HOME_WORD = re.compile(
-    r'(?:^|[\s=:"\'(])(?:~[\w.-]*|\$\{?HOME\}?|/Users/[^/\s"\']+|/home/[^/\s"\']+|/root|/var/root)'
-    r'/\.bendit-flow(?:-dev)?(?:/|$|[\s"\')])'
-    r'|\$\{?BENDIT_FLOW_HOME\b')
+    r'(?:^|[\s=:"\'(`])(?:~[\w.-]*|\$\{?HOME\}?|/Users/[^/\s"\']+|/home/[^/\s"\']+|/root|/var/root)'
+    r'/\.bendit-flow(?:-dev)?(?:/|$|[\s"\')`])'
+    r'|\$\{?BENDIT_FLOW_HOME\b', re.IGNORECASE)
 _FLOW_CLI = re.compile(r'^bendit-flow(?:-dev|-remote)?$')
 _SHOWS_ONLY_GIT = frozenset({'commit', 'tag', 'log', 'show', 'diff', 'notes'})
 _SQLITE_SHELLS = frozenset({'sqlite3', 'sqlite'})
@@ -2499,15 +2503,18 @@ def _flow_home_env():
 
 
 def _names_flow_store(word: str) -> bool:
-    if _FLOW_DB in word or _FLOW_KEY_ITEM in word:
+    """The word names the store in any letter case: macOS volumes ignore case,
+    so ~/.BENDIT-FLOW/token.key opens the real key."""
+    low = word.casefold()
+    if _FLOW_DB in low or _FLOW_KEY_ITEM in low:
         return True
     if _FLOW_HOME_WORD.search(word):
         return True
     home = _flow_home_env()
-    if home and (word == home or (home + '/') in word):
-        return True
-    for default in (os.path.expanduser('~/.bendit-flow'), os.path.expanduser('~/.bendit-flow-dev')):
-        if word == default or (default + '/') in word:
+    for h in ([home] if home else []) + [os.path.expanduser('~/.bendit-flow'),
+                                         os.path.expanduser('~/.bendit-flow-dev')]:
+        h = h.casefold()
+        if low == h or (h + '/') in low:
             return True
     return False
 
@@ -2549,6 +2556,86 @@ def _flow_homes():
     return out
 
 
+_ASSIGNS = [{}]     # name -> value for simple assignments in the command being judged
+_BRACE_LIMIT = 256
+
+
+def _brace_expand(word: str):
+    """The words a brace expression stands for: a{b,c}d -> abd, acd; {1..3}.
+    ${...} is a variable, not a brace. Raises ValueError past _BRACE_LIMIT."""
+    i = 0
+    while i < len(word):
+        if word[i] == '{' and (i == 0 or word[i - 1] != '$'):
+            depth, j, commas = 0, i, []
+            while j < len(word):
+                c = word[j]
+                if c == '{':
+                    depth += 1
+                elif c == '}':
+                    depth -= 1
+                    if depth == 0:
+                        break
+                elif c == ',' and depth == 1:
+                    commas.append(j)
+                j += 1
+            if j >= len(word):
+                return [word]
+            body = word[i + 1:j]
+            parts = None
+            if commas:
+                cuts = [i] + commas + [j]
+                parts = [word[a + 1:b] for a, b in zip(cuts, cuts[1:])]
+            else:
+                m = re.match(r'^(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])$', body)
+                if m:
+                    a, b = m.group(1), m.group(2)
+                    if a.lstrip('-').isdigit() and b.lstrip('-').isdigit():
+                        lo, hi = int(a), int(b)
+                        step = 1 if hi >= lo else -1
+                        if abs(hi - lo) > _BRACE_LIMIT:
+                            raise ValueError('brace range too long')
+                        parts = [str(n) for n in range(lo, hi + step, step)]
+                    elif not a.isdigit() and not b.isdigit():
+                        lo, hi = ord(a), ord(b)
+                        step = 1 if hi >= lo else -1
+                        parts = [chr(n) for n in range(lo, hi + step, step)]
+            if parts is None:
+                i = j + 1
+                continue
+            out = []
+            for part in parts:
+                out.extend(_brace_expand(word[:i] + part + word[j + 1:]))
+                if len(out) > _BRACE_LIMIT:
+                    raise ValueError('brace expansion too long')
+            return out
+        i += 1
+    return [word]
+
+
+def _substitute_assigns(word: str) -> str:
+    """$d / ${d} replaced by what `d=...` set earlier in this same command."""
+    if '$' not in word or not _ASSIGNS[0]:
+        return word
+    def one(m):
+        name = m.group(1) or m.group(2)
+        return _ASSIGNS[0].get(name, m.group(0))
+    return re.sub(r'\$\{(\w+)\}|\$(\w+)', one, word)
+
+
+_ASSIGN_RE = re.compile(r'(?:^|[;&|\n(]|\bexport\s+|\s)\s*([A-Za-z_]\w*)=((?:"[^"]*"|\'[^\']*\'|[^\s;&|)])*)')
+
+
+def _assignments(command: str):
+    out = {}
+    for name, value in _ASSIGN_RE.findall(command):
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+            value = value[1:-1]
+        if '$(' in value or '`' in value:
+            continue
+        out[name] = value
+    return out
+
+
 def _expand_word(word: str) -> str:
     w = word
     if w == '~' or w.startswith('~/'):
@@ -2562,11 +2649,17 @@ def _expand_word(word: str) -> str:
 
 
 def _canon_forms(word: str):
-    """The spellings a word stands for: as written and with escapes decoded,
-    each with ~ and the home variables expanded; and the value of a
-    `--opt=value` or `key=value` word."""
+    """The spellings a word stands for: each brace alternative, as written and
+    with escapes decoded and same-command variables substituted, each with ~
+    and the home variables expanded; and the value of a `--opt=value` or
+    `key=value` word. Raises ValueError when braces expand past the limit."""
     forms = []
-    for w in (word, _dollar_unescape(word)):
+    seeds = []
+    for alt in _brace_expand(word):
+        for w in (alt, _dollar_unescape(alt), _substitute_assigns(_dollar_unescape(alt))):
+            if w not in seeds:
+                seeds.append(w)
+    for w in seeds:
         for x in (w, _expand_word(w)):
             if x not in forms:
                 forms.append(x)
@@ -2597,7 +2690,7 @@ def _glob_reaches(pattern: str, home: str) -> bool:
         # The shell's * and ? never match a name's leading dot.
         if name.startswith('.') and not pat[i].startswith('.'):
             return False
-        if not fnmatch.fnmatchcase(name, pat[i]):
+        if not fnmatch.fnmatchcase(name.casefold(), pat[i].casefold()):
             return False
     return True
 
@@ -2606,9 +2699,31 @@ class _GlobTimeout(Exception):
     pass
 
 
-def _expand_glob(pattern: str):
-    """What the shell would expand `pattern` to, bounded; raises on error or
-    when it takes too long."""
+_HOME_IDS = [None]
+
+
+def _home_ids():
+    """(st_dev, st_ino) of every home that exists: a path is in a home when
+    one of its folders IS the home, however its name is spelled."""
+    if _HOME_IDS[0] is None:
+        ids = set()
+        for home in _flow_homes():
+            try:
+                st = os.stat(home)
+                ids.add((st.st_dev, st.st_ino))
+            except OSError:
+                pass
+        _HOME_IDS[0] = ids
+    return _HOME_IDS[0]
+
+
+def _glob_walk_hits(pattern: str) -> bool:
+    """Expand the absolute glob `pattern` on disk, folder by folder, and say
+    whether any match is in a home (a link into it included). Past a
+    wildcard it descends only where the rest of the pattern could still name
+    the home, so a wide `~/*/*/*/*/README.md` lists one folder (a link to
+    the home deeper than the first wildcard is not followed). Bounded: _GLOB_LIMIT entries and
+    _GLOB_SECONDS; past either it raises, and the caller refuses."""
     def stop(_sig, _frame):
         raise _GlobTimeout('glob took too long')
     old = None
@@ -2618,7 +2733,41 @@ def _expand_glob(pattern: str):
     except (ValueError, AttributeError, OSError):
         old = None
     try:
-        return list(itertools.islice(glob.iglob(pattern), _GLOB_LIMIT))
+        comps = [c for c in pattern.split('/') if c]
+        homes = _flow_homes()
+        cur, seen = ['/'], 0
+        for i, comp in enumerate(comps):
+            last = i == len(comps) - 1
+            nxt = []
+            for d in cur:
+                if _GLOB_CHARS.search(comp):
+                    try:
+                        names = os.listdir(d)
+                    except OSError:
+                        continue
+                    cands = [os.path.join(d, n) for n in names
+                             if (comp.startswith('.') or not n.startswith('.'))
+                             and fnmatch.fnmatchcase(n.casefold(), comp.casefold())]
+                else:
+                    c = os.path.join(d, comp)
+                    cands = [c] if os.path.lexists(c) else []
+                for c in cands:
+                    seen += 1
+                    if seen > _GLOB_LIMIT * 50:
+                        raise _GlobTimeout('glob matched too much')
+                    if _in_a_home(c):
+                        return True
+                    if last or not os.path.isdir(c):
+                        continue
+                    # A literal folder costs no listing; past a wildcard, only
+                    # folders whose rest of the pattern can still name a home.
+                    rest = '/'.join([c.rstrip('/')] + comps[i + 1:])
+                    if not _GLOB_CHARS.search(comp) or any(_glob_reaches(rest, h) for h in homes):
+                        nxt.append(c)
+            cur = nxt
+            if not cur:
+                return False
+        return False
     finally:
         if old is not None:
             signal.alarm(0)
@@ -2626,11 +2775,29 @@ def _expand_glob(pattern: str):
 
 
 def _in_a_home(path: str) -> bool:
-    for home in _flow_homes():
-        for p in (path, os.path.realpath(path)):
-            if p == home or p.startswith(home + '/'):
+    """By filesystem identity for what exists (each folder of the path,
+    through links, against the homes' st_dev/st_ino), else by casefolded
+    path: a case-insensitive volume opens ~/.BENDIT-FLOW as the home."""
+    homes = [h.casefold() for h in _flow_homes()]
+    for p in (path, os.path.realpath(path)):
+        low = p.casefold()
+        if any(low == h or low.startswith(h + '/') for h in homes):
+            return True
+    ids = _home_ids()
+    if not ids:
+        return False
+    p = os.path.realpath(path)
+    while True:
+        try:
+            st = os.stat(p)
+            if (st.st_dev, st.st_ino) in ids:
                 return True
-    return False
+        except OSError:
+            pass
+        parent = os.path.dirname(p)
+        if parent == p:
+            return False
+        p = parent
 
 
 def _above_a_home(path: str) -> bool:
@@ -2640,16 +2807,29 @@ def _above_a_home(path: str) -> bool:
     if p is None:
         return False
     for home in _flow_homes():
+        h = home.casefold()
         for q in (p, os.path.realpath(p)):
-            if q == '/' or home == q or home.startswith(q.rstrip('/') + '/'):
+            q = q.casefold()
+            if q == '/' or h == q or h.startswith(q.rstrip('/') + '/'):
                 return True
-    return False
+    return _in_a_home(p)
+
+
+_SUBST = re.compile(r'\$\(([^()]*)\)|`([^`]*)`')
 
 
 def _reaches_flow_store(word: str) -> bool:
     """`word`, in any spelling, names the store, or is a path or glob that
     resolves inside a home. A glob that cannot be expanded safely refuses."""
-    for form in _canon_forms(word):
+    for m in _SUBST.finditer(word):
+        inner = m.group(1) if m.group(1) is not None else m.group(2)
+        if any(_reaches_flow_store(w) for w in inner.split()):
+            return True
+    try:
+        forms = _canon_forms(word)
+    except ValueError:
+        return True
+    for form in forms:
         if _names_flow_store(form):
             return True
         path = _abs(form)
@@ -2659,7 +2839,7 @@ def _reaches_flow_store(word: str) -> bool:
             if any(_glob_reaches(path, home) for home in _flow_homes()):
                 return True
             try:
-                if any(_in_a_home(m) for m in _expand_glob(path)):
+                if _glob_walk_hits(path):
                     return True
             except Exception:
                 return True
@@ -2674,9 +2854,10 @@ _FIND_ACTIONS = frozenset({'-exec', '-execdir', '-ok', '-okdir', '-delete', '-fp
 _FIND_LEAD = frozenset({'-H', '-L', '-P'})
 
 
-def _find_reaches_home(argv) -> bool:
+def _find_reaches_home(argv, fed=False) -> bool:
     """find rooted at or above a home with an action that runs, deletes or
-    writes, and the home not pruned."""
+    writes -- or whose list feeds xargs, parallel, a while-read loop or an
+    archiver (`fed`) -- and the home not pruned."""
     args = argv[1:]
     roots = []
     k = 0
@@ -2686,7 +2867,7 @@ def _find_reaches_home(argv) -> bool:
         roots.append(args[k])
         k += 1
     expr = args[k:]
-    if not any(x in _FIND_ACTIONS for x in expr):
+    if not fed and not any(x in _FIND_ACTIONS for x in expr):
         return False
     homes = _flow_homes()
     for j, x in enumerate(expr):
@@ -2718,9 +2899,9 @@ _FD_EXEC = frozenset({'-x', '--exec', '-X', '--exec-batch'})
 _FD_HIDDEN = frozenset({'-H', '--hidden', '-u', '--unrestricted', '-uu'})
 
 
-def _fd_reaches_home(argv) -> bool:
+def _fd_reaches_home(argv, fed=False) -> bool:
     args = argv[1:]
-    if not any(a in _FD_EXEC for a in args):
+    if not fed and not any(a in _FD_EXEC for a in args):
         return False
     hidden = any(a in _FD_HIDDEN for a in args)
     plain = []
@@ -2783,6 +2964,29 @@ def _tar_sources(argv):
                        else os.path.join(_expand_word(base), a))
         k += 1
     return out if creating else []
+
+
+def _pax_sources(argv):
+    """pax -w: the operands, -f's value (the archive) left out."""
+    args = argv[1:]
+    if not any(a.startswith('-') and 'w' in a[1:] for a in args):
+        return []
+    out, k = [], 0
+    while k < len(args):
+        a = args[k]
+        if a in ('-f', '-s', '-x', '-b', '-o', '-B', '-G', '-T', '-U'):
+            k += 2
+            continue
+        if not a.startswith('-'):
+            out.append(a)
+        k += 1
+    return out
+
+
+def _7z_sources(argv):
+    """7z a <archive> <sources...>"""
+    words = [a for a in argv[1:] if not a.startswith('-')]
+    return words[2:] if words and words[0] in ('a', 'u') else []
 
 
 def _zip_sources(argv):
@@ -2876,14 +3080,20 @@ def _git_sub(argv) -> str:
     return ''
 
 
+def _rg_hidden(a: str) -> bool:
+    """--hidden in any spelling: -. or -uu/-uuu (also inside a cluster)."""
+    if a in ('--hidden', '--unrestricted', '-.'):
+        return True
+    return bool(re.match(r'^-[A-Za-z.]+$', a)) and ('.' in a or a.count('u') >= 2)
+
+
 def _search_reaches_home(name, argv) -> bool:
     paths, recursive = _search_paths(name, argv)
     if any(_reaches_flow_store(p) for p in paths):
         return True
     if not recursive:
         return False
-    hidden = name in ('grep', 'egrep', 'fgrep') or any(
-        a in ('--hidden', '-u', '-uu', '-uuu', '--unrestricted') for a in argv[1:])
+    hidden = name in ('grep', 'egrep', 'fgrep') or any(_rg_hidden(a) for a in argv[1:])
     homes = _flow_homes()
     if not hidden and homes and all(os.path.basename(h).startswith('.') for h in homes):
         return False
@@ -2891,13 +3101,7 @@ def _search_reaches_home(name, argv) -> bool:
 
 
 def _inside_flow_home(path) -> bool:
-    if not path:
-        return False
-    for home in (_flow_home_env(), os.path.expanduser('~/.bendit-flow'),
-                 os.path.expanduser('~/.bendit-flow-dev')):
-        if home and (path == home or path.startswith(home + '/')):
-            return True
-    return False
+    return bool(path) and _in_a_home(path)
 
 
 def _shows_only(argv, cmd) -> bool:
@@ -2928,15 +3132,43 @@ def _sqlite_file_unreadable(argv) -> bool:
     return False
 
 
+_FEEDERS = frozenset({'xargs', 'parallel', 'cpio', 'pax'})
+
+
 def touches_flow_store(command: str, simples) -> bool:
     if _inside_flow_home(_CWD[0]):
         return not all(_FLOW_CLI.match(s.argv[0]) for s in simples if s.argv)
+    saved_cwd, saved_assigns = _CWD[0], _ASSIGNS[0]
+    _ASSIGNS[0] = _assignments(command)
+    try:
+        return _touches(command, simples)
+    finally:
+        _CWD[0], _ASSIGNS[0] = saved_cwd, saved_assigns
+
+
+def _touches(command: str, simples) -> bool:
+    # A list from find/fd that something then runs, reads or archives: the
+    # -exec rule done through a pipe or a process substitution.
+    fed = bool(re.search(r'\bwhile\b[^;]*\bread\b', command)) or any(
+        os.path.basename(w[0]) in _FEEDERS
+        for s in simples for w in (s.argv, list(s.cmd.argv)) if w)
     for s in simples:
         argv = s.argv
         if not argv:
             continue
         name = os.path.basename(argv[0])
         cmd = s.cmd
+        if name in ('cd', 'pushd'):
+            # Later relative words resolve against where `cd` went.
+            target = _expand_word(_substitute_assigns(argv[1] if len(argv) > 1 else '~'))
+            if '$' in target or '`' in target or _GLOB_CHARS.search(target):
+                _CWD[0] = None
+            elif os.path.isabs(target):
+                _CWD[0] = os.path.normpath(target)
+            else:
+                _CWD[0] = os.path.normpath(os.path.join(_CWD[0], target)) if _CWD[0] else None
+            if _CWD[0] and _in_a_home(_CWD[0]):
+                return True
         redirs = [r.value for r in cmd.redirs]
         if any(_reaches_flow_store(r) for r in redirs):
             return True
@@ -2960,9 +3192,13 @@ def touches_flow_store(command: str, simples) -> bool:
             continue
         if any(_reaches_flow_store(w) for w in list(cmd.argv) + list(argv)):
             return True
-        if name == 'find' and _find_reaches_home(argv):
+        if name == 'find' and _find_reaches_home(argv, fed):
             return True
-        if name in ('fd', 'fdfind') and _fd_reaches_home(argv):
+        if name in ('fd', 'fdfind') and _fd_reaches_home(argv, fed):
+            return True
+        if name == 'pax' and any(_above_a_home(w) for w in _pax_sources(argv)):
+            return True
+        if name in ('7z', '7za', '7zz', '7zr') and any(_above_a_home(w) for w in _7z_sources(argv)):
             return True
         if name in _COPIERS and any(_above_a_home(w) for w in _copy_sources(name, argv)):
             return True

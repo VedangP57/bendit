@@ -68,7 +68,31 @@ def _expand(path, base):
 
 
 def _inside(p, home):
+    """Casefolded: a case-insensitive volume (macOS's default) opens
+    ~/.BENDIT-FLOW as the home."""
+    p, home = p.casefold(), home.casefold()
     return p == home or p.startswith(home + '/')
+
+
+def _same_folder(p, home):
+    """`p`, or a folder above it, IS `home` on disk (st_dev, st_ino), however
+    either is spelled; False when either does not exist."""
+    try:
+        want = os.stat(home)
+    except OSError:
+        return False
+    q = os.path.realpath(p)
+    while True:
+        try:
+            st = os.stat(q)
+            if (st.st_dev, st.st_ino) == (want.st_dev, want.st_ino):
+                return True
+        except OSError:
+            pass
+        parent = os.path.dirname(q)
+        if parent == q:
+            return False
+        q = parent
 
 
 def _parts(p):
@@ -83,9 +107,45 @@ def glob_reaches(pattern, home):
             return False
         if pat[i] == '**':
             return True
-        if not fnmatch.fnmatchcase(name, pat[i]):
+        if not fnmatch.fnmatchcase(name.casefold(), pat[i].casefold()):
             return False
     return True
+
+
+BRACE_LIMIT = 256
+
+
+def brace_expand(word):
+    """a{b,c}d -> [abd, acd] (nested; ${...} is a variable). ValueError past
+    BRACE_LIMIT, which the caller turns into a refusal."""
+    i = 0
+    while i < len(word):
+        if word[i] == '{' and (i == 0 or word[i - 1] != '$'):
+            depth, j, commas = 0, i, []
+            while j < len(word):
+                if word[j] == '{':
+                    depth += 1
+                elif word[j] == '}':
+                    depth -= 1
+                    if depth == 0:
+                        break
+                elif word[j] == ',' and depth == 1:
+                    commas.append(j)
+                j += 1
+            if j >= len(word):
+                return [word]
+            if not commas:
+                i = j + 1
+                continue
+            cuts = [i] + commas + [j]
+            out = []
+            for a, b in zip(cuts, cuts[1:]):
+                out.extend(brace_expand(word[:i] + word[a + 1:b] + word[j + 1:]))
+                if len(out) > BRACE_LIMIT:
+                    raise ValueError('brace expansion too long: %r' % word)
+            return out
+        i += 1
+    return [word]
 
 
 def _forms(p):
@@ -96,18 +156,20 @@ def _forms(p):
 
 def reaches_home(path, base, search=False):
     """The home `path` reaches, or None. `search`: a Grep/Glob root, which also
-    reaches the home when it is a folder above it."""
-    p = _expand(path, base)
-    if p is None:
-        raise ValueError('cannot resolve %r' % path)
-    for home in homes():
-        for form in _forms(p):
-            if any(c in form for c in '*?['):
-                if glob_reaches(form, home):
+    reaches the home when it is a folder above it. Braces are expanded first,
+    as Claude's Glob does."""
+    for alt in brace_expand(path):
+        p = _expand(alt, base)
+        if p is None:
+            raise ValueError('cannot resolve %r' % alt)
+        for home in homes():
+            for form in _forms(p):
+                if any(c in form for c in '*?['):
+                    if glob_reaches(form, home):
+                        return home
+                    continue
+                if _inside(form, home) or (search and _inside(home, form)) or _same_folder(form, home):
                     return home
-                continue
-            if _inside(form, home) or (search and _inside(home, form)):
-                return home
     return None
 
 

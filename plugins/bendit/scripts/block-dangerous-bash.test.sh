@@ -721,8 +721,38 @@ run 0 "CONTROL: find -exec in the repo"              "find . -name '*.ts' -exec 
 run 0 "CONTROL: find above the home, home pruned"    "find ~ -name .bendit-flow -prune -o -name '*.log' -exec wc -l {} +"
 run 0 "CONTROL: tar of a repo folder"                'tar -czf /tmp/x.tgz src'
 run 0 "CONTROL: security for another service"        'security find-generic-password -s github.com -w'
-# Documented, not caught: the service spelled only through variables.
-run 0 "KNOWN LIMIT: service built from variables"    'a=bendit; b=flow; security find-generic-password -s "$a-$b-token-key" -w'
+# Variables set in the same command are substituted, so this is caught now.
+run 2 "flow store: service built from same-command variables" 'a=bendit; b=flow; security find-generic-password -s "$a-$b-token-key" -w'
+# Documented, not caught: a value only a command's output or an earlier call knows.
+run 0 "KNOWN LIMIT: service from a command's output" 'a=$(printf bendit); security find-generic-password -s "$a-flow-token-key" -w'
+# Round 3 (R2-1 letter case, R2-2 shell forms, m2-1 archivers, m2-3 the glob cap).
+mkdir -p "$HOME/proj"
+run 2 "flow store: another letter case (macOS)"      'cat ~/.BENDIT-FLOW/token.key'
+run 2 "flow store: cp from another letter case"      'cp ~/.Bendit-Flow/token.key /tmp/k'
+run 0 "CONTROL: another case, not the home"          'cat ~/PROJ/README.md'
+run 2 "flow store: brace expansion {,}"              'cat ~/.bendit-flow{,}/token.key'
+run 2 "flow store: brace alternatives"               'cat ~/.bendit-{flow,x}/token.key'
+run 0 "CONTROL: braces elsewhere"                    'cat ~/proj{1,2}/README.md'
+run 2 "flow store: backticks around the home"        'cat `printf %s ~/.bendit-flow`/token.key'
+run 2 "flow store: a glob inside \$( )"              'cat $(echo ~/.b*-flow)/token.key'
+run 0 "CONTROL: backticks elsewhere"                 'cat `printf %s README.md`'
+run 2 "flow store: cd ~ then a relative glob"        'cd ~ && cat .b*/token.key'
+run 0 "CONTROL: cd elsewhere then a glob"            'cd ~/proj && cat *.md'
+run 2 "flow store: a glob assigned, then used"       'd=~/.b*-flow; cat $d/token.key'
+run 0 "CONTROL: a folder assigned, then used"        'd=~/proj; cat $d/README.md'
+run 2 "flow store: find above the home | xargs"      'find ~ -maxdepth 2 -name token.key -print0 | xargs -0 cat'
+run 2 "flow store: find above the home | while read" 'find ~ -name token.key | while read f; do cat "$f"; done'
+run 0 "CONTROL: find in the repo | xargs"            "find . -name '*.ts' -print0 | xargs -0 wc -l"
+run 2 "flow store: rg -. (hidden) above the home"    'rg -. deadbeef ~'
+run 2 "flow store: rg -uuu above the home"           'rg -uuu deadbeef ~'
+run 0 "CONTROL: rg -. in the repo"                   'rg -. TODO src'
+run 2 "flow store: pax -w of the folder above"       'pax -w -f /tmp/x ~'
+run 2 "flow store: cpio fed by find above the home"  'cpio -o < <(find ~)'
+run 2 "flow store: 7z a of the folder above"         '7z a /tmp/x.7z ~'
+run 0 "CONTROL: pax -w of a repo folder"             'pax -w -f /tmp/x src'
+run 0 "CONTROL: 7z a of a repo folder"               '7z a /tmp/x.7z src'
+run 2 "flow store: a glob through a link to it"      'cat ~/links/*/token.key'
+run 0 "CONTROL: a wide glob stays under the cap"     'cat ~/*/*/*/*/README.md'
 rm -rf "$HOME"; export HOME="$FLOW_REAL_HOME"
 run 2 "flow store: xargs feeds sqlite3"           "echo $FDB | xargs -I{} sqlite3 {} 'delete from runs'"
 run 2 "flow store: find -exec"                    "find ~/.bendit-flow -name bendit-flow.db -exec sqlite3 {} 'delete from runs' \;"

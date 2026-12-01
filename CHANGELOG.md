@@ -10,7 +10,8 @@ own data.
 
 ### Added
 - **bendit-flow, an optional add-on that needs bendit** (`plugins/bendit-flow`,
-  program `bendit-flow`). It walks Claude Code through checked stages (design,
+  program `bendit-flow`). It walks Claude Code through stages that are, by
+  design, checked by code (design,
   plan, test-first build, review, QA with filmed proof, pull request), has a
   dashboard in the browser and can start runs on a schedule. It is not yet
   measured: no result on how often a run ends in a good pull request, what it
@@ -23,11 +24,11 @@ own data.
   checks the download against the release's checksum file and installs nothing
   on a mismatch.
 - **A `block-flow-home` hook and a `flow-db-access` rule.** Agents cannot read
-  or write bendit-flow's database or its token key: not with a shell command,
-  not with a file tool, not with a search that reaches into its folder.
-  Refused in bendit and in bendit-flow's own guard.
-- **bendit-flow is built and tested on macOS and Linux** in CI, and a
-  release-consistency check fails when a version number is out of step across
+  or write bendit-flow's database or its token key: shell commands, file tools
+  and searches that reach into its folder are refused, in bendit and in
+  bendit-flow's own guard (best effort; see Known limits).
+- **bendit-flow is set up to be built and tested on macOS and Linux** in CI
+  (by design: no CI run on GitHub yet), and a release-consistency check fails when a version number is out of step across
   the files that carry it.
 - **bendit-flow ships for macOS and Linux** (arm64 and x64) as one program per
   system, with a checksum file, as a draft release that you publish yourself.
@@ -45,7 +46,8 @@ In plain words, what a review of bendit-flow found and this release closes:
   decide, or cannot find the run or the database it needs, it refuses. A
   failed link between a run and its record is no longer silent. bendit-flow
   refuses to run without bendit.
-- **Agents cannot touch bendit-flow's database or token key**, as above.
+- **Shell commands and file tools that reach bendit-flow's database or token
+  key are refused**, as above (best effort; see Known limits).
   Writes to the database from a shell are refused too. The home folder is
   recognised in any letter case, in braces and backticks, after `cd`, and
   through variables set in the same command; a word with a part the guard
@@ -84,6 +86,13 @@ In plain words, what a review of bendit-flow found and this release closes:
 - Real `claude` and `codex` plugin commands used by the installer have not yet
   been run by the owner against the release; the installer's own tests use
   stand-ins.
+- **bendit's end-of-turn test check inside a bendit-flow run.** bendit-flow's
+  continue-workflow step marks the turn as a repeat stop, so bendit's Stop gate
+  may let one stop through unverified. A fix is planned.
+- `bendit-flow update` for Codex only is refused offline or with
+  `--pre-release`; a release candidate cannot be installed alongside Claude;
+  if Codex's marketplace re-add fails mid-update there is no rollback, and
+  running the install again fixes it.
 - Not yet measured: bendit-flow's results, cost and speed.
 
 ## [0.5.4] - 2026-11-30

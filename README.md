@@ -89,23 +89,26 @@ on itself, to prove it is on.)
 
 **[How it works and the proof →](#see-it-block)**
 
-[Install, step by step](#install-step-by-step) · [What you get](#what-you-get) · [Evidence](#evidence) · [Benchmark](#with-and-without-bendit) · [Limits](#what-it-does-not-protect-against) · [Manual install](#manual-install-pinning-and-installer-details) · [Reference](docs/reference.md) · [Credits](#credits)
+[Install, step by step](#install-step-by-step) · [bendit-flow](#bendit-flow-from-task-to-pr) · [What you get](#what-you-get) · [Evidence](#evidence) · [Benchmark](#with-and-without-bendit) · [Limits](#what-it-does-not-protect-against) · [Manual install](#manual-install-pinning-and-installer-details) · [Reference](docs/reference.md) · [Credits](#credits)
 
 ## bendit-flow: from task to PR
 
 bendit-flow is a second, optional add-on. Give it a task and it walks Claude
 Code through the steps a careful engineer would take, until a pull request is
 open: a design, a plan, code written test-first, a review, a QA pass that
-films proof the feature works, then the PR. Each step is checked by code, not
-by the AI saying it is done. It also has a dashboard in your browser and can
-start runs on a schedule.
+films proof the feature works, then the PR. By design, each step is checked by
+code, not by the AI saying it is done (not yet measured). It also has a dashboard in your
+browser and can start runs on a schedule.
 
 - **It is optional and it needs bendit.** bendit works fine alone. bendit-flow
-  refuses to run without it, and bendit's guards still apply to the AI inside
-  a bendit-flow run.
+  refuses to run without it. Inside a bendit-flow run, bendit's guards on
+  commands and files (dangerous commands, bendit-flow's own data) still
+  apply. Its end-of-turn test check may not: see "What it does not protect
+  against".
 - **What else it needs.** The `bendit-flow` program is one file and needs no
   Node, Python or Bun to run. A run uses `git` and `tmux` (3.3 or newer); the
-  QA step also needs `ffmpeg` and a browser driver (`agent-browser`); some
+  QA step also needs `ffmpeg` and a browser driver (`agent-browser`); the PR
+  step needs the GitHub CLI (`gh`), logged in; some
   workflow scripts use Bun. `bendit-flow doctor` checks all of this and
   says what to install.
 - **macOS and Linux**, like bendit.
@@ -369,6 +372,10 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   command put the full path of bendit-flow's database or token key into a
   variable (`p=...`) and a later call reads `"$p"`, the guard cannot see where
   `$p` points and the read is not caught.
+- **bendit's test check inside a bendit-flow run.** bendit-flow's
+  continue-workflow step marks the turn as a repeat stop, so bendit's end-of-turn
+  gate may let one stop through without running your tests. Known limit; a fix
+  is planned.
 - **It refuses once per turn.** If the agent tries to stop a second time in the
   same turn, the turn ends and you are told the code is NOT verified. A gate
   that refused forever would trap the session.

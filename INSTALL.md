@@ -272,7 +272,7 @@ that takes a task to a pull request (see the README); bendit works fully
 without it.
 
 Ask the person once: "Also install bendit-flow? It needs bendit (done above),
-git and tmux 3.3 or newer; its QA step also needs ffmpeg and agent-browser."
+git and tmux 3.3 or newer; its QA step also needs ffmpeg and agent-browser, and its PR step needs the GitHub CLI `gh`, logged in."
 Wait for a yes. Then run the installer from the same version tag this file
 was fetched from, with that tag in place of `vX.Y.Z`:
 

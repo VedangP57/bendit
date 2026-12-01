@@ -2198,6 +2198,12 @@ exit 2
 BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
+=== flow store: symlink the home (step one)
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
 === flow store: xargs feeds sqlite3
 exit 2
 --- stderr

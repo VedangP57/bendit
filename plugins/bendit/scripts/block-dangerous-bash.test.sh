@@ -683,6 +683,7 @@ run 2 "flow store: curl -o onto it"               "curl -o $FDB https://example.
 run 2 "flow store: sort -o onto it"               "sort -o $FDB /dev/null"
 run 2 "flow store: tar -x into the home"          'tar -xf evil.tar -C ~/.bendit-flow bendit-flow.db'
 run 2 "flow store: ln -sf it elsewhere"           "ln -sf $FDB /tmp/l.db"
+run 2 "flow store: symlink the home (step one)"  'ln -s ~/.bendit-flow /tmp/h'
 run 2 "flow store: xargs feeds sqlite3"           "echo $FDB | xargs -I{} sqlite3 {} 'delete from runs'"
 run 2 "flow store: find -exec"                    "find ~/.bendit-flow -name bendit-flow.db -exec sqlite3 {} 'delete from runs' \;"
 run 2 "flow store: > onto the -journal"           "echo x > $FDB-journal"

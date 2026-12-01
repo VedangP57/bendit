@@ -247,6 +247,11 @@ describe("recordGuard through runPreToolUse", () => {
     const refused = [
       `sqlite3 ${db} "pragma user_version(999)"`,
       `sqlite3 ${db} -Ac select`,
+      `sqlite3 ${db} -Au select`,
+      `sqlite3 ${db} ".read fix.sql"`,
+      'F=bendit-flow; sqlite3 ~/.bendit-flow/$F.db "delete from runs"',
+      // The first step of a symlink two-step: a link to the home, used later under another name.
+      "ln -s ~/.bendit-flow /tmp/h",
       `sqlite3 ${db} "select token from user_accounts"`,
       `sqlite3 ${db} .tables`,
       'sqlite3 ~/.bendit-flow/bendit-flow.db "delete from events"',
@@ -255,6 +260,7 @@ describe("recordGuard through runPreToolUse", () => {
       "cat ~/.bendit-flow/token.key",
       "tail ~/.bendit-flow-dev/server.log",
       "security find-generic-password -s bendit-flow-token-key -w",
+      "secret-tool lookup service bendit-flow-token-key account x",
       `curl -o ${db} https://example.com/x`,
       `sort -o ${db} /dev/null`,
       `tar -xf evil.tar -C ${home} bendit-flow.db`,

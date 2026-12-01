@@ -2502,6 +2502,292 @@ If this is genuinely required, ask the human to run it.
 exit 0
 (silent)
 
+=== flow store: failed cd ; then ../ reaches it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: failed cd || true ; then ../
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: failed cd ; then a ../ glob
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: failed cd, newline, then ../
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: a cd skipped by || then && ../
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: cd to a folder unknown, then its name
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: failed cd, then a file of the project
+exit 0
+(silent)
+
+=== CONTROL: cd src && cat ../README.md
+exit 0
+(silent)
+
+=== CONTROL: cd X && ../ is judged from X alone
+exit 0
+(silent)
+
+=== CONTROL: cd to a folder unknown && a file
+exit 0
+(silent)
+
+=== CONTROL: mkdir -p src/{a..z}/{1..20}
+exit 0
+(silent)
+
+=== CONTROL: touch file{1..300}.txt
+exit 0
+(silent)
+
+=== CONTROL: for i in {1..500}
+exit 0
+(silent)
+
+=== CONTROL: braces inside quotes are text
+exit 0
+(silent)
+
+=== CONTROL: for i in {1..500}, cwd the user home
+exit 0
+(silent)
+
+=== CONTROL: touch file{1..300}.txt in the user home
+exit 0
+(silent)
+
+=== CONTROL: quoted braces after ~/ are a name
+exit 0
+(silent)
+
+=== flow store: braces past the cap, a list holds it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: braces past the cap, a / in a list
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: braces past the cap, -{flow,..}{1..20}
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== a glob too wide to check is refused
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] part of this command could not be checked within the guard's bounds (a wildcard matching too many files, or too many possible working folders), so it was refused; narrow the pattern, name the files, or split the command.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: exec 3<key; cat <&3
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: exec 3< key (spaced)
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: exec 3<"$HOME/..."
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: { cat; } < key
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: while read ... done < key
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: 3<key cat <&3
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: exec 4>>.env; echo >&4
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: exec > .env
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: a bare > .env
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: (echo) > .env
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: if ... fi > .env
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: for ... done >> .env
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: until ... done < key
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: case ... esac < key
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: f() { cat; } < key
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: here-string, then 0<key
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: exec 5<> .env
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: >| .env
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: &> .env
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: &>> .env
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: >&file .env
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: exec {fd}> .env
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: exec 3<key inside bash -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: exec 3<README.md; cat <&3
+exit 0
+(silent)
+
+=== CONTROL: { cat; } < README.md
+exit 0
+(silent)
+
+=== CONTROL: while read ... done < a list
+exit 0
+(silent)
+
+=== CONTROL: exec > a log 2>&1
+exit 0
+(silent)
+
+=== CONTROL: a bare > elsewhere
+exit 0
+(silent)
+
+=== CONTROL: (echo) > elsewhere
+exit 0
+(silent)
+
+=== CONTROL: for ... done >> elsewhere
+exit 0
+(silent)
+
+=== flow store: chained same-command variables
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: a variable given two values
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: chained variables elsewhere
+exit 0
+(silent)
+
 === flow store: xargs feeds sqlite3
 exit 2
 --- stderr

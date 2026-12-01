@@ -115,9 +115,53 @@ def glob_reaches(pattern, home):
 BRACE_LIMIT = 256
 
 
+class _TooMany(Exception):
+    pass
+
+
 def brace_expand(word):
-    """a{b,c}d -> [abd, acd] (nested; ${...} is a variable). ValueError past
-    BRACE_LIMIT, which the caller turns into a refusal."""
+    """a{b,c}d -> [abd, acd] (nested; ${...} is a variable). Past BRACE_LIMIT
+    words, the one glob brace_star makes of it: judged like any glob, so it
+    is refused only when it could reach a home."""
+    try:
+        return _brace_words(word)
+    except _TooMany:
+        return [brace_star(word)]
+
+
+def brace_star(word):
+    """Each top-level {..,..} group as `*` (which glob_reaches lets match a
+    leading dot too), or the rest of the path as `**` when a group holds a
+    `/`: it matches every word the braces stand for."""
+    out, i = [], 0
+    while i < len(word):
+        if word[i] == '{' and (i == 0 or word[i - 1] != '$'):
+            depth, j, commas = 0, i, 0
+            while j < len(word):
+                if word[j] == '{':
+                    depth += 1
+                elif word[j] == '}':
+                    depth -= 1
+                    if depth == 0:
+                        break
+                elif word[j] == ',' and depth == 1:
+                    commas += 1
+                j += 1
+            if j >= len(word):
+                out.append(word[i:])
+                break
+            if commas and '/' in word[i:j]:
+                head = ''.join(out)
+                return (head.rsplit('/', 1)[0] + '/**') if '/' in head else '**'
+            out.append('*' if commas else word[i:j + 1])
+            i = j + 1
+            continue
+        out.append(word[i])
+        i += 1
+    return ''.join(out)
+
+
+def _brace_words(word):
     i = 0
     while i < len(word):
         if word[i] == '{' and (i == 0 or word[i - 1] != '$'):
@@ -140,9 +184,9 @@ def brace_expand(word):
             cuts = [i] + commas + [j]
             out = []
             for a, b in zip(cuts, cuts[1:]):
-                out.extend(brace_expand(word[:i] + word[a + 1:b] + word[j + 1:]))
+                out.extend(_brace_words(word[:i] + word[a + 1:b] + word[j + 1:]))
                 if len(out) > BRACE_LIMIT:
-                    raise ValueError('brace expansion too long: %r' % word)
+                    raise _TooMany()
             return out
         i += 1
     return [word]

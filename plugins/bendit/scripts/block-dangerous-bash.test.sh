@@ -34,6 +34,32 @@ import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sy
   printf '  ok    %-46s\n' "$label"; pass=$((pass+1))
 }
 
+# run_cwd <expected_exit> <label> <cwd> <command-string>
+# The payload carries a cwd, as Claude Code's does, so relative words resolve.
+run_cwd() {
+  local want="$1" label="$2" cwd="$3" cmd="$4" err code
+  local payload; payload=$(python3 -c '
+import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$cmd" "$cwd")
+  expect_capture "$label" python3 "$HOOK" <<<"$payload"
+  err=$EXPECT_STDERR; code=$EXPECT_CODE
+  if [ "$code" -ne "$want" ]; then
+    printf '  FAIL  %-46s exit %s, wanted %s\n' "$label" "$code" "$want"; fail=$((fail+1)); return
+  fi
+  if [ "$want" -eq 2 ] && [ -z "$err" ]; then
+    printf '  FAIL  %-46s blocked with empty stderr\n' "$label"; fail=$((fail+1)); return
+  fi
+  printf '  ok    %-46s\n' "$label"; pass=$((pass+1))
+}
+
+# not_flow_reason <label>: the refusal just run does not blame bendit-flow's
+# store -- an agent told it touched the store when it did not is misled.
+not_flow_reason() {
+  case "$EXPECT_STDERR" in
+    *bendit-flow*) printf '  FAIL  %-46s reason names bendit-flow\n' "$1"; fail=$((fail+1));;
+    *) printf '  ok    %-46s\n' "$1"; pass=$((pass+1));;
+  esac
+}
+
 # run_raw <expected_exit> <label> <raw-stdin>
 # Feeds stdin verbatim instead of wrapping a command in a payload, so the
 # malformed-input branches can be pinned.
@@ -753,6 +779,78 @@ run 0 "CONTROL: pax -w of a repo folder"             'pax -w -f /tmp/x src'
 run 0 "CONTROL: 7z a of a repo folder"               '7z a /tmp/x.7z src'
 run 2 "flow store: a glob through a link to it"      'cat ~/links/*/token.key'
 run 0 "CONTROL: a wide glob stays under the cap"     'cat ~/*/*/*/*/README.md'
+# Round 4. The payload's cwd is ~/proj, as in the review's repros.
+P="$HOME/proj"
+# R3-1: a cd that fails leaves the shell where it was, and after `;`, `||` or
+# a newline the next command still runs: judged from the folders before AND
+# after the cd. Only the `&&` chain a cd starts runs from the cd's folder alone.
+run_cwd 2 "flow store: failed cd ; then ../ reaches it"      "$P" 'cd /nonexistent; cat ../.bendit-flow/token.key'
+run_cwd 2 "flow store: failed cd || true ; then ../"          "$P" 'cd /nonexistent || true; cat ../.bendit-flow/token.key'
+run_cwd 2 "flow store: failed cd ; then a ../ glob"           "$P" 'cd /tmp/does-not-exist-x; cat ../.b*/token.key'
+run_cwd 2 "flow store: failed cd, newline, then ../"          "$P" $'cd /nonexistent\ncat ../.bendit-flow/token.key'
+run_cwd 2 "flow store: a cd skipped by || then && ../"        "$P" 'true || cd /tmp && cat ../.bendit-flow/token.key'
+run_cwd 2 "flow store: cd to a folder unknown, then its name" "$P" 'cd "$X"; cat .bendit-flow/token.key'
+run_cwd 0 "CONTROL: failed cd, then a file of the project"    "$P" 'cd /nonexistent; cat README.md'
+run_cwd 0 "CONTROL: cd src && cat ../README.md"               "$P" 'cd src && cat ../README.md'
+run_cwd 0 "CONTROL: cd X && ../ is judged from X alone"       "$P" 'cd /tmp && cat ../.bendit-flow/token.key'
+run_cwd 0 "CONTROL: cd to a folder unknown && a file"         "$P" 'cd "$X" && cat README.md'
+# R3-2: braces expand only in bare text; past the cap each group is a
+# wildcard, refused only when that could reach a home -- never for size.
+run_cwd 0 "CONTROL: mkdir -p src/{a..z}/{1..20}"              "$P" 'mkdir -p src/{a..z}/{1..20}'
+run_cwd 0 "CONTROL: touch file{1..300}.txt"                   "$P" 'touch file{1..300}.txt'
+run_cwd 0 "CONTROL: for i in {1..500}"                        "$P" 'for i in {1..500}; do echo $i; done'
+run_cwd 0 "CONTROL: braces inside quotes are text"            "$P" $'python3 -c "print(\'{1..300}\')"'
+run_cwd 0 "CONTROL: for i in {1..500}, cwd the user home"     "$HOME" 'for i in {1..500}; do echo $i; done'
+run_cwd 0 "CONTROL: touch file{1..300}.txt in the user home"  "$HOME" 'touch file{1..300}.txt'
+run_cwd 0 "CONTROL: quoted braces after ~/ are a name"        "$P" 'cat ~/".bendit-{flow,x}"/token.key'
+run_cwd 2 "flow store: braces past the cap, a list holds it"  "$P" 'cat ~/{.bendit-flow,x}{1..300}/token.key'
+run_cwd 2 "flow store: braces past the cap, a / in a list"    "$P" 'cat ~/{x,.bendit-flow/token.key}{1..300}'
+run_cwd 2 "flow store: braces past the cap, -{flow,..}{1..20}" "$P" 'cat ~/.bendit-{flow,a1,a2,a3,a4,a5,a6,a7,a8,a9,b1,b2,b3,b4,b5,b6,b7,b8,b9,c1}{1..20}/token.key'
+# A glob too wide to check is refused -- without blaming bendit-flow.
+mkdir -p "$HOME/wide"
+python3 -c 'import os,sys
+for i in range(10050): open(os.path.join(sys.argv[1], "f%05d" % i), "w").close()' "$HOME/wide"
+run_cwd 2 "a glob too wide to check is refused"               "$P" 'cat ~/wide/*/x'
+not_flow_reason "  ...and its reason does not blame bendit-flow"
+rm -rf "$HOME/wide"
+# X-1: every redirection opens its file -- on exec, a bare redirection, a
+# subshell, a group, loop/if/case bodies and functions; <, <>, >, >>, >|,
+# &>, &>>, N>, N<, {fd}>, and >&file.
+run_cwd 2 "flow store: exec 3<key; cat <&3"                   "$P" 'exec 3<~/.bendit-flow/token.key; cat <&3'
+run_cwd 2 "flow store: exec 3< key (spaced)"                  "$P" 'exec 3< ~/.bendit-flow/token.key'
+run_cwd 2 "flow store: exec 3<\"\$HOME/...\""                 "$P" 'exec 3<"$HOME/.bendit-flow/token.key"'
+run_cwd 2 "flow store: { cat; } < key"                        "$P" '{ cat; } < ~/.bendit-flow/token.key'
+run_cwd 2 "flow store: while read ... done < key"             "$P" 'while read l; do echo $l; done < ~/.bendit-flow/token.key'
+run_cwd 2 "flow store: 3<key cat <&3"                         "$P" '3<~/.bendit-flow/token.key cat <&3'
+run_cwd 2 "flow store: exec 4>>.env; echo >&4"                "$P" 'exec 4>>~/.bendit-flow/.env; echo AUTO_APPROVE=true >&4'
+run_cwd 2 "flow store: exec > .env"                           "$P" 'exec > ~/.bendit-flow/.env'
+run_cwd 2 "flow store: a bare > .env"                         "$P" '> ~/.bendit-flow/.env'
+run_cwd 2 "flow store: (echo) > .env"                         "$P" '(echo AUTO_APPROVE=true) > ~/.bendit-flow/.env'
+run_cwd 2 "flow store: if ... fi > .env"                      "$P" 'if true; then echo AUTO_APPROVE=true; fi > ~/.bendit-flow/.env'
+run_cwd 2 "flow store: for ... done >> .env"                  "$P" 'for i in 1; do echo AUTO_APPROVE=true; done >> ~/.bendit-flow/.env'
+run_cwd 2 "flow store: until ... done < key"                  "$P" 'until false; do cat; break; done < ~/.bendit-flow/token.key'
+run_cwd 2 "flow store: case ... esac < key"                   "$P" 'case x in x) cat;; esac < ~/.bendit-flow/token.key'
+run_cwd 2 "flow store: f() { cat; } < key"                    "$P" 'f() { cat; } < ~/.bendit-flow/token.key; f'
+run_cwd 2 "flow store: here-string, then 0<key"               "$P" 'cat <<< x 0<~/.bendit-flow/token.key'
+run_cwd 2 "flow store: exec 5<> .env"                         "$P" 'exec 5<>~/.bendit-flow/.env'
+run_cwd 2 "flow store: >| .env"                               "$P" 'echo x >| ~/.bendit-flow/.env'
+run_cwd 2 "flow store: &> .env"                               "$P" 'echo x &> ~/.bendit-flow/.env'
+run_cwd 2 "flow store: &>> .env"                              "$P" 'echo x &>> ~/.bendit-flow/.env'
+run_cwd 2 "flow store: >&file .env"                           "$P" 'echo x >&~/.bendit-flow/.env'
+run_cwd 2 "flow store: exec {fd}> .env"                       "$P" 'exec {fd}>~/.bendit-flow/.env'
+run_cwd 2 "flow store: exec 3<key inside bash -c"             "$P" "bash -c 'exec 3<~/.bendit-flow/token.key; cat <&3'"
+run_cwd 0 "CONTROL: exec 3<README.md; cat <&3"                "$P" 'exec 3<README.md; cat <&3'
+run_cwd 0 "CONTROL: { cat; } < README.md"                     "$P" '{ cat; } < README.md'
+run_cwd 0 "CONTROL: while read ... done < a list"             "$P" 'while read l; do echo $l; done < src/list.txt'
+run_cwd 0 "CONTROL: exec > a log 2>&1"                        "$P" 'exec > /tmp/log.txt 2>&1'
+run_cwd 0 "CONTROL: a bare > elsewhere"                       "$P" '> /tmp/empty.txt'
+run_cwd 0 "CONTROL: (echo) > elsewhere"                       "$P" '(echo hi) > /tmp/out.txt'
+run_cwd 0 "CONTROL: for ... done >> elsewhere"                "$P" 'for i in 1 2; do echo $i; done >> /tmp/out.txt'
+# Minor: an assignment that refers to another in the same command is followed,
+# and every value a name gets counts, not only the last.
+run_cwd 2 "flow store: chained same-command variables"        "$P" 'd=~; e=$d/.bendit; cat ${e}-flow/token.key'
+run_cwd 2 "flow store: a variable given two values"           "$P" 'd=~/.bendit-flow; d=x; cat $d/token.key'
+run_cwd 0 "CONTROL: chained variables elsewhere"              "$P" 'd=~; e=$d/proj; cat ${e}/README.md'
 rm -rf "$HOME"; export HOME="$FLOW_REAL_HOME"
 run 2 "flow store: xargs feeds sqlite3"           "echo $FDB | xargs -I{} sqlite3 {} 'delete from runs'"
 run 2 "flow store: find -exec"                    "find ~/.bendit-flow -name bendit-flow.db -exec sqlite3 {} 'delete from runs' \;"

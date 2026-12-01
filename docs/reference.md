@@ -433,8 +433,12 @@ It refuses:
   only mentions a name. Each word is judged canonicalised: quotes and `$'..'`
   escapes (`\x2d`) decoded, `~`, `$HOME` and `$BENDIT_FLOW_HOME` expanded,
   a glob such as `~/.b*-flow/*` matched against the home and expanded on disk
-  (at most 200 matches and 2 seconds; an error refuses), and symlinks
-  followed. Also refused: `find`/`fd` rooted above the home with an action
+  (at most 200 matches and 2 seconds; a glob too wide to check refuses, with
+  a reason of its own that does not blame bendit-flow), and symlinks
+  followed. Every redirection is judged, read or write, on any command:
+  `exec 3<f`, a bare `> f`, a subshell, a `{ …; }` group, a loop, `if` or
+  `case` body and a function (`<`, `<>`, `>`, `>>`, `>|`, `&>`, `&>>`, `N>`,
+  `N<`, `{fd}>`, `>&file`). Also refused: `find`/`fd` rooted above the home with an action
   (`-exec`, `-ok`, `-delete`, `-fprint`, `fd -x`), or whose list feeds
   `xargs`, `parallel`, `cpio`, `pax` or a `while read` loop, unless the home
   is pruned (`-name .bendit-flow -prune`); `grep -r`, `rg -.`/`-uu` and the
@@ -445,10 +449,17 @@ It refuses:
   path a script assembles at run time, a variable set in an earlier call, and
   a keychain service or account built from a command's output or an earlier
   call (`a=$(printf bendit); security find-generic-password -s
-  "$a-flow-token-key"`). Same-command variables are substituted, braces
-  expanded, backticks read like `$( )`, `cd` followed, and letter case
-  ignored (macOS volumes ignore it); a link to the home deeper than a glob's
-  first wildcard is not followed. The keychain item
+  "$a-flow-token-key"`). Same-command variables are substituted (every value
+  a name gets, and through chains: `d=~; e=$d/.bendit`), braces in unquoted
+  text expanded (past 256 words, each brace group is judged as a wildcard,
+  refused only when that could reach a home), backticks read like `$( )`,
+  and letter case ignored (macOS volumes ignore it). `cd` is followed: a cd
+  that fails leaves the shell where it was, so after `;`, `||` or a newline
+  later relative words are judged from the folders before the cd and after
+  it; only the `&&` chain a cd starts is judged from its folder alone. After
+  a cd to a folder it cannot know (`cd "$X"`, `cd -`), a relative word is
+  judged by its folder names: one spelled like the home's is refused. A link
+  to the home deeper than a glob's first wildcard is not followed. The keychain item
   has no access list (an item that trusts only bendit-flow makes
   bendit-flow's own read wait on a macOS prompt), so this rule is what keeps
   an agent from it. The file tools are covered by `block-flow-home` below;

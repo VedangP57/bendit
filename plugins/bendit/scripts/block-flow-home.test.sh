@@ -80,6 +80,14 @@ chk 2 "Read with braces into the home"      "$(p Read "$REPO" file_path '~/.bend
 chk 0 "CONTROL: Glob with braces in the repo" "$(p Glob "$REPO" pattern '{src,lib}/**/*.ts')"
 chk 0 "CONTROL: Read ~/PROJ (another case)" "$(p Read "$REPO" file_path '~/PROJ/README.md')"
 
+echo "--- round 4: braces past the cap are judged as a wildcard, not refused for size"
+BIG="$("$PY" -c 'print(",".join("d%d" % i for i in range(300)))')"
+# Through a variable: bash 3.2 would brace-expand the quoted text inside $( ).
+PAT="~/{.bendit-flow,$BIG}/*"
+chk 2 "Glob, braces past the cap, the home among them" "$(p Glob "$REPO" pattern "$PAT")"
+PAT="src/{$BIG}/*.ts"
+chk 0 "CONTROL: Glob, braces past the cap, in the repo" "$(p Glob "$REPO" pattern "$PAT")"
+
 echo "--- everything else is allowed"
 chk 0 "Read a repo file"                    "$(p Read "$REPO" file_path "$REPO/src/a.ts")"
 chk 0 "Write a repo file"                   "$(p Write "$REPO" file_path src/a.ts content x)"

@@ -2470,9 +2470,16 @@ def writes_trust_file(command: str, simples) -> bool:
 # refused. `security` find/dump/export naming bendit-flow in any spelling is
 # refused. grep, rg, ag and git grep may SEARCH FOR the store's names: only
 # their path arguments are judged.
+# A word with an UNKNOWABLE part -- a variable never resolved here (set in an
+# earlier call, never set, a chain past the substitution bound) or a $( ) /
+# backtick substitution -- is judged by its known pieces: a component spelled
+# like a home or a store file (token.key, bendit-flow.db and its -wal, -shm,
+# -journal) refuses, so `cat "$(find ~ -name '.b*')/token.key"` and
+# `cat $e/.bendit-flow/token.key` do.
 # NOT CAUGHT: a path built entirely at run time inside a script or program
 # (`python3 fix.py`, whose code assembles the path); a variable set in an
-# earlier Bash call that the command uses without naming the home; and a
+# earlier Bash call that the command uses without naming the home or a store
+# file (`cat "$K"`); and a
 # keychain service or account built from a value only a command's output or
 # an earlier call knows (`a=$(printf bendit); security find-generic-password
 # -s "$a-flow-token-key"`), which no reading of the command can decide.
@@ -2701,7 +2708,9 @@ def _substitute_assigns(word: str):
     if '$' not in word or not values:
         return [word]
     forms = [word]
-    for _ in range(4):
+    # A name still unresolved after these rounds stays in the word, where
+    # _unknown_parts_name_store judges it as unknowable -- never as resolved.
+    for _ in range(16):
         nxt = []
         for f in forms:
             names = [n for n in dict.fromkeys(m.group(1) or m.group(2) for m in _VAR.finditer(f))
@@ -2959,6 +2968,77 @@ _SUBST = re.compile(r'\$\(([^()]*)\)|`([^`]*)`')
 _UNCHECKED = [False]
 
 
+# UNKNOWABLE PARTS. A word holding a variable this command never resolves
+# (assigned in an earlier call, never assigned, or a chain past the
+# substitution bound) or a command substitution may be any path: `$e` may be
+# ~, `$(find ~ -name '.b*')` may be the home. Such a word is judged by its
+# KNOWN pieces: a path component spelled like a home's folder or a store
+# file -- casefolded, a glob in it honoured -- refuses. A component holding a
+# wildcard or an unknown part counts only with _KNOWN_LETTERS letters or
+# digits of its own, so `"$D"/*`, `$f.$ext` and `$NAME.key` do not.
+_UNKNOWN_PART = '\ue011'
+_STORE_FILES = ('token.key', 'bendit-flow.db', 'bendit-flow.db-wal', 'bendit-flow.db-shm',
+                'bendit-flow.db-journal')
+_KNOWN_LETTERS = 4
+_PARAM = re.compile(r'\$(?:[A-Za-z_]\w*|[0-9@*#?$!-])')
+
+
+def _mask_unknown(word: str) -> str:
+    """`word` with each $( ), $(( )), backtick, ${..} and $name as one
+    _UNKNOWN_PART."""
+    out, i = [], 0
+    while i < len(word):
+        if word.startswith('$(', i) or word.startswith('${', i):
+            open_ch, close_ch = word[i + 1], ')' if word[i + 1] == '(' else '}'
+            depth, j = 0, i + 1
+            while j < len(word):
+                if word[j] == open_ch:
+                    depth += 1
+                elif word[j] == close_ch:
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            out.append(_UNKNOWN_PART)
+            i = j + 1
+            continue
+        if word[i] == '`':
+            j = word.find('`', i + 1)
+            out.append(_UNKNOWN_PART)
+            i = len(word) if j == -1 else j + 1
+            continue
+        m = _PARAM.match(word, i)
+        if m:
+            out.append(_UNKNOWN_PART)
+            i = m.end()
+            continue
+        out.append(word[i])
+        i += 1
+    return ''.join(out)
+
+
+def _unknown_parts_name_store(form: str) -> bool:
+    masked = _mask_unknown(form)
+    if _UNKNOWN_PART not in masked:
+        return False
+    homes = {os.path.basename(h).casefold() for h in _flow_homes()}
+    homes |= {'.bendit-flow', '.bendit-flow-dev'}
+    for comp in masked.split('/'):
+        known = comp.replace(_UNKNOWN_PART, '')
+        if known in ('', '.', '..'):
+            continue
+        if _UNKNOWN_PART not in comp and not _GLOB_CHARS.search(comp):
+            if comp.casefold() in homes or comp.casefold() in _STORE_FILES:
+                return True
+            continue
+        if sum(c.isalnum() for c in known) < _KNOWN_LETTERS:
+            continue
+        pattern = comp.replace(_UNKNOWN_PART, _STAR_DOT)
+        if any(_comp_matches(n, pattern) for n in homes | set(_STORE_FILES)):
+            return True
+    return False
+
+
 def _reaches_flow_store(word: str) -> bool:
     """`word`, in any spelling, names the store, or is a path or glob that
     resolves inside a home. A glob that cannot be expanded safely refuses."""
@@ -2968,6 +3048,8 @@ def _reaches_flow_store(word: str) -> bool:
             return True
     for form in _canon_forms(word):
         if _names_flow_store(form):
+            return True
+        if ('$' in form or '`' in form) and _unknown_parts_name_store(form):
             return True
         path = _abs(form)
         if path is None:

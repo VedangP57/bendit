@@ -458,8 +458,14 @@ It refuses:
   later relative words are judged from the folders before the cd and after
   it; only the `&&` chain a cd starts is judged from its folder alone. After
   a cd to a folder it cannot know (`cd "$X"`, `cd -`), a relative word is
-  judged by its folder names: one spelled like the home's is refused. A link
-  to the home deeper than a glob's first wildcard is not followed. The keychain item
+  judged by its folder names: one spelled like the home's is refused. A word
+  with a part the command cannot know (a variable it never resolves, a chain
+  past the substitution bound, `$( )` or backticks) is judged by its known
+  pieces: a path component spelled like the home's folder or a store file
+  (`token.key`, `bendit-flow.db` and its `-wal`, `-shm`, `-journal`), in any
+  case and glob-aware, is refused, so `cat "$(find ~ -name '.b*')/token.key"`
+  is. A variable from an earlier call used whole (`cat "$K"`) is not caught. A
+  link to the home deeper than a glob's first wildcard is not followed. The keychain item
   has no access list (an item that trusts only bendit-flow makes
   bendit-flow's own read wait on a macOS prompt), so this rule is what keeps
   an agent from it. The file tools are covered by `block-flow-home` below;

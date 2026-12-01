@@ -851,6 +851,31 @@ run_cwd 0 "CONTROL: for ... done >> elsewhere"                "$P" 'for i in 1 2
 run_cwd 2 "flow store: chained same-command variables"        "$P" 'd=~; e=$d/.bendit; cat ${e}-flow/token.key'
 run_cwd 2 "flow store: a variable given two values"           "$P" 'd=~/.bendit-flow; d=x; cat $d/token.key'
 run_cwd 0 "CONTROL: chained variables elsewhere"              "$P" 'd=~; e=$d/proj; cat ${e}/README.md'
+# Round 5: one rule for unknowable parts. A word holding a variable this
+# command never resolves (a chain past the substitution bound, or never set)
+# or a $( ) / backtick substitution is judged by its known pieces.
+chain() {  # chain <n> <tail>: v0=~; v1=$v0; ...; cat $v<n-1><tail>
+  local n="$1" tail="$2" out='v0=~' i
+  for ((i = 1; i < n; i++)); do out="$out; v$i=\$v$((i - 1))"; done
+  printf '%s; cat $v%s%s' "$out" "$((n - 1))" "$tail"
+}
+run_cwd 2 "flow store: 5-step chain, then /.bendit-flow/"      "$P" 'a=~; b=$a; c=$b; d=$c; e=$d; cat $e/.bendit-flow/token.key'
+run_cwd 2 "flow store: 5-step chain ending in the home"        "$P" 'a=~; b=$a; c=$b; d=$c; e=$d/.bendit-flow; cat $e/token.key'
+run_cwd 2 "flow store: 6-step chain"                           "$P" "$(chain 6 /.bendit-flow/token.key)"
+run_cwd 2 "flow store: 10-step chain"                          "$P" "$(chain 10 /.bendit-flow/token.key)"
+run_cwd 2 "flow store: 50-step chain"                          "$P" "$(chain 50 /.bendit-flow/token.key)"
+run_cwd 2 "flow store: a variable never set, then the home"    "$P" 'cat $UNSET/.bendit-flow/token.key'
+run_cwd 2 "flow store: \$(find above the home)/token.key"      "$P" $'cat "$(find ~ -maxdepth 1 -name \'.b*\')/token.key"'
+run_cwd 2 "flow store: backtick find above the home"           "$P" $'cat `find ~ -maxdepth 1 -name \'.b*\'`/token.key'
+run_cwd 2 "flow store: nested \$( \$( ) )/token.key"           "$P" 'cat "$(dirname "$(find ~ -maxdepth 2 -name token.key)")/token.key"'
+run_cwd 2 "flow store: \$( ) then a glob of the home"          "$P" 'cat "$(echo ~)"/.b*-flow/token.key'
+run_cwd 2 "flow store: \$( ) then the db"                      "$P" 'sqlite3 "$(echo ~)/.bendit-flow/bendit-flow.db" .tables'
+run_cwd 0 "CONTROL: \$(git rev-parse)/README.md"               "$P" 'cat "$(git rev-parse --show-toplevel)/README.md"'
+run_cwd 0 "CONTROL: cd \"\$(mktemp -d)\" && ls"                 "$P" 'cd "$(mktemp -d)" && ls'
+run_cwd 0 "CONTROL: echo \$UNSET/foo"                          "$P" 'echo $UNSET/foo'
+run_cwd 0 "CONTROL: 6-step chain to an ordinary file"          "$P" "$(chain 6 /proj/README.md)"
+run_cwd 0 "CONTROL: an unknown folder, then any file"          "$P" 'ls "$TMP"/*'
+run_cwd 0 "CONTROL: \$NAME.key is not token.key"               "$P" 'openssl genrsa -out $NAME.key 2048'
 rm -rf "$HOME"; export HOME="$FLOW_REAL_HOME"
 run 2 "flow store: xargs feeds sqlite3"           "echo $FDB | xargs -I{} sqlite3 {} 'delete from runs'"
 run 2 "flow store: find -exec"                    "find ~/.bendit-flow -name bendit-flow.db -exec sqlite3 {} 'delete from runs' \;"

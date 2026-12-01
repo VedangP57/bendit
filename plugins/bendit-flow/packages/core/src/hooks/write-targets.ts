@@ -30,8 +30,13 @@ const PATH_METHOD =
 const FIRST_QUOTED = /^\s*(["'])((?:(?!\1).)+)\1/;
 const WRITE_MODE = /^\s*,\s*(?:mode\s*=\s*)?["'][^"']*[wax+]/;
 const HEREDOC = /<<-?\s*(?:'([^']+)'|"([^"]+)"|([A-Za-z_][\w]*))/;
-const REDIRECT_OPERATOR = /^(?:\d+>>?|&>>?|>>?\|?)$/;
-const REDIRECT_ATTACHED = /^(?:\d*|&)>>?\|?(.+)$/;
+// Output: >, >>, >|, N>, {fd}>, &>, &>>; `>&word` is a file unless word is an fd (digits or -).
+const REDIRECT_OPERATOR = /^(?:(?:\d+|\{\w+\})?>[>|]?|&>>?)$/;
+const REDIRECT_ATTACHED = /^(?:(?:\d+|\{\w+\})?>[>|]?|&>>?)(.+)$/;
+// Input: <, <>, N<, {fd}<, N<>; not << (heredoc), <<< (here-string) or <& (fd duplication).
+const READ_OPERATOR = /^(?:\d+|\{\w+\})?<>?$/;
+const READ_ATTACHED = /^(?:\d+|\{\w+\})?<>?([^<&>(].*)$/;
+const FD = /^(?:\d+|-)$/;
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 const HOME_PREFIX = /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/;
 const BENDIT_FLOW_HOME_PREFIX = /^(?:\$BENDIT_FLOW_HOME|\$\{BENDIT_FLOW_HOME\})(?=\/|$)/;
@@ -106,6 +111,9 @@ const splitSegments = (text: string): readonly string[] => {
       current += char;
     } else if (char === "&" && (text.charAt(i - 1) === ">" || text.charAt(i + 1) === ">")) {
       current += char;
+    } else if (char === "|" && text.charAt(i - 1) === ">") {
+      // `>|` is a redirection (clobber), not a pipe.
+      current += char;
     } else if (SEPARATORS.has(char)) {
       segments.push(current);
       current = "";
@@ -115,7 +123,18 @@ const splitSegments = (text: string): readonly string[] => {
   return segments;
 };
 
-const shellWords = (segment: string): readonly string[] | undefined => {
+// A quoted { } , or . is text, not brace syntax (bash brace-expands only bare text): with `coded`,
+// each is swapped for a private character that braceExpand leaves alone and then swaps back.
+export const QUOTED_SPECIAL: Readonly<Record<string, string>> = {
+  "{": "\ue001",
+  "}": "\ue002",
+  ",": "\ue003",
+  ".": "\ue004",
+};
+const quotedChar = (char: string, coded: boolean): string =>
+  coded ? (QUOTED_SPECIAL[char] ?? char) : char;
+
+const shellWords = (segment: string, coded = false): readonly string[] | undefined => {
   const words: string[] = [];
   let current = "";
   let inWord = false;
@@ -124,18 +143,18 @@ const shellWords = (segment: string): readonly string[] | undefined => {
     const char = segment.charAt(i);
     if (quote === "'") {
       if (char === "'") quote = undefined;
-      else current += char;
+      else current += quotedChar(char, coded);
     } else if (quote === '"') {
       if (char === "\\" && (segment.charAt(i + 1) === '"' || segment.charAt(i + 1) === "\\")) {
         current += segment.charAt(i + 1);
         i += 1;
       } else if (char === '"') quote = undefined;
-      else current += char;
+      else current += quotedChar(char, coded);
     } else if (char === "'" || char === '"') {
       quote = char;
       inWord = true;
     } else if (char === "\\") {
-      current += segment.charAt(i + 1);
+      current += quotedChar(segment.charAt(i + 1), coded);
       inWord = true;
       i += 1;
     } else if (/\s/.test(char)) {
@@ -152,27 +171,44 @@ const shellWords = (segment: string): readonly string[] | undefined => {
   return words;
 };
 
-type Split = Readonly<{ argv: readonly string[]; redirects: readonly string[] }>;
+type Split = Readonly<{
+  argv: readonly string[];
+  redirects: readonly string[];
+  reads: readonly string[];
+}>;
 
+// The words, the files written by redirection (redirects) and the files read by it (reads; `<>`
+// counts as read). fd duplications (2>&1, <&3) name no file.
 const splitRedirects = (words: readonly string[]): Split => {
   const argv: string[] = [];
   const redirects: string[] = [];
+  const reads: string[] = [];
   for (let i = 0; i < words.length; i += 1) {
     const word = words[i] ?? "";
-    const attached = REDIRECT_ATTACHED.exec(word);
+    const attached = REDIRECT_ATTACHED.exec(word)?.[1];
+    const dup = /^(?:\d+|\{\w+\})?[<>]&(.*)$/.exec(word);
     if (REDIRECT_OPERATOR.test(word)) {
       const target = words[i + 1];
       if (target !== undefined) redirects.push(target);
       i += 1;
-    } else if (word === "<") {
+    } else if (READ_OPERATOR.test(word)) {
+      const target = words[i + 1];
+      if (target !== undefined) reads.push(target);
       i += 1;
-    } else if (attached?.[1] !== undefined && !attached[1].startsWith("&")) {
-      redirects.push(attached[1]);
-    } else if (!/^\d*>&/.test(word) && !word.startsWith("<")) {
+    } else if (dup !== null) {
+      // `>&file` writes the file; `>& file` takes the next word; `>&2`, `<&3`, `>&-` are fds.
+      const target = dup[1] === "" ? words[i + 1] : dup[1];
+      if (dup[1] === "") i += 1;
+      if (target !== undefined && !FD.test(target) && word.includes(">")) redirects.push(target);
+    } else if (attached !== undefined) {
+      redirects.push(attached);
+    } else if (READ_ATTACHED.test(word)) {
+      reads.push(READ_ATTACHED.exec(word)?.[1] ?? "");
+    } else if (!word.startsWith("<")) {
       argv.push(word);
     }
   }
-  return { argv, redirects };
+  return { argv, redirects, reads };
 };
 
 const dropWrappers = (argv: readonly string[]): readonly string[] => {
@@ -249,15 +285,27 @@ const nestedScript = (name: string, args: readonly string[]): string | undefined
   return flag === -1 ? undefined : args[flag + 1];
 };
 
-type Segment = Readonly<{ name: string; args: readonly string[]; redirects: readonly string[] }>;
+type Segment = Readonly<{
+  name: string;
+  args: readonly string[];
+  redirects: readonly string[];
+  reads: readonly string[];
+  coded: ReadonlyMap<string, string>;
+}>;
 
 // A segment's command name, its arguments and its redirection targets; undefined when it can't be read.
 const parseSegment = (segment: string): Segment | undefined => {
   const words = shellWords(segment);
   if (words === undefined) return undefined;
-  const { argv: raw, redirects } = splitRedirects(words);
+  const { argv: raw, redirects, reads } = splitRedirects(words);
   const [command = "", ...args] = dropWrappers(raw);
-  return { name: basename(command), args, redirects };
+  const codedWords = shellWords(segment, true) ?? [];
+  const coded = new Map<string, string>();
+  for (const [i, word] of words.entries()) {
+    const form = codedWords[i];
+    if (form !== undefined && form !== word && !coded.has(word)) coded.set(word, form);
+  }
+  return { name: basename(command), args, redirects, reads, coded };
 };
 
 // A heredoc feeding an interpreter is its program, so its write calls count.
@@ -311,7 +359,16 @@ export type ShellCommand = Readonly<{
   // its words after the command name, quotes removed; redirection targets are left out
   args: readonly string[];
   redirects: readonly string[];
+  // files its input redirections open: `< f`, `3<f`, `<>f`
+  reads: readonly string[];
+  // a word whose quoted { } , . differ from bare ones, as QUOTED_SPECIAL codes them
+  coded: ReadonlyMap<string, string>;
   cwd: string;
+  // every folder it may run in: a `cd` that fails leaves the shell where it was, and the next
+  // command still runs, so each cd adds its folder to those before it
+  cwds: readonly string[];
+  // a cd went somewhere this cannot know (`cd "$X"`, `cd -`)
+  cwdUnknown: boolean;
   // the bodies of the heredocs the command's own line opens
   bodies: readonly string[];
 }>;
@@ -325,24 +382,42 @@ export const shellCommands = (
 ): readonly ShellCommand[] => {
   const { text: commands, bodies } = splitHeredocs(command);
   let cwd = base.cwd;
+  let cwds: readonly string[] = [base.cwd];
+  let cwdUnknown = false;
   const found: ShellCommand[] = [];
   for (const text of splitSegments(commands)) {
     const segment = parseSegment(text);
     if (segment === undefined) continue;
-    const { name, args, redirects } = segment;
+    const { name, args, redirects, reads, coded } = segment;
     const here = { ...base, cwd };
-    if (name === "cd" && args[0] !== undefined) {
-      cwd = expandPath(args[0], here) ?? cwd;
-      continue;
+    if (name === "cd" || name === "pushd" || name === "popd") {
+      const target = args.find((arg) => arg === "-" || !arg.startsWith("-"));
+      if (name === "popd" || target === "-" || target?.startsWith("+")) cwdUnknown = true;
+      else {
+        const next = cwds.map((from) => expandPath(target ?? "~", { ...base, cwd: from }));
+        if (next.includes(undefined) || /[*?[`]/.test(target ?? "")) cwdUnknown = true;
+        const known = next.filter((path): path is string => path !== undefined);
+        cwds = [...new Set([...cwds, ...known])];
+        cwd = known.at(-1) ?? cwd;
+      }
+      if (reads.length === 0 && redirects.length === 0) continue;
     }
     const script = depth < MAX_NESTING ? nestedScript(name, args) : undefined;
-    if (script !== undefined) found.push(...shellCommands(script, here, depth + 1));
+    if (script !== undefined) {
+      found.push(
+        ...shellCommands(script, here, depth + 1).map((inner) => ({
+          ...inner,
+          cwds: [...new Set([...cwds, ...inner.cwds])],
+          cwdUnknown: cwdUnknown || inner.cwdUnknown,
+        })),
+      );
+    }
     const own = text.includes("<<")
       ? bodies
           .filter((body) => body.opener.includes(text.trim()))
           .map((body) => body.lines.join("\n"))
       : [];
-    found.push({ name, args, redirects, cwd, bodies: own });
+    found.push({ name, args, redirects, reads, coded, cwd, cwds, cwdUnknown, bodies: own });
   }
   return found;
 };

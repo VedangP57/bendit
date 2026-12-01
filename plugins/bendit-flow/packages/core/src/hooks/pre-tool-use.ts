@@ -30,7 +30,7 @@ import {
   recordSessionEvent,
   requireSessionState,
 } from "./common.ts";
-import { braceExpand, globReaches, inAHome, storeReference } from "./store-reference.ts";
+import { braceExpand, GLOB, globReaches, inAHome, storeReference } from "./store-reference.ts";
 import {
   expandPath,
   type PathBase,
@@ -49,8 +49,6 @@ const DATABASE_FILES = [
   "sessions.db-shm",
 ];
 const BASH_ANTIPATTERNS_TIMEOUT_MS = 10_000;
-
-const GLOB = /[*?[]/;
 
 const matchesPath = (target: string, path: string): boolean =>
   GLOB.test(target) ? matchesGlob(path, target) : target === path;
@@ -124,12 +122,7 @@ const realOf = (path: string): string => {
 // a path is in a home by filesystem identity or lowercased path: macOS volumes ignore letter case.
 const homeReached = (path: string, base: PathBase, search: boolean): string | undefined => {
   if (path === "") return "(no path)";
-  let spellings: readonly string[];
-  try {
-    spellings = braceExpand(path);
-  } catch {
-    return path;
-  }
+  const spellings = braceExpand(path);
   const homes = flowHomes(base);
   for (const spelling of spellings) {
     const abs = expandPath(spelling, base);

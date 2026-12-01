@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { basename, dirname, join, matchesGlob } from "node:path";
 import { isInsideDir } from "../workflow/done.ts";
-import { expandPath, type PathBase, shellCommands } from "./write-targets.ts";
+import { expandPath, type PathBase, QUOTED_SPECIAL, shellCommands } from "./write-targets.ts";
 
 // bendit-flow's store is its business alone: bendit-flow.db (every run's record, and users' GitHub
 // tokens), the token key beside it and in the keychain, and the rest of the bendit-flow home. An agent
@@ -42,8 +42,17 @@ const HOME_VARIABLE = /\$\{?BENDIT_FLOW_HOME\b/;
 const HOME_WORD =
   /(?:^|[\s=:"'(`])(?:~[\w.-]*|\$\{?HOME\}?|\/Users\/[^/\s"']+|\/home\/[^/\s"']+|\/root|\/var\/root)\/\.bendit-flow(?:-dev)?(?:\/|$|[\s"')`])/i;
 const RUN_TIME = /[$`*?[]/;
-const GLOB = /[*?[]/;
+// A brace list too big to expand stands for any text, a leading dot included: this wildcard, unlike
+// `*`, may match a dot-name (`{.bendit-flow,a1,...}` can name the home).
+const STAR_DOT = "\ue010";
+export const GLOB = /[*?[\ue010]/;
 const BRACE_LIMIT = 256;
+const SUBSTITUTE_LIMIT = 16;
+const CWD_LIMIT = 32;
+const RANGE = /^(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])$/;
+const UNQUOTED_SPECIAL = new Map(
+  Object.entries(QUOTED_SPECIAL).map(([bare, code]) => [code, bare]),
+);
 const SUBSTITUTION = /\$\(([^()]*)\)|`([^`]*)`/g;
 const ASSIGNMENT =
   /(?:^|[;&|\n(]|\bexport\s+|\s)\s*([A-Za-z_]\w*)=((?:"[^"]*"|'[^']*'|[^\s;&|)])*)/g;
@@ -105,52 +114,139 @@ const ARCHIVERS: ReadonlySet<string> = new Set([
   "7zr",
 ]);
 
-// a{b,c}d is abd and acd; ${...} is a variable. Throws past BRACE_LIMIT words (the caller refuses).
-export const braceExpand = (word: string): readonly string[] => {
+class TooMany extends Error {}
+
+// The `}` closing the `{` at i, and its top-level commas; undefined when it is never closed.
+const braceGroup = (word: string, i: number): { end: number; commas: number[] } | undefined => {
+  let depth = 0;
+  const commas: number[] = [];
+  for (let j = i; j < word.length; j += 1) {
+    if (word[j] === "{") depth += 1;
+    else if (word[j] === "}") {
+      depth -= 1;
+      if (depth === 0) return { end: j, commas };
+    } else if (word[j] === "," && depth === 1) commas.push(j);
+  }
+  return undefined;
+};
+
+const rangeParts = (body: string): readonly string[] | undefined => {
+  const match = RANGE.exec(body);
+  if (match === null) return undefined;
+  const [, a = "", b = ""] = match;
+  const numeric = /^-?\d+$/;
+  if (numeric.test(a) !== numeric.test(b)) return undefined;
+  const [low, high] = numeric.test(a) ? [Number(a), Number(b)] : [a.charCodeAt(0), b.charCodeAt(0)];
+  if (Math.abs(high - low) > BRACE_LIMIT) throw new TooMany();
+  const step = high >= low ? 1 : -1;
+  const out: string[] = [];
+  for (let n = low; n !== high + step; n += step) {
+    out.push(numeric.test(a) ? String(n) : String.fromCharCode(n));
+  }
+  return out;
+};
+
+const braceWords = (word: string): readonly string[] => {
   for (let i = 0; i < word.length; i += 1) {
     if (word[i] !== "{" || word[i - 1] === "$") continue;
-    let depth = 0;
-    const commas: number[] = [];
-    let j = i;
-    for (; j < word.length; j += 1) {
-      if (word[j] === "{") depth += 1;
-      else if (word[j] === "}") {
-        depth -= 1;
-        if (depth === 0) break;
-      } else if (word[j] === "," && depth === 1) commas.push(j);
-    }
-    if (j >= word.length) return [word];
-    if (commas.length === 0) {
+    const group = braceGroup(word, i);
+    if (group === undefined) return [word];
+    const { end: j, commas } = group;
+    const cuts = [i, ...commas, j];
+    const parts =
+      commas.length > 0
+        ? cuts.slice(0, -1).map((cut, k) => word.slice(cut + 1, cuts[k + 1]))
+        : rangeParts(word.slice(i + 1, j));
+    if (parts === undefined) {
       i = j;
       continue;
     }
-    const cuts = [i, ...commas, j];
     const out: string[] = [];
-    for (let k = 0; k + 1 < cuts.length; k += 1) {
-      const part = word.slice((cuts[k] ?? 0) + 1, cuts[k + 1]);
-      out.push(...braceExpand(word.slice(0, i) + part + word.slice(j + 1)));
-      if (out.length > BRACE_LIMIT) throw new Error("brace expansion too long");
+    for (const part of parts) {
+      out.push(...braceWords(word.slice(0, i) + part + word.slice(j + 1)));
+      if (out.length > BRACE_LIMIT) throw new TooMany();
     }
     return out;
   }
   return [word];
 };
 
-// d=... set earlier in this same command, for $d and ${d} later on.
-const assignmentsOf = (command: string): ReadonlyMap<string, string> => {
-  const found = new Map<string, string>();
+// A brace word too big to expand, as one glob: a range becomes `*` (never a dot), a list STAR_DOT,
+// and a group that can hold a `/` ends the glob in `**`. It matches every word the braces stand for.
+const braceStar = (word: string): string => {
+  let out = "";
+  for (let i = 0; i < word.length; i += 1) {
+    const group = word[i] === "{" && word[i - 1] !== "$" ? braceGroup(word, i) : undefined;
+    if (group === undefined) {
+      out += word[i];
+      continue;
+    }
+    const body = word.slice(i + 1, group.end);
+    const expands = group.commas.length > 0 || RANGE.test(body);
+    if (expands && body.includes("/")) {
+      return out.includes("/") ? `${out.slice(0, out.lastIndexOf("/"))}/**` : "**";
+    }
+    out += !expands ? word.slice(i, group.end + 1) : group.commas.length > 0 ? STAR_DOT : "*";
+    i = group.end;
+  }
+  return out;
+};
+
+// a{b,c}d is abd and acd, {1..3} is 1 2 3; ${...} is a variable. `coded` is the word with its
+// quoted { } , . coded (QUOTED_SPECIAL), which are text. Past BRACE_LIMIT words, braceStar's glob.
+export const braceExpand = (word: string, coded = word): readonly string[] => {
+  let words: readonly string[];
+  try {
+    words = braceWords(coded);
+  } catch (error) {
+    if (!(error instanceof TooMany)) throw error;
+    words = [braceStar(coded)];
+  }
+  return coded === word
+    ? words
+    : words.map((one) => [...one].map((char) => UNQUOTED_SPECIAL.get(char) ?? char).join(""));
+};
+
+// d=... set in this same command: each value a name is given (for $d and ${d} later on).
+const assignmentsOf = (command: string): ReadonlyMap<string, readonly string[]> => {
+  const found = new Map<string, string[]>();
   for (const [, name = "", raw = ""] of command.matchAll(ASSIGNMENT)) {
     const value = /^(["']).*\1$/.test(raw) ? raw.slice(1, -1) : raw;
-    if (!value.includes("$(") && !value.includes("`")) found.set(name, value);
+    if (value.includes("$(") || value.includes("`")) continue;
+    const values = found.get(name) ?? [];
+    if (!values.includes(value)) values.push(value);
+    found.set(name, values);
   }
   return found;
 };
 
-const substitute = (word: string, values: ReadonlyMap<string, string>): string =>
-  word.replace(
-    /\$\{(\w+)\}|\$(\w+)/g,
-    (whole, braced, bare) => values.get(braced ?? bare) ?? whole,
-  );
+// The spellings of a word with this command's variables substituted, through chains (e=$d/x).
+const substitute = (
+  word: string,
+  values: ReadonlyMap<string, readonly string[]>,
+): readonly string[] => {
+  let forms: readonly string[] = [word];
+  for (let round = 0; round < 4; round += 1) {
+    const next = new Set<string>();
+    for (const form of forms) {
+      let outs: readonly string[] = [form];
+      const names = new Set(
+        [...form.matchAll(/\$\{(\w+)\}|\$(\w+)/g)].map(([, braced, bare]) => braced ?? bare ?? ""),
+      );
+      for (const name of names) {
+        const options = values.get(name);
+        if (options === undefined) continue;
+        const pattern = new RegExp(`\\$\\{${name}\\}|\\$${name}(?!\\w)`, "g");
+        outs = outs.flatMap((out) => options.map((value) => out.replace(pattern, () => value)));
+      }
+      for (const out of outs) next.add(out);
+    }
+    const settled = [...next].slice(0, SUBSTITUTE_LIMIT);
+    if (settled.length === forms.length && settled.every((form, i) => form === forms[i])) break;
+    forms = settled;
+  }
+  return forms;
+};
 
 const homesOf = (here: PathBase): readonly string[] => [
   here.benditFlowHome,
@@ -166,8 +262,9 @@ export const globReaches = (pattern: string, home: string): boolean => {
     const part = parts[i];
     if (part === undefined) return false;
     if (part === "**") return true;
-    if (name.startsWith(".") && !part.startsWith(".")) return false;
-    if (!matchesGlob(name.toLowerCase(), part.toLowerCase())) return false;
+    if (name.startsWith(".") && !part.startsWith(".") && !part.startsWith(STAR_DOT)) return false;
+    if (!matchesGlob(name.toLowerCase(), part.replaceAll(STAR_DOT, "*").toLowerCase()))
+      return false;
   }
   return true;
 };
@@ -221,34 +318,44 @@ const sqliteFileUnknown = (args: readonly string[]): boolean => {
 type Judge = Readonly<{
   here: PathBase;
   homes: readonly string[];
-  values: ReadonlyMap<string, string>;
+  values: ReadonlyMap<string, readonly string[]>;
+  coded: ReadonlyMap<string, string>;
+  cwdUnknown: boolean;
 }>;
 
+// A relative path one of whose folders is spelled like a home's own name (.bendit-flow in any case,
+// or a glob that can be it): judged so when a cd went somewhere this cannot know.
+const namesAHomeFolder = (word: string, homes: readonly string[]): boolean => {
+  const names = new Set([...homes.map((home) => basename(home).toLowerCase()), ".bendit-flow"]);
+  return word.split("/").some((part) => {
+    if (part === "" || part === "." || part === "..") return false;
+    const lower = part.toLowerCase();
+    return GLOB.test(part)
+      ? [...names].some((name) => globReaches(`/${lower}`, `/${name}`))
+      : names.has(lower);
+  });
+};
+
 // One spelling of a word: brace-expanded and with this command's variables substituted.
-const namesStoreAs = (word: string, { here, homes }: Judge): boolean => {
+const namesStoreAs = (word: string, { here, homes, cwdUnknown }: Judge): boolean => {
   const lower = word.toLowerCase();
   if (NAMES.some((name) => lower.includes(name))) return true;
   if (HOME_VARIABLE.test(word) || HOME_WORD.test(word)) return true;
   if (homes.some((home) => lower.includes(home.toLowerCase()))) return true;
+  if (cwdUnknown && !/^[/~$]/.test(word) && namesAHomeFolder(word, homes)) return true;
   const abs = expandPath(word, here);
   if (abs === undefined) return false;
   return GLOB.test(abs) ? homes.some((home) => globReaches(abs, home)) : inAHome(abs, homes);
 };
 
-// A word names the store or reaches a home in any spelling; a brace too long to expand refuses.
+// A word names the store or reaches a home in any spelling.
 const namesStore = (word: string, judge: Judge): boolean => {
   for (const [, dollar, tick] of word.matchAll(SUBSTITUTION)) {
     const inner = dollar ?? tick ?? "";
     if (inner.split(/\s+/).some((part) => part !== "" && namesStore(part, judge))) return true;
   }
-  let words: readonly string[];
-  try {
-    words = braceExpand(word);
-  } catch {
-    return true;
-  }
-  return words.some(
-    (one) => namesStoreAs(one, judge) || namesStoreAs(substitute(one, judge.values), judge),
+  return braceExpand(word, judge.coded.get(word)).some((one) =>
+    [one, ...substitute(one, judge.values)].some((form) => namesStoreAs(form, judge)),
   );
 };
 
@@ -279,8 +386,8 @@ const hiddenFlag = (arg: string): boolean =>
   arg === "--unrestricted" ||
   (/^-[A-Za-z.]+$/.test(arg) && (arg.includes(".") || (arg.match(/u/g)?.length ?? 0) >= 2));
 
-const resolveIn = (word: string, judge: Judge): string | undefined =>
-  expandPath(substitute(word, judge.values), judge.here);
+const resolveIn = (word: string, judge: Judge): readonly (string | undefined)[] =>
+  substitute(word, judge.values).map((form) => expandPath(form, judge.here));
 
 // A walk, search, copy or archive that takes a whole folder above the home with it.
 const takesHome = (
@@ -289,7 +396,8 @@ const takesHome = (
   command: string,
   judge: Judge,
 ): boolean => {
-  const above = (word: string): boolean => aboveAHome(resolveIn(word, judge), judge.homes);
+  const above = (word: string): boolean =>
+    resolveIn(word, judge).some((path) => aboveAHome(path, judge.homes));
   if (name === "find" || name === "fd" || name === "fdfind") {
     const runs =
       FEEDERS.test(command) ||
@@ -323,23 +431,33 @@ const takesHome = (
 };
 
 // The first command in a shell call that reaches bendit-flow's store, or undefined.
+// Each command is judged from every folder it may run in (ShellCommand.cwds); too many to check
+// refuses.
 export const storeReference = (command: string, base: PathBase): string | undefined => {
   const values = assignmentsOf(command);
-  return shellCommands(command, base).find(({ name, args, redirects, cwd, bodies }) => {
-    const here = { ...base, cwd };
-    const judge: Judge = { here, homes: homesOf(base), values };
-    const cli = CLI.test(basename(name));
-    if (inAHome(cwd, judge.homes)) return !cli;
-    if (redirects.some((word) => namesStore(word, judge))) return true;
-    if (cli) return false;
-    if (SQLITE.has(name) && sqliteFileUnknown(args)) return true;
-    if (showsOnly(name, args, command)) return false;
-    const search = SEARCHERS.has(name) || (name === "git" && operands(args)[0] === "grep");
-    const judged = search
-      ? searchPaths(name === "git" ? args.slice(args.indexOf("grep") + 1) : args)
-      : name === "cat" || name === "tee"
-        ? args
-        : [...args, ...bodies];
-    return judged.some((word) => namesStore(word, judge)) || takesHome(name, args, command, judge);
-  })?.name;
+  const homes = homesOf(base);
+  return shellCommands(command, base).find(
+    ({ name, args, redirects, reads, coded, cwds, cwdUnknown, bodies }) => {
+      const cli = CLI.test(basename(name));
+      if (cwds.length > CWD_LIMIT) return true;
+      if (cwds.some((cwd) => inAHome(cwd, homes))) return !cli;
+      return cwds.some((cwd) => {
+        const judge: Judge = { here: { ...base, cwd }, homes, values, coded, cwdUnknown };
+        // Every redirection opens its file, read or write, on any command or on none (`exec 3<f`).
+        if ([...redirects, ...reads].some((word) => namesStore(word, judge))) return true;
+        if (cli) return false;
+        if (SQLITE.has(name) && sqliteFileUnknown(args)) return true;
+        if (showsOnly(name, args, command)) return false;
+        const search = SEARCHERS.has(name) || (name === "git" && operands(args)[0] === "grep");
+        const judged = search
+          ? searchPaths(name === "git" ? args.slice(args.indexOf("grep") + 1) : args)
+          : name === "cat" || name === "tee"
+            ? args
+            : [...args, ...bodies];
+        return (
+          judged.some((word) => namesStore(word, judge)) || takesHome(name, args, command, judge)
+        );
+      });
+    },
+  )?.name;
 };

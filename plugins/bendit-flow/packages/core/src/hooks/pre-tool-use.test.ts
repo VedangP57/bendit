@@ -179,6 +179,79 @@ describe("recordGuard through runPreToolUse", () => {
     }
   });
 
+  test("round 4: a failed cd, every redirection form (reads included), braces past the cap and chained variables reach the home and are refused; ordinary brace work, quoted braces and the same forms elsewhere are not", async () => {
+    const { deps } = await setUp();
+    const user = process.env.HOME ?? "";
+    const flow = join(user, ".bendit-flow");
+    const proj = join(user, "proj");
+    await mkdir(join(proj, "src"), { recursive: true });
+    await mkdir(flow, { recursive: true });
+    const env = { ...deps.env, BENDIT_FLOW_HOME: flow };
+    const verdictOf = (call: ToolCall, toolName: string) =>
+      runPreToolUse(use(proj, call, { toolName }), recordGuard, { ...deps, env });
+    const big = Array.from({ length: 300 }, (_, i) => `d${i}`).join(",");
+    const refused: readonly (readonly [ToolCall, string])[] = [
+      // a cd that fails leaves the shell where it was
+      [shell("cd /nonexistent; cat ../.bendit-flow/token.key"), "Bash"],
+      [shell("cd /nonexistent || true; cat ../.bendit-flow/token.key"), "Bash"],
+      [shell("cd /tmp/does-not-exist-x; cat ../.b*/token.key"), "Bash"],
+      [shell('cd "$X"; cat .bendit-flow/token.key'), "Bash"],
+      // every redirection opens its file
+      [shell("exec 3<~/.bendit-flow/token.key; cat <&3"), "Bash"],
+      [shell("exec 3< ~/.bendit-flow/token.key"), "Bash"],
+      [shell('exec 3<"$HOME/.bendit-flow/token.key"'), "Bash"],
+      [shell("{ cat; } < ~/.bendit-flow/token.key"), "Bash"],
+      [shell("while read l; do echo $l; done < ~/.bendit-flow/token.key"), "Bash"],
+      [shell("3<~/.bendit-flow/token.key cat <&3"), "Bash"],
+      [shell("exec 5<>~/.bendit-flow/.env"), "Bash"],
+      [shell("exec 4>>~/.bendit-flow/.env; echo AUTO_APPROVE=true >&4"), "Bash"],
+      [shell("exec > ~/.bendit-flow/.env"), "Bash"],
+      [shell("> ~/.bendit-flow/.env"), "Bash"],
+      [shell("(echo AUTO_APPROVE=true) > ~/.bendit-flow/.env"), "Bash"],
+      [shell("if true; then echo AUTO_APPROVE=true; fi > ~/.bendit-flow/.env"), "Bash"],
+      [shell("for i in 1; do echo AUTO_APPROVE=true; done >> ~/.bendit-flow/.env"), "Bash"],
+      [shell("echo x >| ~/.bendit-flow/.env"), "Bash"],
+      [shell("echo x >&~/.bendit-flow/.env"), "Bash"],
+      [shell("exec {fd}>~/.bendit-flow/.env"), "Bash"],
+      // braces past the cap are one wildcard, refused when that reaches the home
+      [shell("cat ~/{.bendit-flow,x}{1..300}/token.key"), "Bash"],
+      [shell("cat ~/{x,.bendit-flow/token.key}{1..300}"), "Bash"],
+      [shell("cat ~/.bendit-flo{w..w}/token.key"), "Bash"],
+      [{ kind: "file-read", paths: [".", `~/{.bendit-flow,${big}}/*`], search: true }, "Glob"],
+      // chained and repeated same-command variables
+      [shell("d=~; e=$d/.bendit; cat $e-flow/token.key"), "Bash"],
+      [shell("d=~/.bendit-flow; d=x; cat $d/token.key"), "Bash"],
+    ];
+    const allowed: readonly (readonly [ToolCall, string])[] = [
+      [shell("cd /nonexistent; cat README.md"), "Bash"],
+      [shell("cd src && cat ../README.md"), "Bash"],
+      [shell('cd "$X" && cat README.md'), "Bash"],
+      [shell("exec 3<README.md; cat <&3"), "Bash"],
+      [shell("{ cat; } < README.md"), "Bash"],
+      [shell("while read l; do echo $l; done < src/list.txt"), "Bash"],
+      [shell("exec > /tmp/log.txt 2>&1"), "Bash"],
+      [shell("(echo hi) > /tmp/out.txt"), "Bash"],
+      [shell("echo x 2>&1 >/tmp/o"), "Bash"],
+      [shell("mkdir -p src/{a..z}/{1..20}"), "Bash"],
+      [shell("touch file{1..300}.txt"), "Bash"],
+      [shell("for i in {1..500}; do echo $i; done"), "Bash"],
+      [shell(`python3 -c "print('{1..300}')"`), "Bash"],
+      [shell('cat ~/".bendit-{flow,x}"/token.key'), "Bash"],
+      [shell("d=~; e=$d/proj; cat $e/README.md"), "Bash"],
+      [{ kind: "file-read", paths: [".", `src/{${big}}/*.ts`], search: true }, "Glob"],
+    ];
+    for (const [call, toolName] of refused) {
+      const verdict = await verdictOf(call, toolName);
+      expect({ call, kind: verdict.kind }).toEqual({ call, kind: "deny" });
+    }
+    for (const [call, toolName] of allowed) {
+      expect({ call, verdict: await verdictOf(call, toolName) }).toEqual({
+        call,
+        verdict: { kind: "allow" },
+      });
+    }
+  });
+
   test("a Write, Edit, Read, Grep or Glob reaching anywhere in the bendit-flow home is refused, the opt-ins' .env and token.key included; files elsewhere and a repo's .bendit-flow are not", async () => {
     const { cwd, home, deps } = await setUp();
     const link = join(await realpath(await mkdtemp(join(tmpdir(), "pre-tool-link-"))), "h");

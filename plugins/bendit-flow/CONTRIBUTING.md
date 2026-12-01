@@ -140,17 +140,8 @@ If your change picks one way over another and later code must follow it, record 
 
 ## Releases
 
-Releases are cut from `main`. In GitHub, go to Actions, pick Release, and run the workflow. Choose the bump: `patch`, `minor`, `major`, or `none` to count up the current release candidate. Tick pre-release for an `-rc.N` version.
+bendit and bendit-flow ship together under one tag, `vX.Y.Z`. The steps are in the repository's own CONTRIBUTING.md (Releasing): bump every version place of both, run `scripts/check-release-consistency.sh` from the repository root until it passes, then push the tag. The tag builds the four binaries and `checksums.txt`, tests them, and attaches them to a draft GitHub release; the owner tests the draft, publishes it, and publishes npm and Homebrew by hand. Publishing the release runs an install smoke test on Linux and macOS.
 
-The workflow bumps every manifest and pins the Codex marketplace to the new tag (Claude installs from bendit's root marketplace). It builds the four binaries, checks the Linux one on a machine without bun, publishes the release, and test-installs it on Linux and macOS.
-
-You can also cut one locally and push it:
-
-```bash
-bun run release:version patch --pre-release   # 0.0.1 -> 0.0.2-rc.1
-bun run release:version --pre-release         # 0.0.2-rc.1 -> 0.0.2-rc.2
-bun run release:version patch                 # 0.0.2-rc.2 -> 0.0.2
-git push origin main --follow-tags
-```
+`bun run release:version X.Y.Z --no-git` writes a version into bendit-flow's manifests and `bun.lock`; it does not touch bendit's, so run the consistency script after it.
 
 The binary and the plugin ship at the same version, and `bendit-flow doctor` refuses to run when they differ. A release always moves both.

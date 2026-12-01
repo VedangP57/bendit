@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { agreedVersion, nextVersion, readVersion, setRef, setVersion } from "./version.ts"
+import { agreedVersion, nextVersion, readVersion, setVersion } from "./version.ts"
 
 describe("SC123: nextVersion", () => {
   test("bumps, takes an explicit version, and counts pre-releases", () => {
@@ -89,20 +89,6 @@ describe("SC123: setVersion", () => {
   })
 })
 
-describe("SC123: setRef", () => {
-  test("repins the marketplace to the new tag and leaves the rest of the file alone", () => {
-    const source = '{\n  "name": "main",\n  "source": {\n    "repo": "a/b",\n    "ref": "v1.31.1"\n  }\n}\n'
-    assert.equal(
-      setRef(source, "v1.32.0-rc.1"),
-      '{\n  "name": "main",\n  "source": {\n    "repo": "a/b",\n    "ref": "v1.32.0-rc.1"\n  }\n}\n',
-    )
-  })
-
-  test("rejects a marketplace that pins nothing", () => {
-    assert.throws(() => setRef('{\n  "source": "./"\n}\n', "v1.32.0"), /ref/)
-  })
-})
-
 const repoDir = fileURLToPath(new URL("..", import.meta.url))
 
 const PACKAGE_MANIFESTS = readdirSync(join(repoDir, "packages"))
@@ -110,8 +96,7 @@ const PACKAGE_MANIFESTS = readdirSync(join(repoDir, "packages"))
   .filter((manifest) => existsSync(join(repoDir, manifest)))
 
 const MANIFESTS = ["package.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ...PACKAGE_MANIFESTS]
-const MARKETPLACES = [".agents/plugins/marketplace.json"]
-const RELEASE_FILES = ["scripts/version.ts", "scripts/check-release-tag.sh", "bun.lock", ...MANIFESTS, ...MARKETPLACES]
+const RELEASE_FILES = ["scripts/version.ts", "bun.lock", ...MANIFESTS]
 
 const copyReleaseFiles = (extra: Readonly<Record<string, string>> = {}): string => {
   const copy = mkdtempSync(join(tmpdir(), "release-"))
@@ -139,11 +124,6 @@ const releaseInCopy = (
   return { copy, read: (file) => readFileSync(join(copy, file), "utf8") }
 }
 
-const checkTag = (copy: string, tag: string): { readonly code: number; readonly stderr: string } => {
-  const result = spawnSync("bash", [join(copy, "scripts/check-release-tag.sh"), tag], { encoding: "utf8" })
-  return { code: result.status ?? 1, stderr: result.stderr }
-}
-
 // The checkout's own version, so these tests keep passing after each real release bumps it.
 const CURRENT_VERSION = readVersion(readFileSync(join(repoDir, "package.json"), "utf8")) ?? "0.0.0"
 
@@ -154,21 +134,13 @@ const EXTRA_PACKAGE = {
 // A release cut on the wrong runtime once silently did nothing. process.execPath is the runtime
 // running this suite, so test:scripts proves the script under Node and test:scripts:bun under Bun.
 describe("the release script, run as a command", () => {
-  test("SC120: a stable release writes its version to every manifest, a new package included, and pins the Codex marketplace", () => {
-    const { copy, read } = releaseInCopy("99.99.99", EXTRA_PACKAGE)
+  test("SC120: a stable release writes its version to every manifest, a new package included", () => {
+    const { read } = releaseInCopy("99.99.99", EXTRA_PACKAGE)
     ;[...MANIFESTS, "packages/extra/package.json"].forEach((manifest) =>
       assert.match(read(manifest), /"version": "99\.99\.99"/, manifest),
     )
     assert.ok(PACKAGE_MANIFESTS.includes("packages/sdk/package.json"))
     assert.ok(PACKAGE_MANIFESTS.includes("packages/server/package.json"))
-    MARKETPLACES.forEach((marketplace) => assert.match(read(marketplace), /"ref": "v99\.99\.99"/, marketplace))
-    assert.equal(checkTag(copy, "v99.99.99").code, 0)
-  })
-
-  test("SC121: a pre-release pins the Codex marketplace to its own rc tag", () => {
-    const { copy, read } = releaseInCopy("99.99.99-rc.1")
-    MARKETPLACES.forEach((marketplace) => assert.match(read(marketplace), /"ref": "v99\.99\.99-rc\.1"/, marketplace))
-    assert.equal(checkTag(copy, "v99.99.99-rc.1").code, 0)
   })
 
   test("SC149: a release writes its version into bun.lock's workspace packages and commits the lock", () => {
@@ -193,19 +165,5 @@ describe("the release script, run as a command", () => {
     assert.match(git("show", "--name-only", "--format=", "HEAD"), /^bun\.lock$/m)
     execFileSync("bun", ["install"], { cwd: copy, stdio: "pipe" })
     assert.equal(readFileSync(join(copy, "bun.lock"), "utf8"), lock)
-  })
-})
-
-describe("check-release-tag.sh", () => {
-  test("SC122: names every manifest and marketplace that disagrees with the tag", () => {
-    const { code, stderr } = checkTag(copyReleaseFiles(), "v99.99.99")
-    assert.equal(code, 1)
-    ;[...MANIFESTS, ...MARKETPLACES].forEach((file) =>
-      assert.match(stderr, new RegExp(`^${file.replaceAll(".", "\\.")} `, "m"), file),
-    )
-  })
-
-  test("SC123: refuses to run without a tag", () => {
-    assert.notEqual(checkTag(copyReleaseFiles(), "").code, 0)
   })
 })

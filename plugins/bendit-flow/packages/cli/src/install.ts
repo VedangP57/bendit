@@ -50,14 +50,20 @@ const ReleasesSchema = z.array(
 );
 type Releases = z.infer<typeof ReleasesSchema>;
 
-// GitHub lists releases newest first, so the first match is the newest.
+// GitHub lists releases newest first, so the first match is the newest. bendit and bendit-flow
+// share one release tag, and a release that ships only bendit carries no bendit-flow build, so a
+// release counts only when it has both this machine's build and the checksums.txt that vouches for it.
 export const pickRelease = (
   releasesJson: unknown,
   asset: string,
   preRelease: boolean,
 ): string | null =>
   ReleasesSchema.parse(releasesJson).find(
-    (r) => !r.draft && (preRelease || !r.prerelease) && r.assets.some((a) => a.name === asset),
+    (r) =>
+      !r.draft &&
+      (preRelease || !r.prerelease) &&
+      r.assets.some((a) => a.name === asset) &&
+      r.assets.some((a) => a.name === "checksums.txt"),
   )?.tag_name ?? null;
 
 // checksums.txt is `shasum -a 256` output: "HASH  NAME" per line.

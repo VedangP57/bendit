@@ -54,20 +54,24 @@ const fakeAgents = (agents: readonly string[]): string => {
   return bin
 }
 
-// A stand-in gh in BIN that logs its arguments and, for `release download`, writes FILES into
-// the -D folder; with FILES null it fails the way gh does for a repo the account cannot see.
-const fakeGh = (bin: string, files: Readonly<Record<string, string>> | null): string => {
-  const store = temp("bendit-flow-gh-release-")
+// A stand-in curl in BIN that logs each URL and, for `-o FILE`, writes the file named by the URL's
+// last part from FILES; with FILES null it fails the way curl -f does on a 404.
+const fakeCurl = (bin: string, files: Readonly<Record<string, string>> | null): string => {
+  const store = temp("bendit-flow-curl-release-")
   Object.entries(files ?? {}).forEach(([name, body]) => writeFileSync(join(store, name), body))
-  const fetch = files === null ? 'echo "HTTP 404: Not Found" >&2; exit 1' : `cp "${store}"/* "$dir"/`
+  const fetch =
+    files === null
+      ? 'echo "curl: (22) The requested URL returned error: 404" >&2; exit 22'
+      : `cp "${store}/$(basename "$url")" "$out"`
   const script = [
     "#!/bin/sh",
-    `echo "$*" >> "${join(bin, "gh.log")}"`,
-    'dir=""; prev=""; for arg in "$@"; do [ "$prev" = "-D" ] && dir="$arg"; prev="$arg"; done',
+    'url=""; out=""; prev=""',
+    'for arg in "$@"; do case "$arg" in http*) url="$arg" ;; esac; [ "$prev" = "-o" ] && out="$arg"; prev="$arg"; done',
+    `echo "$url" >> "${join(bin, "curl.log")}"`,
     fetch,
   ].join("\n")
-  writeFileSync(join(bin, "gh"), `${script}\n`)
-  chmodSync(join(bin, "gh"), 0o755)
+  writeFileSync(join(bin, "curl"), `${script}\n`)
+  chmodSync(join(bin, "curl"), 0o755)
   return bin
 }
 
@@ -176,30 +180,62 @@ describe("install.sh", () => {
     assert.equal(pathLines(home), 1)
   })
 
-  test("with no release URL, downloads through gh, so only an account that can see the private repo installs", async () => {
+  test("a checksum mismatch, or a checksums.txt with no line for the build, leaves the installed binary as it was", async () => {
+    const home = temp("bendit-flow-install-home-")
     const log = join(temp("bendit-flow-install-log-"), "log")
-    const agents = fakeGh(fakeAgents(["claude"]), releaseFiles("0.0.9", log))
-    const ghLog = join(agents, "gh.log")
+    const good = releaseFiles("0.0.1", log)
+    const url = await serve({
+      ...under("/v0.0.1", good),
+      ...under("/bad", releaseFiles("0.0.2", log, "0".repeat(64))),
+      ...under("/unlisted", { ...releaseFiles("0.0.2", log), "checksums.txt": `${"a".repeat(64)}  bendit-flow-other\n` }),
+    })
+    const agents = fakeAgents(["claude"])
+    const binary = join(home, ".bendit-flow/bin/bendit-flow")
+
+    const first = await install(home, `${url}/v0.0.1`, agents)
+    assert.equal(first.code, 0, first.stderr)
+    const before = readFileSync(binary, "utf8")
+
+    const mismatch = await install(home, `${url}/bad`, agents)
+    const unlisted = await install(home, `${url}/unlisted`, agents)
+
+    assert.notEqual(mismatch.code, 0)
+    assert.match(mismatch.stderr, /checksum mismatch/)
+    assert.notEqual(unlisted.code, 0)
+    assert.match(unlisted.stderr, /no line for/)
+    assert.equal(readFileSync(binary, "utf8"), before)
+    assert.equal(spawnSync(binary, ["--version"], { encoding: "utf8" }).stdout.trim(), "0.0.1")
+    assert.deepEqual(readdirSync(join(home, ".bendit-flow/bin")).sort(), ["bendit-flow", "bendit-flow-remote"])
+    assert.deepEqual(logLines(log), ["0.0.1 plugin install"])
+  })
+
+  test("with no release URL, downloads the public release with curl: the named tag, else the newest", async () => {
+    const log = join(temp("bendit-flow-install-log-"), "log")
+    const agents = fakeCurl(fakeAgents(["claude"]), releaseFiles("0.0.9", log))
+    const curlLog = join(agents, "curl.log")
 
     const pinned = await install(temp("bendit-flow-install-home-"), "", agents, { BENDIT_FLOW_VERSION: "v0.0.9" })
     const latest = await install(temp("bendit-flow-install-home-"), "", agents)
 
     assert.equal(pinned.code, 0, pinned.stderr)
     assert.equal(latest.code, 0, latest.stderr)
-    const calls = logLines(ghLog)
-    const download = `-R VedangP57/bendit -p ${ASSET} -p checksums.txt -D `
-    assert.ok(calls[0]?.startsWith(`release download v0.0.9 ${download}`), calls[0])
-    assert.ok(calls[1]?.startsWith(`release download ${download}`), calls[1])
+    const base = "https://github.com/VedangP57/bendit/releases"
+    assert.deepEqual(logLines(curlLog), [
+      `${base}/download/v0.0.9/${ASSET}`,
+      `${base}/download/v0.0.9/checksums.txt`,
+      `${base}/latest/download/${ASSET}`,
+      `${base}/latest/download/checksums.txt`,
+    ])
   })
 
-  test("when gh cannot see the repo, stops, says how to get access, and installs nothing", async () => {
+  test("when the release has no bendit-flow build, stops, says how to pick a release, and installs nothing", async () => {
     const home = temp("bendit-flow-install-home-")
-    const agents = fakeGh(fakeAgents(["claude"]), null)
+    const agents = fakeCurl(fakeAgents(["claude"]), null)
 
     const result = await install(home, "", agents)
 
     assert.notEqual(result.code, 0)
-    assert.match(result.stderr, /gh auth login/)
+    assert.match(result.stderr, /BENDIT_FLOW_VERSION=vX\.Y\.Z/)
     assert.match(result.stderr, /VedangP57\/bendit/)
     assert.deepEqual(readdirSync(home), [])
   })

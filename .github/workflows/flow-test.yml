@@ -1,11 +1,16 @@
-name: Test
+name: Test (bendit-flow)
 
-# DISABLED for now (v0.6.0 Task 2 import): triggers reduced to workflow_dispatch.
-# Tasks 4/7 will enable them after the rename and the split-layout path fixes.
+# bendit-flow's full suite on Linux, the release's gate: flow-release.yml calls it with the tag it
+# releases. Pushes and pull requests run the same suites through ci.yml's flow stage, so this file
+# runs only when called, or by hand.
 on:
   workflow_dispatch:
-  # Kept so flow-release.yml can call it; it never fires on its own.
   workflow_call:
+    inputs:
+      ref:
+        description: "The tag or commit to test"
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -14,13 +19,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: plugins/bendit-flow
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # A hand-pushed tag already exists, so the earliest a mismatch can stop it is here.
-      # A manual release checks its own tag in cut, before pushing it.
-      - name: Check the pushed tag matches the files at it
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        run: bash scripts/check-release-tag.sh "$GITHUB_REF_NAME"
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       # Both runtimes, because the release script is meant to run under either
       # and only CI can catch one of them drifting.

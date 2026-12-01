@@ -525,12 +525,44 @@ repo_note() {
   esac
 }
 
+# offer_flow <plugin-dir> -- bendit-flow, an optional add-on, is offered once: the answer is No
+# unless the person types y, and with no terminal to ask on it is No and one line says how to add
+# it later. Its installer comes from the same fetched release, and installs that release's
+# binary (BENDIT_FLOW_VERSION), so bendit and bendit-flow are one version. A failed bendit-flow
+# install is reported and bendit goes on: bendit does not need bendit-flow.
+offer_flow() {
+  local flow rc q
+  flow="${1%/bendit}/bendit-flow/install.sh"
+  [ -f "$flow" ] || return 0
+  printf -v q '%q' "$flow"
+  if ! have_tty; then
+    say ""
+    say "bendit-flow, an optional add-on, was not installed: there is no terminal to ask on."
+    say "To add it later:  BENDIT_FLOW_VERSION=v$BENDIT_VERSION sh $q"
+    return 0
+  fi
+  say ""
+  say "bendit-flow is an optional add-on: it runs the agent through a workflow, from ticket to"
+  say "pull request, with bendit's guards on. It puts a binary in ~/.bendit-flow/bin."
+  ask "Also install bendit-flow? [y/N] "; rc=$?
+  say ""
+  [ "$rc" = 0 ] || { say "Skipping bendit-flow."; return 0; }
+  # fd 3 is the terminal ask() reads; the bendit-flow installer does not get it.
+  if BENDIT_FLOW_VERSION="v$BENDIT_VERSION" sh "$flow" < /dev/null 3<&-; then
+    return 0
+  fi
+  say "bendit-flow did not install (the reason is above). bendit itself is not affected;"
+  say "to try again later:  BENDIT_FLOW_VERSION=v$BENDIT_VERSION sh $q"
+  return 0
+}
+
 ready() {
   local plugin
   say ""
   repo_note
   say "This machine is ready. Fetching bendit..."
   plugin="$(fetch_kit)" || exit 1
+  offer_flow "$plugin"
   hand_over "$plugin"
 }
 

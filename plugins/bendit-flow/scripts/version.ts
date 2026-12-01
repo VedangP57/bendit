@@ -21,12 +21,11 @@ const manifests = (root: string): readonly string[] => [
 ]
 
 /**
- * `bendit-flow plugin install` adds a marketplace at the binary's own tag, so at tag vX the Codex one
- * must pin vX, pre-releases included. Claude installs from bendit's root marketplace, whose
- * relative source follows whatever tag it was added at, so there is nothing of Claude's to pin.
+ * Nothing pins a marketplace: Claude installs bendit-flow from bendit's root marketplace, and Codex
+ * from the repo's root .agents/plugins/marketplace.json, whose local source follows the tag
+ * `bendit-flow plugin install` adds it at. bendit and bendit-flow share one release tag, so the
+ * repo's scripts/check-release-consistency.sh checks every version place of both before a tag.
  */
-const MARKETPLACES = [".agents/plugins/marketplace.json"]
-
 /**
  * bun.lock repeats each workspace package's version. `bun install --frozen-lockfile` tolerates a
  * stale one, but the next plain `bun install` rewrites the lock and dirties the tree.
@@ -92,13 +91,6 @@ export const setVersion = (source: string, version: string): string => {
   return inserted
 }
 
-const REF_FIELD = /("ref":\s*")[^"]*(")/
-
-export const setRef = (source: string, tag: string): string => {
-  if (!REF_FIELD.test(source)) throw new Error('marketplace has no "ref" to pin')
-  return source.replace(REF_FIELD, `$1${tag}$2`)
-}
-
 const repoRoot = fileURLToPath(new URL("..", import.meta.url))
 
 const git = (...args: string[]): string =>
@@ -139,12 +131,11 @@ const main = (): void => {
   }
   const files = manifests(repoRoot)
   files.forEach((manifest) => rewrite(manifest, (source) => setVersion(source, version)))
-  MARKETPLACES.forEach((marketplace) => rewrite(marketplace, (source) => setRef(source, `v${version}`)))
   rewrite(LOCKFILE, (source) => setLockVersions(source, version))
-  console.log(`version ${version} written to ${files.length} manifests and pinned in ${MARKETPLACES.join(", ")}`)
+  console.log(`version ${version} written to ${files.length} manifests`)
   if (!commit) return
 
-  git("add", ...files, ...MARKETPLACES, LOCKFILE)
+  git("add", ...files, LOCKFILE)
   git("commit", "-m", `chore(release): v${version}`)
   git("tag", "-a", `v${version}`, "-m", `v${version}`)
   console.log(

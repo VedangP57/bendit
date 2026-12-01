@@ -44,6 +44,16 @@ chk "a flow-*.yml workflow is checked" "$(run)" 1
 rm "$R/.github/workflows/flow-x.yml"
 chk "...and another workflow is not" "$(run)" 0
 
+for f in .agents/plugins/marketplace.json packages/flow-npm/bendit-flow/package.json packages/homebrew/render-flow.sh \
+         scripts/check-release-consistency.sh; do
+  mkdir -p "$R/$(dirname "$f")"; printf '%s\n' "$w1" > "$R/$f"
+  chk "the shipping file $f is checked" "$(run)" 1
+  rm "$R/$f"
+done
+mkdir -p "$R/packages/homebrew"; printf '%s\n' "$w1" > "$R/packages/homebrew/bendit.rb.tmpl"
+chk "...and bendit's own formula is not" "$(run)" 0
+rm "$R/packages/homebrew/bendit.rb.tmpl"
+
 printf 'one\ntwo %sstra\n' "$w1" > "$R/plugins/bendit-flow/b.md"; git -C "$R" add -A
 case "$(bash "$C" 2>/dev/null)" in
   *"plugins/bendit-flow/b.md:2: two ${w1}stra"*) chk "a hit is printed as file:line: text" ok ok ;;

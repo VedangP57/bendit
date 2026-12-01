@@ -55,24 +55,22 @@ bendit-flow runs on macOS and Linux, arm64 and x64. The `bendit-flow` binary has
 
 ### 1. Install the binary and the plugin
 
-Log in to GitHub with an account that can see `VedangP57/bendit`, let git use that login too (the plugin install clones the repo), then run the installer:
+bendit-flow is an add-on to bendit and needs it. bendit's own installer (`npx bendit`, or its `curl | bash` line) asks whether to add bendit-flow too; the answer is No unless you type `y`. To install bendit-flow on its own, run its installer from the release you want:
 
 ```bash
-gh auth login
-gh auth setup-git
-gh api repos/VedangP57/bendit/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/vX.Y.Z/plugins/bendit-flow/install.sh | sh
 ```
 
-The installer downloads the `bendit-flow` binary for your OS and CPU, checks it against the release's `checksums.txt`, puts it in `~/.bendit-flow/bin`, adds that folder to `PATH` in `~/.zshrc`, `~/.bashrc` or `~/.profile` (whichever matches your shell), and installs the bendit-flow plugin into every agent it finds (`claude`, `codex`).
+The installer downloads the `bendit-flow` binary for your OS and CPU from the public release, checks it against the release's `checksums.txt` (a mismatch installs nothing and leaves any installed binary as it was), puts it in `~/.bendit-flow/bin`, adds that folder to `PATH` in `~/.zshrc`, `~/.bashrc` or `~/.profile` (whichever matches your shell), and installs the bendit-flow plugin into every agent it finds (`claude`, `codex`). The plugin comes from bendit's marketplace, which bendit itself installs from: bendit-flow adds it when it is missing and never removes it.
 
 Options, set as environment variables before the command:
 
-- `BENDIT_FLOW_VERSION=v0.0.2-rc.1` installs one exact release instead of the newest.
+- `BENDIT_FLOW_VERSION=vX.Y.Z` installs one exact release instead of the newest.
 - `BENDIT_FLOW_AGENTS=claude` limits the plugin install to one agent.
 
 #### Or with Homebrew or npm
 
-Both install only the binary. The plugin install still clones `VedangP57/bendit`, so the `gh auth` steps above still apply.
+Both install only the binary; then install the plugin:
 
 ```bash
 brew install VedangP57/tap/bendit-flow      # or: npm i -g bendit-flow

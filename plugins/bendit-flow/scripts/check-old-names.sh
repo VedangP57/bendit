@@ -2,8 +2,10 @@
 # Fails when a tracked bendit-flow file still names one of the old project names.
 # The names are assembled at run time from pieces, so no file in the repo spells them.
 #
-# Looks at: every tracked file under plugins/bendit-flow/ and .github/workflows/flow-*.yml,
-#           except this script and its self-test.
+# Looks at: every tracked file under plugins/bendit-flow/ and .github/workflows/flow-*.yml, and
+#           the files that ship bendit-flow from outside it (the Codex marketplace, the npm and
+#           Homebrew packaging, the release-consistency check and its test), except this script
+#           and its self-test.
 # Matches:  the old project name in any case as a word or as the start of any identifier
 #           (plain, /name, name.db, NAME_HOME, name_session, name-dev, nameHome, the interim
 #           name), and camel inside one (createNameClient). Not mid-word in another case, so
@@ -29,7 +31,9 @@ while IFS= read -r -d '' f; do
   # This file and its self-test are the checker; they hold no literal name anyway.
   case "$f" in plugins/bendit-flow/scripts/check-old-names.sh | plugins/bendit-flow/scripts/check-old-names.test.sh) continue ;; esac
   [ -f "$f" ] && [ ! -L "$f" ] && files+=("$f")
-done < <(git ls-files -z -- plugins/bendit-flow '.github/workflows/flow-*.yml')
+done < <(git ls-files -z -- plugins/bendit-flow '.github/workflows/flow-*.yml' \
+  .agents packages/flow-npm 'packages/homebrew/*flow*' scripts/check-release-consistency.sh \
+  plugins/bendit/scripts/release-consistency.test.sh)
 
 if [ "${#files[@]}" -eq 0 ]; then
   echo "check-old-names: no tracked bendit-flow file found, so NOTHING was checked" >&2

@@ -4,7 +4,7 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, statSync, writ
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { PLATFORMS, writeNpmPackages } from "./npm-packages.ts"
+import { PLATFORMS, TEMPLATES, writeNpmPackages } from "./npm-packages.ts"
 
 const temp = (prefix: string): string => mkdtempSync(join(tmpdir(), prefix))
 
@@ -56,6 +56,27 @@ describe("writeNpmPackages", () => {
     }
   })
 
+  test("the templates in packages/flow-npm leave the version to the release, and each platform's os and cpu match its name", () => {
+    for (const platform of PLATFORMS) {
+      const [os, cpu] = platform.split("-")
+      const manifest = readJson(join(TEMPLATES, `bendit-flow-${platform}`, "package.json"))
+      assert.equal(manifest.version, "@@VERSION@@", platform)
+      assert.deepEqual([manifest.os, manifest.cpu], [[os], [cpu]], platform)
+      assert.equal(manifest.license, "MIT", platform)
+    }
+    const main = readJson(join(TEMPLATES, "bendit-flow", "package.json"))
+    assert.equal(main.version, "@@VERSION@@")
+    assert.deepEqual(main.optionalDependencies, Object.fromEntries(PLATFORMS.map((p) => [`bendit-flow-${p}`, "@@VERSION@@"])))
+  })
+
+  test("leaves no @@VERSION@@ in any package it writes", () => {
+    const out = temp("bendit-flow-npm-")
+    writeNpmPackages(fakeDist(), "1.2.3", out)
+    for (const name of [...PLATFORMS.map((p) => `bendit-flow-${p}`), "bendit-flow"]) {
+      assert.equal(readFileSync(join(out, name, "package.json"), "utf8").includes("@@"), false, name)
+    }
+  })
+
   test("fails when a platform binary is missing, before writing anything", () => {
     const dist = temp("bendit-flow-dist-")
     const out = join(temp("bendit-flow-npm-"), "packages")
@@ -84,6 +105,19 @@ describe("the launcher", () => {
   test("runs this platform's binary with the same arguments", () => {
     const result = installed("0")
     assert.equal(result.stdout, `${process.platform}-${process.arch} run --flag\n`)
+    assert.equal(result.status, 0)
+  })
+
+  test("picks this platform's package when every platform's package is installed beside it", () => {
+    const out = temp("bendit-flow-npm-")
+    writeNpmPackages(fakeDist(), "1.2.3", out)
+    const scope = join(temp("bendit-flow-prefix-"), "node_modules")
+    mkdirSync(scope, { recursive: true })
+    for (const name of [...PLATFORMS.map((p) => `bendit-flow-${p}`), "bendit-flow"]) {
+      cpSync(join(out, name), join(scope, name), { recursive: true })
+    }
+    const result = spawnSync("node", [join(scope, "bendit-flow", "bin", "bendit-flow.js"), "--version"], { encoding: "utf8" })
+    assert.equal(result.stdout, `${process.platform}-${process.arch} --version\n`)
     assert.equal(result.status, 0)
   })
 

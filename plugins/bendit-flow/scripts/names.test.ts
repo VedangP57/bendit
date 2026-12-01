@@ -34,11 +34,15 @@ describe("plugin and marketplace names", () => {
       ? bendit.plugins.find((plugin) => plugin?.name === "bendit-flow")
       : undefined
     assert.equal(entry?.source, "./plugins/bendit-flow")
-    const codex = readJson(".agents/plugins/marketplace.json")
+    // Codex reads a marketplace at the root of the repo it adds, so bendit-flow's sits at bendit's
+    // root, and its local source points at this plugin, at the tag the marketplace was added at.
+    assert.equal(existsSync(join(ROOT, ".agents/plugins/marketplace.json")), false)
+    const codex = readJson("../../.agents/plugins/marketplace.json")
     assert.equal(codex.name, "bendit")
     assert.deepEqual(pluginNames(codex), ["bendit-flow"])
-    const checkScript = readFileSync(join(ROOT, "scripts/check-release-tag.sh"), "utf8")
-    assert.match(checkScript, /select\(\.name == "bendit-flow"\) \| \.source\.ref/)
+    const source = (codex.plugins as { source?: { source?: string; path?: string } }[])[0]?.source
+    assert.deepEqual(source, { source: "local", path: "./plugins/bendit-flow" })
+    assert.equal(readJson(join("../..", source?.path ?? "", ".codex-plugin/plugin.json")).name, "bendit-flow")
   })
 })
 

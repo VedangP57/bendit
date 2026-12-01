@@ -50,13 +50,17 @@ When you report what you verified, use the evidence rungs:
 
 ## Releasing
 
-1. Bump the version in all five places, to the same value (the Homebrew template
-   has no version of its own; step 7 passes it in, and the suite renders it and
+1. bendit and bendit-flow ship under ONE tag, `vX.Y.Z`, so every version place
+   of both takes the same value. bendit's five (the Homebrew templates have no
+   version of their own; step 7 passes it in, and the suite renders it and
    compares it with `BENDIT_VERSION`): `BENDIT_VERSION` in
    `install.sh`, `version` in `plugins/bendit/.claude-plugin/plugin.json` and
    `plugins/bendit-web/.claude-plugin/plugin.json`, `packages/npm/package.json`
    and `packages/pypi/pyproject.toml` (`scripts/packages.test.sh` fails if they
-   differ).
+   differ). bendit-flow's: `cd plugins/bendit-flow && bun run release:version
+   X.Y.Z --no-git` (every manifest and `bun.lock`). Then
+   `bash scripts/check-release-consistency.sh` must end `0 disagree`: it lists
+   every place of both, so one the bump missed is named.
 2. Run `packages/sync.sh` (copies `install.sh` into both wrappers) and commit.
 3. `bash .github/workflows/ci.sh` must end `CI passed: ...`.
 4. On your own machine, signed in to Claude Code as usual (no API key):
@@ -79,19 +83,40 @@ When you report what you verified, use the evidence rungs:
    only by re-deriving it from a new committed results folder.
 5. Tag `vX.Y.Z`, then push main and the tag together:
    `git push --atomic origin main vX.Y.Z`. The installer on main fetches that
-   tag, so neither may land without the other.
+   tag, so neither may land without the other. The tag starts
+   `.github/workflows/flow-release.yml`: it checks the versions against the tag,
+   tests bendit-flow, builds `bendit-flow-{darwin,linux}-{arm64,x64}` and
+   `checksums.txt`, and attaches them to a **draft** GitHub release. CI never
+   publishes the release, npm or Homebrew.
 6. Publish, **only after the repo is public**, by the owner, from their own
-   accounts: `npm publish` in `packages/npm`. For PyPI, in `packages/pypi`:
-   `python3 -m pip install build twine`, then `rm -rf dist`,
-   `python3 -m build`, check the wheel holds the installer
-   (`unzip -l dist/*.whl | grep bendit/install.sh`), and `twine upload dist/*`.
-7. Homebrew, after the tag is pushed (the formula needs the tag tarball). The
-   template is `packages/homebrew/bendit.rb.tmpl`; it takes the version and the
-   tarball's sha256, never a copy of `install.sh`:
+   accounts:
+   - The GitHub release: download your machine's binary and `checksums.txt`
+     from the draft, `shasum -a 256 -c --ignore-missing checksums.txt`, run the
+     binary with `--version`, then publish the draft. Publishing runs the
+     release workflow's install smoke on Linux and both macOS CPUs.
+   - npm, bendit: `npm publish` in `packages/npm`.
+   - npm, bendit-flow: download the `npm-packages` artifact of the release
+     run (one `.tgz` per package, laid out from `packages/flow-npm`), then
+     publish the four platform packages first and the launcher last, so it
+     never lands with a dependency npm cannot find:
+     `for p in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do npm publish bendit-flow-$p-X.Y.Z.tgz --access public; done && npm publish bendit-flow-X.Y.Z.tgz --access public`
+     (an `-rc.N` version adds `--tag next` to each).
+   - PyPI, in `packages/pypi`:
+     `python3 -m pip install build twine`, then `rm -rf dist`,
+     `python3 -m build`, check the wheel holds the installer
+     (`unzip -l dist/*.whl | grep bendit/install.sh`), and `twine upload dist/*`.
+7. Homebrew, after the release is published (the formulas need the tag
+   tarball and the release's binaries). Push both to `VedangP57/homebrew-tap`.
+   bendit: the template is `packages/homebrew/bendit.rb.tmpl`; it takes the
+   version and the tarball's sha256, never a copy of `install.sh`:
    `curl -fsSL https://github.com/VedangP57/bendit/archive/refs/tags/vX.Y.Z.tar.gz | shasum -a 256`,
    then `bash packages/homebrew/render.sh X.Y.Z <sha256> > bendit.rb`, push it
-   to `VedangP57/homebrew-tap` as `Formula/bendit.rb`, and verify with
+   as `Formula/bendit.rb`, and verify with
    `brew install vedangp57/tap/bendit && bendit --version`.
+   bendit-flow: `curl -fsSLO https://github.com/VedangP57/bendit/releases/download/vX.Y.Z/checksums.txt`,
+   then `bash packages/homebrew/render-flow.sh X.Y.Z checksums.txt > bendit-flow.rb`,
+   push it as `Formula/bendit-flow.rb`, and verify with
+   `brew install vedangp57/tap/bendit-flow && bendit-flow --version`.
 
 ## Reporting bugs and ideas
 

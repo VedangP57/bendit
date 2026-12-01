@@ -529,6 +529,85 @@ This machine is ready. Fetching bendit...
 There is no terminal to open Claude on. To finish, run this in your project:
   claude --plugin-dir <tmp>/f5/h\ ome/.cache/bendit/v0.5.4/plugins/bendit "/bendit:adopt"
 
+=== bendit-flow offer, answer n
+exit 0
+--- stdout
+  item     found     needed  why
+✓ claude   2.1.328   any     runs the agent bendit plugs into
+✓ git      found     any     reads and records your changes
+✓ python3  3.12.1    3.9+    runs bendit's guards
+
+This machine is ready. Fetching bendit...
+
+bendit-flow is an optional add-on: it runs the agent through a workflow, from ticket to
+pull request, with bendit's guards on. It puts a binary in ~/.bendit-flow/bin.
+Also install bendit-flow? [y/N] 
+Skipping bendit-flow.
+
+=== bendit-flow offer, no answer
+exit 0
+--- stdout
+  item     found     needed  why
+✓ claude   2.1.328   any     runs the agent bendit plugs into
+✓ git      found     any     reads and records your changes
+✓ python3  3.12.1    3.9+    runs bendit's guards
+
+This machine is ready. Fetching bendit...
+
+bendit-flow is an optional add-on: it runs the agent through a workflow, from ticket to
+pull request, with bendit's guards on. It puts a binary in ~/.bendit-flow/bin.
+Also install bendit-flow? [y/N] 
+Skipping bendit-flow.
+
+=== bendit-flow offer, answer yes
+exit 0
+--- stdout
+  item     found     needed  why
+✓ claude   2.1.328   any     runs the agent bendit plugs into
+✓ git      found     any     reads and records your changes
+✓ python3  3.12.1    3.9+    runs bendit's guards
+
+This machine is ready. Fetching bendit...
+
+bendit-flow is an optional add-on: it runs the agent through a workflow, from ticket to
+pull request, with bendit's guards on. It puts a binary in ~/.bendit-flow/bin.
+Also install bendit-flow? [y/N] 
+flow stub: installed
+
+=== bendit-flow offer, yes, its install fails
+exit 0
+--- stderr
+flow stub: download failed
+--- stdout
+  item     found     needed  why
+✓ claude   2.1.328   any     runs the agent bendit plugs into
+✓ git      found     any     reads and records your changes
+✓ python3  3.12.1    3.9+    runs bendit's guards
+
+This machine is ready. Fetching bendit...
+
+bendit-flow is an optional add-on: it runs the agent through a workflow, from ticket to
+pull request, with bendit's guards on. It puts a binary in ~/.bendit-flow/bin.
+Also install bendit-flow? [y/N] 
+bendit-flow did not install (the reason is above). bendit itself is not affected;
+to try again later:  BENDIT_FLOW_VERSION=v0.5.4 sh <tmp>/g4/home/.cache/bendit/v0.5.4/plugins/bendit-flow/install.sh
+
+=== bendit-flow offer, no terminal
+exit 0
+--- stdout
+  item     found     needed  why
+✓ claude   2.1.328   any     runs the agent bendit plugs into
+✓ git      found     any     reads and records your changes
+✓ python3  3.12.1    3.9+    runs bendit's guards
+
+This machine is ready. Fetching bendit...
+
+bendit-flow, an optional add-on, was not installed: there is no terminal to ask on.
+To add it later:  BENDIT_FLOW_VERSION=v0.5.4 sh <tmp>/g5/home/.cache/bendit/v0.5.4/plugins/bendit-flow/install.sh
+
+There is no terminal to open Claude on. To finish, run this in your project:
+  claude --plugin-dir <tmp>/g5/home/.cache/bendit/v0.5.4/plugins/bendit "/bendit:adopt"
+
 === linux, git missing, apt-get
 exit 1
 --- stdout

@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { VERSION } from "@bendit-flow/sdk/internal";
 import {
   assetName,
   checksumFor,
@@ -55,6 +56,7 @@ const ALL = [
   "bendit-flow-darwin-x64",
   "bendit-flow-linux-x64",
   "bendit-flow-linux-arm64",
+  "checksums.txt",
 ];
 
 describe("release lookup", () => {
@@ -72,6 +74,17 @@ describe("release lookup", () => {
     expect(pickRelease(releases, "bendit-flow-linux-arm64", false)).toBe("v0.0.1");
     expect(pickRelease(releases, "bendit-flow-darwin-arm64", true)).toBe("v0.0.3-rc.1");
     expect(pickRelease(releases, "bendit-flow-sunos-sparc", true)).toBeNull();
+  });
+
+  test("skips a newer release that ships only bendit, or a build with no checksums.txt to check it by", () => {
+    const releases = [
+      release("v0.7.1", []),
+      release("v0.7.0", ["bendit-flow-darwin-arm64"]),
+      release("v0.6.1", ["checksums.txt"]),
+      release("v0.6.0", ALL),
+    ];
+    expect(pickRelease(releases, "bendit-flow-darwin-arm64", false)).toBe("v0.6.0");
+    expect(pickRelease(releases.slice(0, 3), "bendit-flow-darwin-arm64", true)).toBeNull();
   });
 
   test("SC135: finds bendit-flow-linux-x64's hash by whole name, not bendit-flow-linux-x64-baseline's", () => {
@@ -507,13 +520,16 @@ describe("installAll", () => {
   });
 });
 
-// A codex stub whose plugin list and marketplace list answers parse, logging every call.
+// A codex stub whose plugin list and marketplace list answers parse, logging every call. Once
+// `plugin add` has run, its list shows bendit-flow at this binary's VERSION, as Codex's would.
 const codexStub = (log: string): string =>
   [
     "#!/bin/sh",
     `echo "codex $*" >> "${log}"`,
-    `[ "$*" = "plugin list --json" ] && echo '{"installed":[]}'`,
+    `added='{"installed":[{"name":"bendit-flow","marketplaceName":"bendit","version":"${VERSION}","enabled":true}]}'`,
+    `[ "$*" = "plugin list --json" ] && { if [ -f "${log}.added" ]; then echo "$added"; else echo '{"installed":[]}'; fi; }`,
     `[ "$*" = "plugin marketplace list --json" ] && echo '{"marketplaces":[]}'`,
+    `[ "$1 $2" = "plugin add" ] && : > "${log}.added"`,
     "exit 0",
   ].join("\n");
 

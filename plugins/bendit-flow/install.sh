@@ -1,8 +1,11 @@
 #!/bin/sh
 # Installs or upgrades bendit-flow: the binary for this machine, then the agent plugin at its version.
-#   gh api repos/VedangP57/bendit/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
-# The repo is private: it needs gh, logged in with an account that can see it.
-# BENDIT_FLOW_VERSION=vX.Y.Z picks a release; BENDIT_FLOW_AGENTS="claude" limits the plugin install.
+#   curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/vX.Y.Z/plugins/bendit-flow/install.sh | sh
+# bendit-flow is an add-on to bendit and needs it: bendit's own installer offers to run this one.
+# BENDIT_FLOW_VERSION=vX.Y.Z picks a release (bendit's installer passes its own); with none, the
+# newest release. BENDIT_FLOW_AGENTS="claude" limits the plugin install.
+# The binary is checked against the release's checksums.txt before it replaces anything: a
+# mismatch, or a checksums.txt with no line for it, installs nothing and leaves the old binary.
 set -eu
 
 REPO="VedangP57/bendit"
@@ -25,22 +28,25 @@ asset_name() {
   printf 'bendit-flow-%s-%s' "$os" "$arch"
 }
 
-NO_ACCESS="bendit-flow is private: install the GitHub CLI and run gh auth login with an account that can see $REPO"
-
-# Puts the asset and checksums.txt in $2. The repo is private, so gh downloads with the user's
-# GitHub access; BENDIT_FLOW_RELEASE_URL is a plain server, for tests.
-download_release() {
-  if [ -n "${BENDIT_FLOW_RELEASE_URL:-}" ]; then
-    curl -fsSL "$BENDIT_FLOW_RELEASE_URL/$1" -o "$2/$1" || die "could not download $1 from $BENDIT_FLOW_RELEASE_URL"
-    curl -fsSL "$BENDIT_FLOW_RELEASE_URL/checksums.txt" -o "$2/checksums.txt" || die "could not download checksums.txt from $BENDIT_FLOW_RELEASE_URL"
-    return 0
+# Where the release's files are. BENDIT_FLOW_RELEASE_URL is a plain server, for tests.
+release_url() {
+  if [ -n "${BENDIT_FLOW_RELEASE_URL:-}" ]; then printf '%s' "$BENDIT_FLOW_RELEASE_URL"; return 0; fi
+  if [ -n "${BENDIT_FLOW_VERSION:-}" ]; then
+    printf 'https://github.com/%s/releases/download/%s' "$REPO" "$BENDIT_FLOW_VERSION"
+  else
+    printf 'https://github.com/%s/releases/latest/download' "$REPO"
   fi
-  # BENDIT_FLOW_GH_BIN, when set, names the gh to run (tests point it at a fake).
-  gh="${BENDIT_FLOW_GH_BIN:-gh}"
-  command -v "$gh" >/dev/null 2>&1 || die "$NO_ACCESS"
-  # shellcheck disable=SC2086 # an empty BENDIT_FLOW_VERSION must vanish, so gh takes the latest release
-  "$gh" release download ${BENDIT_FLOW_VERSION:-} -R "$REPO" -p "$1" -p checksums.txt -D "$2" ||
-    die "could not download $1 from $REPO. $NO_ACCESS"
+}
+
+# Puts the asset and checksums.txt in $2. bendit and bendit-flow share one release tag, and a
+# release that ships only bendit has no bendit-flow build, so a failed download names the way out.
+download_release() {
+  url=$(release_url)
+  command -v curl >/dev/null 2>&1 || die "bendit-flow install needs curl"
+  for file in "$1" checksums.txt; do
+    curl -fsSL "$url/$file" -o "$2/$file" ||
+      die "could not download $file from $url; if that release ships only bendit, pick one with BENDIT_FLOW_VERSION=vX.Y.Z. Nothing installed"
+  done
 }
 
 sha256_of() {
@@ -49,18 +55,25 @@ sha256_of() {
   fi
 }
 
+# Verify, then swap: the download is checked in a temp folder, copied beside the old binary under
+# a temp name, and renamed over it. A rename within one folder is atomic, so bendit-flow is always
+# either the old binary or the new one, never half of one.
 install_binary() {
   asset=$(asset_name)
   tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
+  next=""
+  trap 'rm -rf "$tmp"; [ -z "$next" ] || rm -f "$next"' EXIT
   download_release "$asset" "$tmp"
   # awk, not grep: it matches the asset name as a whole field.
   want=$(awk -v a="$asset" '$2 == a { print $1 }' "$tmp/checksums.txt")
   [ -n "$want" ] || die "checksums.txt has no line for $asset; nothing installed"
   [ "$(sha256_of "$tmp/$asset")" = "$want" ] || die "checksum mismatch for $asset; nothing installed"
-  chmod 755 "$tmp/$asset"
   mkdir -p "$BIN_DIR"
-  mv "$tmp/$asset" "$BIN_DIR/bendit-flow"
+  next="$BIN_DIR/.bendit-flow.new.$$"
+  cp "$tmp/$asset" "$next"
+  chmod 755 "$next"
+  mv -f "$next" "$BIN_DIR/bendit-flow"
+  next=""
   say "Installed $BIN_DIR/bendit-flow"
 }
 

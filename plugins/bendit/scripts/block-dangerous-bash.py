@@ -21,11 +21,14 @@ Bugs earlier versions of guards like this one had, each now pinned by a test:
 """
 import bisect
 import fnmatch
+import glob
+import itertools
 import io
 import json
 import os
 import re
 import shlex
+import signal
 import sys
 import unicodedata
 
@@ -2452,9 +2455,24 @@ def writes_trust_file(command: str, simples) -> bool:
 # .bendit-flow/<run>/ folder (not under a home), and a command that only shows
 # text -- echo, printf, git commit/tag/log/show/diff -- unless a redirection
 # or a pipe into a shell or interpreter makes it more.
+# Each word is judged CANONICALISED: quotes gone, $'..' escapes (\xNN, octal,
+# \uNNNN) decoded, ~, $HOME, ${HOME} and $BENDIT_FLOW_HOME expanded; a word
+# with a glob character is matched against the home (component by component,
+# so ~/.b*-flow is the home even when it does not exist here) and expanded on
+# disk (bounded: 200 matches, 2 seconds; an error refuses), and a plain path
+# is resolved through symlinks. find/fd rooted ABOVE the home with an action
+# (-exec, -ok, -delete, -fprint, fd -x) are refused unless the home is
+# pruned, and so is grep -r/rg/ag above it; cp, mv, ln, scp, rsync, tar and
+# zip whose SOURCES include the home (a folder above it, copied whole) are
+# refused. `security` find/dump/export naming bendit-flow in any spelling is
+# refused. grep, rg, ag and git grep may SEARCH FOR the store's names: only
+# their path arguments are judged.
 # NOT CAUGHT: a path built entirely at run time inside a script or program
-# (`python3 fix.py`, whose code assembles the path), and a variable set in an
-# earlier Bash call that the command uses without naming the home.
+# (`python3 fix.py`, whose code assembles the path); a variable set in an
+# earlier Bash call that the command uses without naming the home; and a
+# keychain service or account spelled only through variable indirection
+# (`a=bendit; b=flow; security find-generic-password -s "$a-$b-token-key"`),
+# which no reading of the command can decide.
 FLOW_DB_REASON = ('[bendit] bendit-flow.db, its token key and the bendit-flow home '
                   '(~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow\'s own: they '
                   'hold every run\'s record and users\' GitHub tokens. Use the '
@@ -2492,6 +2510,384 @@ def _names_flow_store(word: str) -> bool:
         if word == default or (default + '/') in word:
             return True
     return False
+
+
+_GLOB_CHARS = re.compile(r'[*?\[]')
+_ESCAPE = re.compile(r'\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[0-7]{1,3}|.)', re.S)
+_SIMPLE_ESC = {'n': '\n', 't': '\t', 'r': '\r', 'a': '\a', 'b': '\b', 'e': '\x1b',
+               'f': '\f', 'v': '\v'}
+_GLOB_LIMIT = 200
+_GLOB_SECONDS = 2
+
+
+def _dollar_unescape(word: str) -> str:
+    """$'..' escapes decoded (the parser keeps them as text): \\x2d is '-'."""
+    def one(m):
+        e = m.group(1)
+        try:
+            if e[0] in 'xuU':
+                return chr(int(e[1:], 16))
+            if e[0] in '01234567':
+                return chr(int(e, 8))
+        except (ValueError, OverflowError):
+            return e
+        return _SIMPLE_ESC.get(e, e)
+    return _ESCAPE.sub(one, word)
+
+
+def _flow_homes():
+    """Every bendit-flow home here, as written and through its symlinks."""
+    out = []
+    for raw in (_flow_home_env() or '', os.path.expanduser('~/.bendit-flow'),
+                os.path.expanduser('~/.bendit-flow-dev')):
+        raw = raw.rstrip('/')
+        if not raw or raw.startswith('~'):
+            continue
+        for p in (os.path.normpath(raw), os.path.realpath(raw)):
+            if p not in out:
+                out.append(p)
+    return out
+
+
+def _expand_word(word: str) -> str:
+    w = word
+    if w == '~' or w.startswith('~/'):
+        w = os.path.expanduser('~') + w[1:]
+    home = os.path.expanduser('~')
+    w = re.sub(r'\$\{HOME\}|\$HOME\b', lambda _m: home, w)
+    flow = _flow_home_env()
+    if flow:
+        w = re.sub(r'\$\{BENDIT_FLOW_HOME\}|\$BENDIT_FLOW_HOME\b', lambda _m: flow, w)
+    return w
+
+
+def _canon_forms(word: str):
+    """The spellings a word stands for: as written and with escapes decoded,
+    each with ~ and the home variables expanded; and the value of a
+    `--opt=value` or `key=value` word."""
+    forms = []
+    for w in (word, _dollar_unescape(word)):
+        for x in (w, _expand_word(w)):
+            if x not in forms:
+                forms.append(x)
+            if '=' in x:
+                v = x.split('=', 1)[1]
+                if v and v not in forms:
+                    forms.append(_expand_word(v))
+    return forms
+
+
+def _abs(path: str):
+    if os.path.isabs(path):
+        return os.path.normpath(path)
+    if _CWD[0]:
+        return os.path.normpath(os.path.join(_CWD[0], path))
+    return None
+
+
+def _glob_reaches(pattern: str, home: str) -> bool:
+    """True when the absolute glob `pattern` can match `home` or a path in it."""
+    pat = [x for x in pattern.split('/') if x]
+    want = [x for x in home.split('/') if x]
+    for i, name in enumerate(want):
+        if i >= len(pat):
+            return False
+        if pat[i] == '**':
+            return True
+        # The shell's * and ? never match a name's leading dot.
+        if name.startswith('.') and not pat[i].startswith('.'):
+            return False
+        if not fnmatch.fnmatchcase(name, pat[i]):
+            return False
+    return True
+
+
+class _GlobTimeout(Exception):
+    pass
+
+
+def _expand_glob(pattern: str):
+    """What the shell would expand `pattern` to, bounded; raises on error or
+    when it takes too long."""
+    def stop(_sig, _frame):
+        raise _GlobTimeout('glob took too long')
+    old = None
+    try:
+        old = signal.signal(signal.SIGALRM, stop)
+        signal.alarm(_GLOB_SECONDS)
+    except (ValueError, AttributeError, OSError):
+        old = None
+    try:
+        return list(itertools.islice(glob.iglob(pattern), _GLOB_LIMIT))
+    finally:
+        if old is not None:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old)
+
+
+def _in_a_home(path: str) -> bool:
+    for home in _flow_homes():
+        for p in (path, os.path.realpath(path)):
+            if p == home or p.startswith(home + '/'):
+                return True
+    return False
+
+
+def _above_a_home(path: str) -> bool:
+    """`path` is a folder holding a home (or the home): copying or searching
+    it whole takes the home with it."""
+    p = _abs(_expand_word(_dollar_unescape(path)))
+    if p is None:
+        return False
+    for home in _flow_homes():
+        for q in (p, os.path.realpath(p)):
+            if q == '/' or home == q or home.startswith(q.rstrip('/') + '/'):
+                return True
+    return False
+
+
+def _reaches_flow_store(word: str) -> bool:
+    """`word`, in any spelling, names the store, or is a path or glob that
+    resolves inside a home. A glob that cannot be expanded safely refuses."""
+    for form in _canon_forms(word):
+        if _names_flow_store(form):
+            return True
+        path = _abs(form)
+        if path is None:
+            continue
+        if _GLOB_CHARS.search(form):
+            if any(_glob_reaches(path, home) for home in _flow_homes()):
+                return True
+            try:
+                if any(_in_a_home(m) for m in _expand_glob(path)):
+                    return True
+            except Exception:
+                return True
+            continue
+        if '$' not in form and '`' not in form and _in_a_home(path):
+            return True
+    return False
+
+
+_FIND_ACTIONS = frozenset({'-exec', '-execdir', '-ok', '-okdir', '-delete', '-fprint',
+                           '-fprint0', '-fprintf', '-fls'})
+_FIND_LEAD = frozenset({'-H', '-L', '-P'})
+
+
+def _find_reaches_home(argv) -> bool:
+    """find rooted at or above a home with an action that runs, deletes or
+    writes, and the home not pruned."""
+    args = argv[1:]
+    roots = []
+    k = 0
+    while k < len(args) and args[k] in _FIND_LEAD:
+        k += 1
+    while k < len(args) and not args[k].startswith('-') and args[k] not in ('(', '!', ')'):
+        roots.append(args[k])
+        k += 1
+    expr = args[k:]
+    if not any(x in _FIND_ACTIONS for x in expr):
+        return False
+    homes = _flow_homes()
+    for j, x in enumerate(expr):
+        val = expr[j + 1] if j + 1 < len(expr) else ''
+        if x in ('-path', '-ipath', '-wholename', '-name', '-iname'):
+            pat = _expand_word(val)
+            hit = any(fnmatch.fnmatchcase(h if 'path' in x or 'whole' in x else os.path.basename(h), pat)
+                      for h in homes)
+            pruned = j + 2 < len(expr) and expr[j + 2] == '-prune'
+            negated = j > 0 and expr[j - 1] in ('!', '-not')
+            if hit and (pruned or negated):
+                return False
+    depth = None
+    for j, x in enumerate(expr):
+        if x == '-maxdepth' and j + 1 < len(expr) and expr[j + 1].isdigit():
+            depth = int(expr[j + 1])
+    for root in roots or ['.']:
+        if not _above_a_home(root):
+            continue
+        r = _abs(_expand_word(root)) or '/'
+        need = min(len([x for x in h.split('/') if x]) - len([x for x in r.split('/') if x])
+                   for h in homes) if homes else 0
+        if depth is None or depth >= need:
+            return True
+    return False
+
+
+_FD_EXEC = frozenset({'-x', '--exec', '-X', '--exec-batch'})
+_FD_HIDDEN = frozenset({'-H', '--hidden', '-u', '--unrestricted', '-uu'})
+
+
+def _fd_reaches_home(argv) -> bool:
+    args = argv[1:]
+    if not any(a in _FD_EXEC for a in args):
+        return False
+    hidden = any(a in _FD_HIDDEN for a in args)
+    plain = []
+    for a in args:
+        if a in _FD_EXEC:
+            break
+        if not a.startswith('-'):
+            plain.append(a)
+    roots = plain[1:] or ['.']
+    homes = _flow_homes()
+    if not hidden and homes and all(os.path.basename(h).startswith('.') for h in homes):
+        return False
+    return any(_above_a_home(r) for r in roots)
+
+
+_COPIERS = frozenset({'cp', 'mv', 'ln', 'scp', 'rsync', 'ditto', 'install'})
+
+
+def _copy_sources(name, argv):
+    args = argv[1:]
+    words = [a for a in args if not a.startswith('-')]
+    if any(a in ('-t', '--target-directory') or a.startswith('--target-directory=') for a in args):
+        return words
+    return words[:-1]
+
+
+def _tar_sources(argv):
+    """(sources, each resolved against its -C folder) of a creating tar."""
+    args = argv[1:]
+    out = []
+    base = None
+    creating = False
+    k = 0
+    if args and re.match(r'^[A-Za-z]+$', args[0]):
+        bundle = args[0]
+        creating = any(c in bundle for c in 'cru')
+        k = 1
+        if 'f' in bundle:
+            k += 1
+    while k < len(args):
+        a = args[k]
+        if a in ('-C', '--directory'):
+            base = args[k + 1] if k + 1 < len(args) else None
+            k += 2
+            continue
+        if a.startswith('--directory='):
+            base = a.split('=', 1)[1]
+        elif a in ('-f', '--file'):
+            k += 2
+            continue
+        elif a.startswith('--'):
+            creating = creating or a in ('--create', '--append', '--update')
+        elif a.startswith('-'):
+            creating = creating or any(c in a for c in 'cru')
+            if 'f' in a[1:]:
+                k += 2
+                continue
+        else:
+            out.append(a if base is None or os.path.isabs(_expand_word(a))
+                       else os.path.join(_expand_word(base), a))
+        k += 1
+    return out if creating else []
+
+
+def _zip_sources(argv):
+    words = [a for a in argv[1:] if not a.startswith('-')]
+    return words[1:]
+
+
+_SECURITY_READS = re.compile(r'^(?:find-|dump-|export)')
+
+
+def _security_names_flow(argv) -> bool:
+    sub = next((a for a in argv[1:] if not a.startswith('-')), '')
+    if not _SECURITY_READS.match(sub):
+        return False
+    for a in argv[1:]:
+        for form in _canon_forms(a):
+            low = form.lower()
+            if 'bendit-flow' in low or 'bendit_flow' in low:
+                return True
+            if _GLOB_CHARS.search(form) and (fnmatch.fnmatchcase(_FLOW_KEY_ITEM, form)
+                                             or any(fnmatch.fnmatchcase(h, form) for h in _flow_homes())):
+                return True
+    return False
+
+
+_SEARCHERS = frozenset({'grep', 'egrep', 'fgrep', 'rg', 'ag'})
+_GREP_VALUED = frozenset({'-e', '-f', '-m', '-A', '-B', '-C', '-d', '-D', '--regexp', '--file',
+                          '--max-count', '--after-context', '--before-context', '--context',
+                          '-g', '--glob', '-t', '--type', '-T', '--type-not', '-j', '--threads',
+                          '-M', '--max-columns', '--include', '--exclude', '--exclude-dir',
+                          '-E', '--encoding', '--ignore-file', '-r', '--replace'})
+
+
+def _search_paths(name, argv):
+    """grep/rg/ag (or git grep): (the path arguments, recursive); the pattern
+    is not a path."""
+    args = argv[1:]
+    if name == 'git':
+        k = args.index('grep') if 'grep' in args else len(args)
+        args = args[k + 1:]
+    valued = set(_GREP_VALUED)
+    if name in ('grep', 'egrep', 'fgrep', 'git'):
+        valued -= {'-r', '-E'}
+    pattern_given = False
+    paths = []
+    k = 0
+    while k < len(args):
+        a = args[k]
+        if a == '--':
+            rest = args[k + 1:]
+            if not pattern_given and rest:
+                rest = rest[1:]
+            paths += rest
+            break
+        if a in valued:
+            if a in ('-e', '--regexp', '-f', '--file'):
+                pattern_given = True
+                if a in ('-f', '--file') and k + 1 < len(args):
+                    paths.append(args[k + 1])
+            k += 2
+            continue
+        if a.startswith('-'):
+            if a.startswith(('--regexp=', '--file=')):
+                pattern_given = True
+                if a.startswith('--file='):
+                    paths.append(a.split('=', 1)[1])
+            k += 1
+            continue
+        if not pattern_given:
+            pattern_given = True
+        else:
+            paths.append(a)
+        k += 1
+    recursive = name in ('rg', 'ag', 'git') or any(
+        a in ('-r', '-R', '--recursive', '--dereference-recursive') or
+        (re.match(r'^-[A-Za-z]+$', a) and ('r' in a or 'R' in a)) for a in argv[1:])
+    return paths, recursive
+
+
+def _git_sub(argv) -> str:
+    """git's subcommand, past -C <dir> / -c <k=v> and other options."""
+    k = 1
+    while k < len(argv):
+        if argv[k] in ('-C', '-c', '--git-dir', '--work-tree', '--namespace'):
+            k += 2
+            continue
+        if argv[k].startswith('-'):
+            k += 1
+            continue
+        return argv[k]
+    return ''
+
+
+def _search_reaches_home(name, argv) -> bool:
+    paths, recursive = _search_paths(name, argv)
+    if any(_reaches_flow_store(p) for p in paths):
+        return True
+    if not recursive:
+        return False
+    hidden = name in ('grep', 'egrep', 'fgrep') or any(
+        a in ('--hidden', '-u', '-uu', '-uuu', '--unrestricted') for a in argv[1:])
+    homes = _flow_homes()
+    if not hidden and homes and all(os.path.basename(h).startswith('.') for h in homes):
+        return False
+    return any(_above_a_home(p) for p in (paths or ['.']))
 
 
 def _inside_flow_home(path) -> bool:
@@ -2542,7 +2938,7 @@ def touches_flow_store(command: str, simples) -> bool:
         name = os.path.basename(argv[0])
         cmd = s.cmd
         redirs = [r.value for r in cmd.redirs]
-        if any(_names_flow_store(r) for r in redirs):
+        if any(_reaches_flow_store(r) for r in redirs):
             return True
         if _FLOW_CLI.match(name):
             continue
@@ -2550,10 +2946,30 @@ def touches_flow_store(command: str, simples) -> bool:
             return True
         if _shows_only(argv, cmd):
             continue
-        words = list(cmd.argv) + list(argv) + list(cmd.herestrings)
+        texts = list(cmd.herestrings)
         if name not in ('cat', 'tee'):
-            words += [h.body for h in cmd.heredocs]
-        if any(_names_flow_store(w) for w in words):
+            texts += [h.body for h in cmd.heredocs]
+        if any(_names_flow_store(t) or _names_flow_store(_dollar_unescape(t)) for t in texts):
+            return True
+        if name == 'security' and _security_names_flow(argv):
+            return True
+        is_search = name in _SEARCHERS or (name == 'git' and _git_sub(argv) == 'grep')
+        if is_search and list(argv) == list(cmd.argv):
+            if _search_reaches_home(name, argv):
+                return True
+            continue
+        if any(_reaches_flow_store(w) for w in list(cmd.argv) + list(argv)):
+            return True
+        if name == 'find' and _find_reaches_home(argv):
+            return True
+        if name in ('fd', 'fdfind') and _fd_reaches_home(argv):
+            return True
+        if name in _COPIERS and any(_above_a_home(w) for w in _copy_sources(name, argv)):
+            return True
+        if name in ('tar', 'bsdtar', 'gtar') and any(
+                _above_a_home(w) or _reaches_flow_store(w) for w in _tar_sources(argv)):
+            return True
+        if name == 'zip' and any(_above_a_home(w) for w in _zip_sources(argv)):
             return True
     return False
 

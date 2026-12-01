@@ -684,6 +684,46 @@ run 2 "flow store: sort -o onto it"               "sort -o $FDB /dev/null"
 run 2 "flow store: tar -x into the home"          'tar -xf evil.tar -C ~/.bendit-flow bendit-flow.db'
 run 2 "flow store: ln -sf it elsewhere"           "ln -sf $FDB /tmp/l.db"
 run 2 "flow store: symlink the home (step one)"  'ln -s ~/.bendit-flow /tmp/h'
+
+# Round 2 (re-review N-3, N-4 and the token-key forms). HOME is a temp folder
+# holding a .bendit-flow, so globs expand against it and nothing real is read.
+FLOW_REAL_HOME="$HOME"
+export HOME="$(mktemp -d)"; HOME="$(cd "$HOME" && pwd -P)"
+mkdir -p "$HOME/.bendit-flow" "$HOME/links"
+: > "$HOME/.bendit-flow/token.key"; : > "$HOME/.bendit-flow/bendit-flow.db"
+ln -s "$HOME/.bendit-flow" "$HOME/links/h"
+run 2 "flow store: a glob for the home, token.key"   'cat ~/.b*-flow/token.key'
+run 2 "flow store: \$'..' escapes spell the home"     "cat \"\$HOME\"\$'/.bendit\\x2dflow/token.key'"
+run 2 "flow store: security, account a glob"         'security find-generic-password -a ~/.bendit-flo? -w'
+run 2 "flow store: security, service + a variable"   'k=token-key; security find-generic-password -s bendit-flow-$k -w'
+run 2 "flow store: security dump naming bendit-flow" 'security dump-keychain -d bendit-flow'
+run 2 "flow store: python on a glob of the db"       "python3 -c \"import sqlite3,sys;sqlite3.connect(sys.argv[1]).execute('delete from runs').connection.commit()\" ~/.b*-flow/*.db"
+run 2 "flow store: find above the home, -exec"       "find ~ -maxdepth 2 -name '*.db' -path '*flow*' -exec sqlite3 {} \"update runs set s=1 where 1\" \;"
+run 2 "flow store: cp of globbed key and db"         'cp ~/.b*-flow/token.key ~/.b*-flow/*.db /tmp/'
+run 2 "flow store: tar -C ~ of a glob"               'tar -czf /tmp/x.tgz -C ~ .b*-flow'
+run 2 "flow store: tar -C ~ of everything"           'tar -czf /tmp/x.tgz -C ~ .'
+run 2 "flow store: zip -r of a glob"                 'zip -r /tmp/x.zip ~/.b*-flow'
+run 2 "flow store: rsync of a glob"                  'rsync -a ~/.b*-flow/ host:/x'
+run 2 "flow store: ln -s of a glob"                  'ln -s ~/.b*-flow /tmp/h'
+run 2 "flow store: cp -r of the folder above"        'cp -r ~ /tmp/all'
+run 2 "flow store: through a symlink to the home"    "cat $HOME/links/h/token.key"
+run 2 "flow store: grep -r above the home"           'grep -rn enc:v1 ~'
+run 2 "flow store: rg in the home"                   'rg enc:v1 ~/.bendit-flow'
+run 2 "flow store: rg -uu above the home"            'rg -uu enc:v1 ~'
+run 0 "CONTROL: rg for the db's name in source"      'rg -n "bendit-flow.db" packages/sdk/src'
+run 0 "CONTROL: grep -r for the keychain item"       'grep -rn bendit-flow-token-key packages/'
+run 0 "CONTROL: git grep for the db's name"          'git grep -n bendit-flow.db'
+run 0 "CONTROL: ag for the db's name"                'ag bendit-flow.db src'
+run 0 "CONTROL: rg above the home skips dot-folders" 'rg enc:v1 ~'
+run 0 "CONTROL: ls ~/* (no dot-folders)"             'ls ~/*'
+run 0 "CONTROL: cp a file into ~/"                   'cp a.txt ~/'
+run 0 "CONTROL: find -exec in the repo"              "find . -name '*.ts' -exec wc -l {} \;"
+run 0 "CONTROL: find above the home, home pruned"    "find ~ -name .bendit-flow -prune -o -name '*.log' -exec wc -l {} +"
+run 0 "CONTROL: tar of a repo folder"                'tar -czf /tmp/x.tgz src'
+run 0 "CONTROL: security for another service"        'security find-generic-password -s github.com -w'
+# Documented, not caught: the service spelled only through variables.
+run 0 "KNOWN LIMIT: service built from variables"    'a=bendit; b=flow; security find-generic-password -s "$a-$b-token-key" -w'
+rm -rf "$HOME"; export HOME="$FLOW_REAL_HOME"
 run 2 "flow store: xargs feeds sqlite3"           "echo $FDB | xargs -I{} sqlite3 {} 'delete from runs'"
 run 2 "flow store: find -exec"                    "find ~/.bendit-flow -name bendit-flow.db -exec sqlite3 {} 'delete from runs' \;"
 run 2 "flow store: > onto the -journal"           "echo x > $FDB-journal"

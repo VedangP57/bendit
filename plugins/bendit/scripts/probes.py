@@ -210,6 +210,14 @@ PROBES = {
         Probe('allows', 'block-primary-checkout: allows one on another branch',
               primary_checkout('feature'), env=OWN_PROJECT),
     ],
+    # BENDIT_FLOW_HOME is the probe dir, so the probe names no real home.
+    ('block-flow-home.py', ()): [
+        Probe('refuses', 'block-flow-home: refuses a Read of the bendit-flow home\'s token.key',
+              lambda d: payload(d, 'PreToolUse', 'Read', {'file_path': os.path.join(d, 'token.key')}),
+              env={'BENDIT_FLOW_HOME': HERE}),
+        Probe('allows', 'block-flow-home: allows a Read of a project file',
+              lambda d: payload(d, 'PreToolUse', 'Read', {'file_path': os.path.join(d, 'x.ts')})),
+    ],
     ('path-contracts.py', ()): [
         Probe('refuses', 'path-contracts: refuses a write to x.gen.ts', writing('x.gen.ts', 'export const a = 1')),
         Probe('allows', 'path-contracts: allows a write to x.ts', writing('x.ts', 'export const a = 1')),

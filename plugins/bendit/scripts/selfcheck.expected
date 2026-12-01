@@ -16,19 +16,20 @@ require-verification.py --pre  | PreToolUse Bash                              | 
 path-contracts.py              | PreToolUse Write|Edit|MultiEdit              | ok
 post-edit-review.py --pre      | PreToolUse Write|Edit|MultiEdit              | ok
 block-primary-checkout.py      | PreToolUse Edit|Write|MultiEdit|NotebookEdit | ok
+block-flow-home.py             | PreToolUse Edit|Write|MultiEdit|NotebookEdit | ok
 post-edit-review.py            | PostToolUse Edit|Write|MultiEdit             | ok
 require-verification.py --mark | PostToolUse Edit|Write|MultiEdit|Bash        | ok
 warn-suppressed-stderr.py      | PostToolUse Bash                             | ok
 require-verification.py        | Stop                                         | ok
 session-brief.py --hook        | SessionStart startup|clear                   | ok
 
-selfcheck: all 12 hooks answered their probe
+selfcheck: all 13 hooks answered their probe
 
 === block-dangerous-bash replaced by exit 0
 exit 0
 --- stdout
 -- systemMessage (the person)
-bendit: 1 of 12 hooks is OFF -- it could not run, or let a known-bad call through, so that check is not protecting you this session. The rest still work.
+bendit: 1 of 13 hooks is OFF -- it could not run, or let a known-bad call through, so that check is not protecting you this session. The rest still work.
   - block-dangerous-bash.py (PreToolUse Bash): exit 0 on its known-bad probe: it no longer refuses `git push --force`
     this guard is OFF. Fix: it runs but lets a known-bad call through: reinstall, or revert a local edit to it.
 After fixing, start a new session or run /bendit:doctor to re-check.

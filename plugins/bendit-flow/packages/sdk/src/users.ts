@@ -80,7 +80,8 @@ export const ownerEnv = (
   owner: User | undefined,
 ): Record<string, string> => {
   const { GH_TOKEN: _gh, GITHUB_TOKEN: _github, ...rest } = env;
-  const github = owner?.accounts.github;
+  // A revoked user's run acts as no one: their token, if any is still stored, is not handed on.
+  const github = owner?.accessRevokedAt === undefined ? owner?.accounts.github : undefined;
   const token = github?.token;
   return {
     ...rest,

@@ -335,6 +335,22 @@ describe("sessionEnv for an owned run", () => {
     expect(d?.GH_TOKEN).toBe("server");
   });
 
+  test("a Slack run whose starter's access was revoked gets no GH_TOKEN, even if a token is still stored", async () => {
+    const storage = memoryStorage();
+    const [userId] = await storage.users.saveGitHubUser(signIn);
+    const home = await homeWith(storage, { A: { source: "slack", user: userId } });
+    await storage.users.setAccessRevokedAt(userId, "2026-11-19T10:00:00.000Z");
+    // A token stored after the revocation, as a row an older bendit-flow kept would be.
+    const github = { provider: "github", providerId: "1", username: "alex-gh", token: "gho_u1" };
+    await storage.users.addUserAccount(userId, github);
+
+    const env = await sessionEnv(storage, { GH_TOKEN: "server" }, "A", home, "/shims");
+
+    expect(env.GH_TOKEN).toBe("");
+    expect(env.GITHUB_TOKEN).toBe("");
+    expect(env.GH_CONFIG_DIR).toBe(join(home, "gh-owned"));
+  });
+
   test("SC127 (SC27): a GitHub token connected after the run started reaches the run's next session", async () => {
     const storage = memoryStorage();
     const [userId] = await storage.users.saveGitHubUser(signIn);

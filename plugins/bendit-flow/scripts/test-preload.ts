@@ -30,6 +30,10 @@ afterAll(() => rmSync(testTmp, { recursive: true, force: true }));
 // and never write the person's bendit-flow.db; a test that needs a home sets its own.
 process.env.BENDIT_FLOW_HOME = join(testTmp, "bendit-flow-home");
 
+// GitHub tokens are encrypted with a key from the OS keychain; tests keep theirs in a file in
+// their own home, so no test reads or writes the person's keychain.
+process.env.BENDIT_FLOW_KEY_STORE = "file";
+
 // Launching Claude adds its folder to Claude's trusted list, so tests get a config of their own
 // and never write the person's ~/.claude.json.
 process.env.CLAUDE_CONFIG_DIR = join(testTmp, "claude-config");

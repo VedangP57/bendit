@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Event, NodeRun, State } from "./contracts.ts";
@@ -320,7 +320,9 @@ describe("api tokens and revoked access", () => {
     expect((await storage.users.list())[0]?.[1].accessRevokedAt).toBe("2026-11-19T10:00:00.000Z");
 
     await storage.users.setAccessRevokedAt(id, null);
-    expect(await storage.users.find(id)).toEqual(signedIn);
+    // access comes back, but the GitHub token went with the revocation: the next sign-in brings one
+    const { token: _gone, ...github } = signedIn.accounts.github ?? { id: 0, login: "" };
+    expect(await storage.users.find(id)).toEqual({ ...signedIn, accounts: { github } });
   });
 
   test("ending access deletes the user's tokens in the same write, and no token is made while it stays ended", async () => {
@@ -339,6 +341,92 @@ describe("api tokens and revoked access", () => {
     expect(await storage.users.createToken(id, "laptop", "hash-3")).toMatchObject({
       name: "laptop",
     });
+  });
+});
+
+// Every byte SQLite keeps for bendit-flow.db: the file, its write-ahead log and shared memory.
+const dbBytes = (home: string): Buffer =>
+  Buffer.concat(
+    ["bendit-flow.db", "bendit-flow.db-wal", "bendit-flow.db-shm"]
+      .map((file) => join(home, file))
+      .filter((path) => existsSync(path))
+      .map((path) => readFileSync(path)),
+  );
+
+const SECRET = "gho_ThisPlainTokenMustNeverBeOnDisk42";
+
+describe("GitHub tokens at rest", () => {
+  test("a signed-in user's GitHub token is nowhere in the database's bytes, and still comes back to bendit-flow", async () => {
+    const home = freshHome();
+    const storage = openStorage(home);
+    const [id] = await storage.users.saveGitHubUser({ ...ALEX, token: SECRET });
+    await storage.users.addUserAccount(id, {
+      provider: "github",
+      providerId: String(ALEX.id),
+      username: ALEX.login,
+      token: SECRET,
+    });
+
+    expect(dbBytes(home).includes(SECRET)).toBe(false);
+    expect((await storage.users.find(id))?.accounts.github?.token).toBe(SECRET);
+    await storage.close();
+    expect(dbBytes(home).includes(SECRET)).toBe(false);
+    const again = openStorage(home);
+    expect((await again.users.find(id))?.accounts.github?.token).toBe(SECRET);
+    await again.close();
+  });
+
+  test("a plaintext token an older bendit-flow stored is encrypted when the database opens, and is not lost", async () => {
+    const home = freshHome();
+    const old = openStorage(home);
+    const [id] = await old.users.saveGitHubUser({ ...ALEX, token: "gho_placeholder" });
+    await old.close();
+    // What an older bendit-flow left: the token as plain text, in the file and its log.
+    const raw = new Database(join(home, "bendit-flow.db"));
+    raw.run("update user_accounts set token = ? where user_id = ?", [SECRET, id]);
+    raw.close();
+    expect(dbBytes(home).includes(SECRET)).toBe(true);
+
+    const reopened = openStorage(home);
+    expect((await reopened.users.find(id))?.accounts.github?.token).toBe(SECRET);
+    await reopened.close();
+
+    expect(dbBytes(home).includes(SECRET)).toBe(false);
+    const stored = new Database(join(home, "bendit-flow.db"), { readonly: true });
+    const row = stored.query<{ token: string }, []>("select token from user_accounts").get();
+    stored.close();
+    expect(row?.token.startsWith("enc:v1:")).toBe(true);
+  });
+
+  test("revoking a user deletes their stored GitHub token", async () => {
+    const home = freshHome();
+    const storage = openStorage(home);
+    const [id] = await storage.users.saveGitHubUser({ ...ALEX, token: SECRET });
+
+    await storage.users.setAccessRevokedAt(id, AT);
+
+    expect((await storage.users.find(id))?.accounts.github).toEqual({
+      id: ALEX.id,
+      login: ALEX.login,
+    });
+    const raw = new Database(join(home, "bendit-flow.db"), { readonly: true });
+    const tokens = raw.query<{ token: string | null }, []>("select token from user_accounts").all();
+    raw.close();
+    expect(tokens).toEqual([{ token: null }]);
+    await storage.close();
+  });
+
+  test("a token that no longer decrypts (its key is gone) is left out with a warning, never shown as text", async () => {
+    const home = freshHome();
+    const storage = openStorage(home);
+    const [id] = await storage.users.saveGitHubUser({ ...ALEX, token: SECRET });
+    await storage.close();
+    rmSync(join(home, "token.key"));
+
+    const reopened = openStorage(home);
+    const github = (await reopened.users.find(id))?.accounts.github;
+    await reopened.close();
+    expect(github).toEqual({ id: ALEX.id, login: ALEX.login });
   });
 });
 

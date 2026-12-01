@@ -1,3 +1,6 @@
 # What verifies bendit itself. The Stop gate runs this when code changed.
 # Same command CI runs, so the gate and CI cannot disagree.
+# This CI takes ~295s and grows each release, past a 300s default limit, so
+# the gate gets longer here. Changing this file needs the person's approval.
+# timeout: 600
 bash .github/workflows/ci.sh shell imports privacy validate

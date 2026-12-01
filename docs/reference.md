@@ -423,11 +423,14 @@ It refuses:
   Supabase secret keys and access tokens, GitHub personal access tokens;
 - approving a check (`--trust`), writing bendit's approval list, or
   pre-answering the bendit installer;
-- writing bendit-flow's run record, `bendit-flow.db` (and its `-wal` and
-  `-shm`): sqlite3 with a write statement, `.import`, `.restore` or SQL it
-  cannot see; a python, node or bun one-liner naming the file; a redirection,
-  `cp`, `mv`, `tee` or `rm` onto it (`flow-db-write`). `sqlite3 <db> .tables`
-  and a `SELECT` are allowed;
+- any command that names bendit-flow's store (`flow-db-access`):
+  `bendit-flow.db` (and its `-wal`, `-shm`, `-journal`), the bendit-flow home
+  (`~/.bendit-flow`, `$HOME/.bendit-flow`, a user home's `.bendit-flow`,
+  `$BENDIT_FLOW_HOME`), its `token.key`, or the keychain item
+  `bendit-flow-token-key`; reading is refused too, as is sqlite3 on a path held
+  in a variable. Agents use the `bendit-flow` CLI, which is allowed, as is a
+  repo's own `.bendit-flow/<run>/` folder and a commit message or echo that
+  only mentions a name. Not caught: a path a script assembles at run time;
 - a payload it cannot read.
 
 It allows, among others: `git push --force-with-lease` when it discards only

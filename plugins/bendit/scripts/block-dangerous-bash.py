@@ -2434,164 +2434,126 @@ def writes_trust_file(command: str, simples) -> bool:
     return False
 
 
-# BENDIT-FLOW'S DATABASE. bendit-flow keeps every run as events in
-# bendit-flow.db (with its -wal and -shm) and rebuilds a run's state from them,
-# so a row an agent writes there skips `done` and its verifiers. The one way to
-# change a run is `bendit-flow orchestrate`. Refused, wherever the command
-# names the file (a variable assigned in the same command is followed):
-#   * sqlite3 with anything but reads: SELECT/EXPLAIN/VALUES/WITH that write
-#     nothing, a reading PRAGMA, and the reading dot-commands (.tables,
-#     .schema, .dump...). .import, .restore, -init, writefile(), ATTACH and
-#     every write statement refuse, as does a sqlite3 whose SQL the guard
-#     cannot see (`< fix.sql`, `cat fix.sql |`);
-#   * an interpreter (python, node, bun, deno, perl, ruby) whose arguments,
-#     -c/-e program, heredoc or here-string name the file;
-#   * a redirection onto it; tee, rm, mv, truncate, dd of=, sed/perl -i, and
-#     cp/rsync/install/ln onto it; sqlite-utils and litecli on it.
-# Reading it -- cat, ls, cp FROM it, a read-only sqlite3 -- is allowed.
-# KNOWN GAP: a path that does not spell the file (`sqlite3 ~/.bendit-flow/*.db`,
-# a variable set in an earlier Bash call).
-FLOW_DB_REASON = ('[bendit] bendit-flow.db is bendit-flow\'s record of every run, and '
-                  'a write to it skips `done` and its verifiers. Change a run only '
-                  'through `bendit-flow orchestrate` (next, exec, done, emit). '
-                  'Reading it (sqlite3 <db> .tables, or a SELECT) is fine')
+# BENDIT-FLOW'S STORE. bendit-flow keeps every run as events in bendit-flow.db
+# (with -wal, -shm, -journal) and rebuilds a run from them, and it keeps users'
+# GitHub tokens there, encrypted under a key in token.key or the OS keychain
+# (service bendit-flow-token-key). An agent works through the bendit-flow CLI,
+# never these files. So the rule is by REFERENCE, not by write form: a command
+# whose words, redirections, here-strings or (code-fed) heredoc bodies name
+#   * bendit-flow.db, or the keychain item bendit-flow-token-key;
+#   * the bendit-flow home: ~/.bendit-flow (or -dev), $HOME/.bendit-flow, a /Users/<u>/,
+#     /home/<u>/ or /root home's .bendit-flow, $BENDIT_FLOW_HOME, or the
+#     folder BENDIT_FLOW_HOME holds in the hook's environment
+# is refused, reading included -- each denylist of write forms a review tried
+# had holes (pragma user_version(999), -Ac, sort -o, curl -o, php, osascript).
+# So is sqlite3 on a database path the guard cannot read ($DB, a glob), and any
+# command run with its working folder inside the home. Allowed: bendit-flow's
+# own command (bendit-flow, bendit-flow-dev, bendit-flow-remote), a repo's own
+# .bendit-flow/<run>/ folder (not under a home), and a command that only shows
+# text -- echo, printf, git commit/tag/log/show/diff -- unless a redirection
+# or a pipe into a shell or interpreter makes it more.
+# NOT CAUGHT: a path built entirely at run time inside a script or program
+# (`python3 fix.py`, whose code assembles the path), and a variable set in an
+# earlier Bash call that the command uses without naming the home.
+FLOW_DB_REASON = ('[bendit] bendit-flow.db, its token key and the bendit-flow home '
+                  '(~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow\'s own: they '
+                  'hold every run\'s record and users\' GitHub tokens. Use the '
+                  'bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/'
+                  'emit, bendit-flow ls); reading the files directly is refused too')
 _FLOW_DB = 'bendit-flow.db'
+_FLOW_KEY_ITEM = 'bendit-flow-token-key'
+_FLOW_HOME_WORD = re.compile(
+    r'(?:^|[\s=:"\'(])(?:~[\w.-]*|\$\{?HOME\}?|/Users/[^/\s"\']+|/home/[^/\s"\']+|/root|/var/root)'
+    r'/\.bendit-flow(?:-dev)?(?:/|$|[\s"\')])'
+    r'|\$\{?BENDIT_FLOW_HOME\b')
+_FLOW_CLI = re.compile(r'^bendit-flow(?:-dev|-remote)?$')
+_SHOWS_ONLY_GIT = frozenset({'commit', 'tag', 'log', 'show', 'diff', 'notes'})
 _SQLITE_SHELLS = frozenset({'sqlite3', 'sqlite'})
-_SQLITE_TOOLS = frozenset({'sqlite-utils', 'litecli'})
-# sqlite3 options that take a value; -cmd's value is SQL, -init's a file it runs.
 _SQLITE_VALUED = frozenset({'-cmd', '-init', '-separator', '-newline', '-nullvalue',
                             '-vfs', '-maxsize', '-lookaside', '-pagecache', '-mmap',
                             '-heap', '-escape'})
-_DOT_READS = frozenset({'.tables', '.table', '.schema', '.fullschema', '.indexes',
-                        '.indices', '.headers', '.header', '.mode', '.dump', '.databases',
-                        '.dbinfo', '.show', '.help', '.width', '.nullvalue', '.separator',
-                        '.timer', '.stats', '.eqp', '.print', '.echo', '.bail', '.changes',
-                        '.quit', '.exit'})
-_READ_PRAGMAS = frozenset({'table_info', 'table_xinfo', 'table_list', 'index_list',
-                           'index_info', 'index_xinfo', 'foreign_key_list',
-                           'foreign_key_check', 'integrity_check', 'quick_check',
-                           'database_list', 'collation_list', 'compile_options',
-                           'function_list', 'module_list', 'pragma_list', 'user_version',
-                           'schema_version', 'application_id', 'journal_mode',
-                           'page_count', 'page_size', 'freelist_count', 'encoding'})
-_SQL_STRING = re.compile(r"'(?:[^']|'')*'")
-_SQL_READ_START = re.compile(r'^(select|explain|values|with)\b', re.I)
-_SQL_WRITES = re.compile(
-    r'\b(insert|update|delete|drop|alter|create|attach|detach|vacuum|reindex|analyze|'
-    r'begin|commit|rollback|savepoint|release|pragma|writefile|load_extension|edit|'
-    r'fts3_tokenizer)\b|\breplace\s+into\b', re.I)
-_READ_PRAGMA = re.compile(r'^pragma\s+(?:\w+\.)?(\w+)\s*(?:\(\s*[\w"\'.]*\s*\))?$', re.I)
-_FLOW_WRITERS = frozenset({'tee', 'rm', 'unlink', 'truncate', 'shred', 'touch', 'mv'})
-_FLOW_COPIERS = frozenset({'cp', 'rsync', 'ditto', 'install', 'ln'})
 
 
-def _sql_reads_only(sql: str) -> bool:
-    """True when every statement in `sql` only reads. Strings are blanked
-    first, so a word inside one ('delete%') is not a statement."""
-    sql = _SQL_STRING.sub("''", _SQL_COMMENT.sub(' ', sql))
-    for stmt in sql.split(';'):
-        stmt = stmt.strip()
-        if not stmt:
-            continue
-        pragma = _READ_PRAGMA.match(stmt)
-        if pragma:
-            if pragma.group(1).lower() not in _READ_PRAGMAS:
-                return False
-            continue
-        if not _SQL_READ_START.match(stmt) or _SQL_WRITES.search(stmt):
-            return False
-    return True
+def _flow_home_env():
+    """The folder BENDIT_FLOW_HOME names in the hook's own environment, or None."""
+    home = os.environ.get('BENDIT_FLOW_HOME', '').rstrip('/')
+    return home or None
 
 
-def _sqlite_input_reads_only(text: str) -> bool:
-    """A script sqlite3 reads (an argument, a heredoc): dot-commands, one per
-    line, and SQL. Only reading ones pass."""
-    sql = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith('.'):
-            if stripped.split()[0].lower() not in _DOT_READS:
-                return False
-        else:
-            sql.append(line)
-    return _sql_reads_only('\n'.join(sql))
+def _names_flow_store(word: str) -> bool:
+    if _FLOW_DB in word or _FLOW_KEY_ITEM in word:
+        return True
+    if _FLOW_HOME_WORD.search(word):
+        return True
+    home = _flow_home_env()
+    if home and (word == home or (home + '/') in word):
+        return True
+    for default in (os.path.expanduser('~/.bendit-flow'), os.path.expanduser('~/.bendit-flow-dev')):
+        if word == default or (default + '/') in word:
+            return True
+    return False
 
 
-def _sqlite_writes(s) -> bool:
-    """sqlite3 doing anything to a database but reading it, or running SQL the
-    guard cannot see."""
-    args, scripts, k = s.argv[1:], [], 0
-    seen_db = False
-    while k < len(args):
-        x = args[k]
-        if x == '-init':
-            return True                      # runs a file the guard cannot read
+def _inside_flow_home(path) -> bool:
+    if not path:
+        return False
+    for home in (_flow_home_env(), os.path.expanduser('~/.bendit-flow'),
+                 os.path.expanduser('~/.bendit-flow-dev')):
+        if home and (path == home or path.startswith(home + '/')):
+            return True
+    return False
+
+
+def _shows_only(argv, cmd) -> bool:
+    """echo/printf, or git commit/tag/log/show/diff/notes: text shown, not a
+    file opened -- unless piped into something that would run it."""
+    if not argv:
+        return False
+    if argv[0] == 'git':
+        words = [x for x in argv[1:] if not x.startswith('-')]
+        ok = bool(words) and words[0] in _SHOWS_ONLY_GIT
+    else:
+        ok = argv[0] in ('echo', 'printf')
+    return ok and _inert(argv, cmd)
+
+
+def _sqlite_file_unreadable(argv) -> bool:
+    """sqlite3 whose database file is a run-time word: it may be bendit-flow.db."""
+    k = 1
+    while k < len(argv):
+        x = argv[k]
         if x in _SQLITE_VALUED:
-            if x == '-cmd' and k + 1 < len(args):
-                scripts.append(args[k + 1])
             k += 2
             continue
         if x.startswith('-'):
-            k += 1                           # an option, before or after the file
+            k += 1
             continue
-        if not seen_db:
-            seen_db = True                   # the database file
-        else:
-            scripts.append(x)
-        k += 1
-    bodies = [h.body for h in s.cmd.heredocs] + list(s.cmd.herestrings)
-    pipe = s.cmd.pipe if s.cmd in s.cmd.pipe else [s.cmd]
-    upstream = pipe[:pipe.index(s.cmd)]
-    if not scripts and not bodies:
-        # With no SQL on its line, sqlite3 reads stdin: what feeds it must be
-        # visible -- an echo or printf straight into it -- or it is refused.
-        if not upstream:
-            return True
-        for c in upstream:
-            up = unwrap(c.argv)
-            if not up or up[0] not in ('echo', 'printf'):
-                return True
-            bodies.extend(x for x in up[1:] if not x.startswith('-'))
-    return not all(_sqlite_input_reads_only(t) for t in scripts + bodies)
+        return bool(_RUNTIME.search(x)) or x.startswith('~')
+    return False
 
 
-def _names_flow_db(values) -> bool:
-    return any(_FLOW_DB in v for v in values)
-
-
-def writes_flow_db(command: str, simples) -> bool:
-    if _FLOW_DB not in command:
-        return False
-    # A variable naming the file is the file: `DB=~/.bendit-flow/bendit-flow.db; sqlite3 "$DB" ...`
-    text = command
-    for name in set(re.findall(r'(\w+)=[\'"]?[^\s;&|]*' + re.escape(_FLOW_DB), command)):
-        text = re.sub(r'\$\{?' + name + r'\b\}?', _FLOW_DB, text)
-    for s in (simples if text == command else simple_commands(text)):
-        a = s.argv
-        name = a[0]
-        bodies = [h.body for h in s.cmd.heredocs] + list(s.cmd.herestrings)
-        if _names_flow_db(r.value for r in s.cmd.redirs):
-            return True
-        if name in _SQLITE_SHELLS:
-            if _names_flow_db(a[1:] + bodies) and _sqlite_writes(s):
-                return True
+def touches_flow_store(command: str, simples) -> bool:
+    if _inside_flow_home(_CWD[0]):
+        return not all(_FLOW_CLI.match(s.argv[0]) for s in simples if s.argv)
+    for s in simples:
+        argv = s.argv
+        if not argv:
             continue
-        if name in _SQLITE_TOOLS and _names_flow_db(a[1:]):
+        name = os.path.basename(argv[0])
+        cmd = s.cmd
+        redirs = [r.value for r in cmd.redirs]
+        if any(_names_flow_store(r) for r in redirs):
             return True
-        if _INTERPRETERS.match(name):
-            if _names_flow_db(a[1:] + bodies):
-                return True
+        if _FLOW_CLI.match(name):
             continue
-        hit = [x for x in a[1:] if _FLOW_DB in x]
-        if not hit:
+        if name in _SQLITE_SHELLS and _sqlite_file_unreadable(argv):
+            return True
+        if _shows_only(argv, cmd):
             continue
-        if name in _FLOW_WRITERS:
-            return True
-        if name in _FLOW_COPIERS and (_FLOW_DB in a[-1] or '-t' in a):
-            return True
-        if name in ('sed', 'perl') and any(x == '-i' or x.startswith(('-i', '--in-place')) for x in a[1:]):
-            return True
-        if name == 'dd' and any(x.startswith('of=') and _FLOW_DB in x for x in a):
+        words = list(cmd.argv) + list(argv) + list(cmd.herestrings)
+        if name not in ('cat', 'tee'):
+            words += [h.body for h in cmd.heredocs]
+        if any(_names_flow_store(w) for w in words):
             return True
     return False
 
@@ -2699,10 +2661,10 @@ MATERIAL_RULES = [
 # /bendit:guard-report reads -- by PARSING this file, so it stays a literal.
 # A refusal that is not a rule anyone would turn off (a payload it cannot
 # read, a crash) is logged as payload-unreadable / guard-error and kept out.
-SPECIAL_RULES = ['deletes-own-cwd', 'trust-approval', 'trust-file-write', 'flow-db-write',
+SPECIAL_RULES = ['deletes-own-cwd', 'trust-approval', 'trust-file-write', 'flow-db-access',
                  'installer-preanswer']
 RULES = [
-    'deletes-own-cwd', 'trust-approval', 'trust-file-write', 'flow-db-write', 'installer-preanswer',
+    'deletes-own-cwd', 'trust-approval', 'trust-file-write', 'flow-db-access', 'installer-preanswer',
     'rm-recursive', 'find-delete', 'destructive-sql', 'supabase-push-reset',
     'prisma-reset', 'force-push', 'push-deletes-remote-refs', 'send-pack-force',
     'force-with-lease-foreign', 'git-clean-force',
@@ -2797,8 +2759,8 @@ def _verdict(command: str):
             return 'trust-approval', TRUST_REASON
         if writes_trust_file(command, simples):
             return 'trust-file-write', TRUST_FILE_REASON
-        if writes_flow_db(command, simples):
-            return 'flow-db-write', FLOW_DB_REASON
+        if touches_flow_store(command, simples):
+            return 'flow-db-access', FLOW_DB_REASON
         if preanswers_installer(command):
             return 'installer-preanswer', INSTALLER_REASON
         for rule, reason, rule_id in COMMAND_RULES:

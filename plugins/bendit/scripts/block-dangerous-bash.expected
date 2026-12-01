@@ -1982,267 +1982,293 @@ exit 0
 exit 0
 (silent)
 
-=== flow db: sqlite3 insert
+=== flow store: sqlite3 insert
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: sqlite3 update
+=== flow store: delete with a WHERE
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: sqlite3 delete with a WHERE
+=== flow store: pragma user_version(999)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: drop table
+=== flow store: pragma journal_mode(delete)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: insert or replace
+=== flow store: -Ac select (archive create)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: a write after a select
+=== flow store: -Au select
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: pragma that sets
+=== flow store: .read a file
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: attach it from another db
+=== flow store: .system in a script
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: .import
+=== flow store: a SELECT reads the tokens
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: .restore
+=== flow store: .tables reads it too
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: -cmd write
+=== flow store: -readonly is still access
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: -init runs a file unseen
+=== flow store: .backup onto it
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: writefile() in a select
+=== flow store: SQL from a file
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: SQL in a heredoc
+=== flow store: SQL in a heredoc
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: SQL echoed in
+=== flow store: cd into the home first
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: SQL from a file it cannot read
+=== flow store: the home in a variable
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: SQL from cat
+=== flow store: the name built from pieces
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: a variable naming it
+=== flow store: through BENDIT_FLOW_HOME
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: inside bash -c
+=== flow store: ${BENDIT_FLOW_HOME}
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: through BENDIT_FLOW_HOME
+=== flow store: $HOME/.bendit-flow
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: python3 -c naming it
+=== flow store: an absolute home path
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: node -e naming it
+=== flow store: a Linux home path
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: bun -e naming it
+=== flow store: the dev home
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: python heredoc naming it
+=== flow store: cat the token key
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: a script given the file
+=== flow store: the keychain item
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: > onto it
+=== flow store: secret-tool lookup
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: >> onto the -wal
+=== flow store: python builds the path
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: > onto the -shm
+=== flow store: python names the file
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: cp over it
+=== flow store: node -e
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: mv over it
+=== flow store: php -r
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: mv it away
+=== flow store: osascript
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: rm the -wal
+=== flow store: awk redirect
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: tee into it
+=== flow store: curl -o onto it
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: dd onto it
+=== flow store: sort -o onto it
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: sed -i on it
+=== flow store: tar -x into the home
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== flow db: sqlite-utils insert
+=== flow store: ln -sf it elsewhere
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
 If this is genuinely required, ask the human to run it.
 
-=== CONTROL: flow db .tables
+=== flow store: xargs feeds sqlite3
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: destructive SQL through a database client (DROP/TRUNCATE, ALTER TABLE ... DROP, or DELETE with no WHERE).
+If this is genuinely required, ask the human to run it.
+
+=== flow store: find -exec
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: > onto the -journal
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: cp it out to read
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: git checkout of it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: inside bash -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== flow store: sqlite3 on a path it cannot read
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: another sqlite db
 exit 0
 (silent)
 
-=== CONTROL: flow db .schema runs
+=== CONTROL: another db's tables
 exit 0
 (silent)
 
-=== CONTROL: flow db SELECT
+=== CONTROL: the bendit-flow CLI
 exit 0
 (silent)
 
-=== CONTROL: flow db SELECT with options
+=== CONTROL: the CLI with its home set
 exit 0
 (silent)
 
-=== CONTROL: flow db options after the file
+=== CONTROL: a repo's .bendit-flow run folder
 exit 0
 (silent)
 
-=== CONTROL: flow db SELECT replace()
+=== CONTROL: a repo's run folder, absolute
 exit 0
 (silent)
 
-=== CONTROL: flow db pragma table_info
+=== CONTROL: echo that names the file
 exit 0
 (silent)
 
-=== CONTROL: flow db SELECT into a file
-exit 0
-(silent)
-
-=== CONTROL: flow db SELECT in a heredoc
-exit 0
-(silent)
-
-=== CONTROL: copy the flow db to read
-exit 0
-(silent)
-
-=== CONTROL: ls and cat the flow db
-exit 0
-(silent)
-
-=== CONTROL: another db's write
+=== CONTROL: an ordinary listing
 exit 0
 (silent)
 

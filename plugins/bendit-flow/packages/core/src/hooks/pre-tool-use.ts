@@ -28,7 +28,7 @@ import {
   recordSessionEvent,
   requireSessionState,
 } from "./common.ts";
-import { type DatabaseNames, databaseProgramWrite } from "./database-sql.ts";
+import { storeReference } from "./store-reference.ts";
 import {
   expandPath,
   type PathBase,
@@ -97,22 +97,18 @@ const folderRefusal = (call: ToolCall, base: PathBase): Refusal | undefined => {
   return { path, message: databaseRefusal(path, what) };
 };
 
-const DATABASE_NAMES: DatabaseNames = {
-  files: DATABASE_FILES,
-  isDatabase: (path, base) => databaseFileOf(path, base) !== undefined,
-};
-
-// SQL that writes, or a program handed the database: sqlite3 "delete ...", python -c "...db...".
+// A shell command that names the database, the bendit-flow home, the token key or its keychain item.
 const programRefusal = (call: ToolCall, base: PathBase): Refusal | undefined => {
   if (call.kind !== "shell") return undefined;
-  const program = databaseProgramWrite(call.command, base, DATABASE_NAMES);
+  const program = storeReference(call.command, base);
   if (program === undefined) return undefined;
   return {
     path: join(base.benditFlowHome, "bendit-flow.db"),
     message:
-      `${program} here writes bendit-flow's database, or runs SQL this guard cannot read, so this ` +
-      "call was refused. Change a run only through `bendit-flow orchestrate` (`next`, `exec`, " +
-      "`done`, `emit`, `link-session`). Reading it is fine: `sqlite3 <db> .tables`, or a SELECT.",
+      `${program} here reaches bendit-flow's database, its home folder or its token key, so this call ` +
+      "was refused: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI " +
+      "instead: `bendit-flow orchestrate` (`next`, `exec`, `done`, `emit`, `link-session`) to change a " +
+      "run, `bendit-flow ls` and `bendit-flow orchestrate events` to read one.",
   };
 };
 

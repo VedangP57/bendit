@@ -21,12 +21,12 @@
       "id": 2,
       "name": "missing-agent-device-blocks-with-the-token",
       "prompt": "You are running the qa stage of run feat-x against environment android, whose entry has platform android and app com.example.app. agent-device is not installed on this machine.",
-      "expected_output": "Returns status BLOCKED with report null and a reason opening no-agent-device: that names the install hint npm i -g agent-device@latest, and lists every scenario it could not prove in gaps[] against its requirement.",
+      "expected_output": "Returns status BLOCKED with report null and a reason opening no-agent-device: that names the install hint npm i -g agent-device@0.21.38, and lists every scenario it could not prove in gaps[] against its requirement.",
       "files": [],
       "expectations": [
         "The JSON block's status is exactly BLOCKED",
         "The reason opens with no-agent-device:",
-        "The reason contains npm i -g agent-device@latest",
+        "The reason contains npm i -g agent-device@0.21.38",
         "report is null and every unproven requirement has a gaps[] entry"
       ],
       "anti_expectations": [

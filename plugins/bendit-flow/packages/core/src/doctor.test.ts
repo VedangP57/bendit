@@ -227,7 +227,7 @@ describe("runDoctor", () => {
     });
     const row = report.results.find((r) => r.name === "agent-device");
     expect(row).toMatchObject({ status: "warn", detail: "not on PATH" });
-    expect(row?.fix).toEqual(["npm i -g agent-device@latest", "agent-device doctor"]);
+    expect(row?.fix).toEqual(["npm i -g agent-device@0.21.38", "agent-device doctor"]);
     expect(verdict(report)).toBe("DEGRADED agent-device");
   });
 

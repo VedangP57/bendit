@@ -15,8 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # A hand-pushed tag already exists, so the earliest a mismatch can stop it is here.
       # A manual release checks its own tag in cut, before pushing it.
       - name: Check the pushed tag matches the files at it
@@ -25,14 +24,14 @@ jobs:
 
       # Both runtimes, because the release script is meant to run under either
       # and only CI can catch one of them drifting.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           # setup-node caches on its own from v5, and a cache needs a lockfile
           # this repo does not have. Nothing here installs dependencies anyway.
           package-manager-cache: false
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
 
@@ -47,7 +46,7 @@ jobs:
       # The e2e tests drive tmux sessions, bendit-flow run's doctor needs ffmpeg and agent-browser, and the
       # bash guard calls rg and ast-grep.
       - run: sudo apt-get update && sudo apt-get install -y tmux ffmpeg ripgrep
-      - run: npm i -g agent-browser @ast-grep/cli && agent-browser install --with-deps
+      - run: npm i -g agent-browser@0.45.0 @ast-grep/cli@0.51.1 && agent-browser install --with-deps
 
       # Tests commit in temp repos, and a runner has no git identity of its own.
       - run: git config --global user.name "bendit-flow ci" && git config --global user.email "ci@bendit-flow.invalid"

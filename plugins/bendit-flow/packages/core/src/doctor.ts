@@ -268,7 +268,7 @@ export const CHECKS: readonly Check[] = [
   {
     name: "agent-device",
     optional: true,
-    fix: ["npm i -g agent-device@latest", "agent-device doctor"],
+    fix: ["npm i -g agent-device@0.21.38", "agent-device doctor"],
     run: checkBinary("agent-device"),
   },
   {

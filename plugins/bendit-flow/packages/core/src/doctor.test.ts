@@ -19,6 +19,7 @@ import {
   buildNotifierCheck,
   buildOptInCheck,
   buildSamskaraCheck,
+  buildTokenScrubCheck,
   CHECKS,
   checkSqlite,
   evaluate,
@@ -89,6 +90,7 @@ const BUILT_IN_NAMES = [
   "agent-device",
   "ffmpeg",
   "samskara",
+  "token-scrub",
 ];
 
 describe("runDoctor", () => {
@@ -770,5 +772,19 @@ describe("the opt-ins row", () => {
     expect(row.detail).toContain("auto-approve (config)");
     expect(row.detail).toContain("allow-project-mcp (config)");
     expect(row.detail).toContain("allow-trust-writes (workflow)");
+  });
+});
+
+describe("the token-scrub row", () => {
+  test("ok with no marker; a WARN naming the file while plain-text token bytes may remain", async () => {
+    const home = realpathSync(await mkdtemp(join(tmpdir(), "doctor-scrub-")));
+    const check = buildTokenScrubCheck(() => home);
+    const context = { root: home, exec: fakeExec({}) };
+    expect(await evaluate(check, context)).toMatchObject({ name: "token-scrub", status: "ok" });
+
+    await writeFile(join(home, "token-scrub.pending"), "x");
+    const row = await evaluate(check, context);
+    expect(row).toMatchObject({ name: "token-scrub", status: "warn" });
+    expect(row.detail).toContain("bendit-flow.db");
   });
 });

@@ -298,9 +298,8 @@ export const userRepository = (db: Db, key: TokenKey): IUserRepository => ({
 });
 
 // Tokens an older bendit-flow stored as plain text are encrypted in place, all in one write, so none
-// is lost: a failure (no key) leaves every row as it was and opening fails. Then the plain text is
-// scrubbed from the file: secure_delete zeroes what the update frees, VACUUM rewrites the file
-// without free pages, and the checkpoint empties the write-ahead log, which held the old pages.
+// is lost: a failure (no key) leaves every row as it was and opening fails. The caller then scrubs
+// the old bytes (scrubFreedBytes).
 export const encryptPlaintextTokens = (sqlite: Database, key: TokenKey): number => {
   const plain = sqlite
     .query<{ rowid: number; token: string }, []>(
@@ -314,16 +313,28 @@ export const encryptPlaintextTokens = (sqlite: Database, key: TokenKey): number 
       for (const row of plain) update.run(encryptToken(row.token, key()), row.rowid);
     })
     .immediate();
-  // The tokens are safe once the update commits; a scrub that another connection blocks is
-  // reported, not fatal, and the bytes it left go at the next VACUUM.
+  return plain.length;
+};
+
+// Takes old plain text out of the file: VACUUM rewrites it without free pages (secure_delete is on,
+// so what it frees is zeroed), and a TRUNCATE checkpoint copies the log into the file and empties
+// it. True only when the checkpoint finished: another connection's open read keeps it busy, and the
+// old pages then stay in the file until a later open scrubs again.
+// It does not wait on the other connection (busy_timeout 0 while it runs), so an open stays quick.
+export const scrubFreedBytes = (sqlite: Database): boolean => {
+  const wait = sqlite.query<{ timeout: number }, []>("PRAGMA busy_timeout").get()?.timeout ?? 0;
+  sqlite.run("PRAGMA busy_timeout = 0");
   try {
     sqlite.run("VACUUM");
-    sqlite.run("PRAGMA wal_checkpoint(TRUNCATE)");
-  } catch (error) {
-    const why = error instanceof Error ? error.message : String(error);
-    console.warn(
-      `bendit-flow: GitHub tokens are now encrypted, but their old plain-text bytes could not be scrubbed from bendit-flow.db yet (${why})`,
-    );
+    const result = sqlite
+      .query<{ busy: number; log: number; checkpointed: number }, []>(
+        "PRAGMA wal_checkpoint(TRUNCATE)",
+      )
+      .get();
+    return result !== null && result.busy === 0;
+  } catch {
+    return false;
+  } finally {
+    sqlite.run(`PRAGMA busy_timeout = ${wait}`);
   }
-  return plain.length;
 };

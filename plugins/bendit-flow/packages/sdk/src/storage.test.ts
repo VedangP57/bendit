@@ -7,7 +7,7 @@ import type { Event, NodeRun, State } from "./contracts.ts";
 import type { CommentDraft } from "./events.ts";
 import type { Project, RunDraft } from "./registry.ts";
 import type { IStorage } from "./repositories.ts";
-import { memoryStorage, openExistingStorage, openStorage } from "./storage.ts";
+import { memoryStorage, openExistingStorage, openStorage, TOKEN_SCRUB_MARKER } from "./storage.ts";
 
 const TABLES = [
   "api_tokens",
@@ -398,6 +398,37 @@ describe("GitHub tokens at rest", () => {
     expect(row?.token.startsWith("enc:v1:")).toBe(true);
   });
 
+  test("plain text a busy checkpoint left behind is marked, scrubbed at the next open, and the mark cleared", async () => {
+    const home = freshHome();
+    const old = openStorage(home);
+    const [id] = await old.users.saveGitHubUser({ ...ALEX, token: "gho_placeholder" });
+    await old.close();
+    const raw = new Database(join(home, "bendit-flow.db"));
+    raw.run("update user_accounts set token = ? where user_id = ?", [SECRET, id]);
+    raw.close();
+    // Another connection (the server) holds a read while the migration runs, so its checkpoint
+    // cannot truncate the log.
+    const reader = new Database(join(home, "bendit-flow.db"));
+    reader.run("BEGIN");
+    reader.query("select count(*) from user_accounts").get();
+
+    const migrating = openStorage(home);
+    expect((await migrating.users.find(id))?.accounts.github?.token).toBe(SECRET);
+    await migrating.close();
+    reader.run("COMMIT");
+    reader.close();
+    expect(existsSync(join(home, TOKEN_SCRUB_MARKER))).toBe(true);
+    // The busy checkpoint really left the old plain text on disk.
+    expect(dbBytes(home).includes(SECRET)).toBe(true);
+
+    const next = openStorage(home);
+    expect((await next.users.find(id))?.accounts.github?.token).toBe(SECRET);
+    await next.close();
+
+    expect(dbBytes(home).includes(SECRET)).toBe(false);
+    expect(existsSync(join(home, TOKEN_SCRUB_MARKER))).toBe(false);
+  });
+
   test("revoking a user deletes their stored GitHub token", async () => {
     const home = freshHome();
     const storage = openStorage(home);
@@ -421,7 +452,11 @@ describe("GitHub tokens at rest", () => {
     const storage = openStorage(home);
     const [id] = await storage.users.saveGitHubUser({ ...ALEX, token: SECRET });
     await storage.close();
-    rmSync(join(home, "token.key"));
+    // The key is gone wherever it was kept: a key file, or the test run's fake keychain.
+    const fakeKeychain = process.env.BENDIT_FLOW_FAKE_KEYCHAIN ?? "";
+    expect(existsSync(join(home, "token.key")) || existsSync(fakeKeychain)).toBe(true);
+    rmSync(join(home, "token.key"), { force: true });
+    if (fakeKeychain !== "") rmSync(fakeKeychain, { recursive: true, force: true });
 
     const reopened = openStorage(home);
     const github = (await reopened.users.find(id))?.accounts.github;

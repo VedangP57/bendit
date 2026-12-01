@@ -1,6 +1,7 @@
 import { access, constants } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
+  benditFlowHome,
   type Check,
   type CheckContext,
   type CheckStatus,
@@ -26,7 +27,12 @@ import {
   type Samskara,
   warn,
 } from "@bendit-flow/sdk";
-import { checkSqliteVersion, OPT_IN_FLAGS, sqliteVersion } from "@bendit-flow/sdk/internal";
+import {
+  checkSqliteVersion,
+  OPT_IN_FLAGS,
+  sqliteVersion,
+  TOKEN_SCRUB_MARKER,
+} from "@bendit-flow/sdk/internal";
 import * as z from "zod";
 import { findMissingNotifierKeys } from "./notifier.ts";
 import { pickNotifier } from "./notifier-subscriber.ts";
@@ -211,6 +217,25 @@ export const buildOptInCheck = (workflowPolicies: PolicyLayer | undefined): Chec
   run: (context) => checkOptIns(context, workflowPolicies),
 });
 
+// Plain-text GitHub token bytes may remain in bendit-flow.db while this marker is there: an
+// encryption's scrub was blocked by another connection. Every open retries it.
+export const buildTokenScrubCheck = (home: () => string): Check => ({
+  name: "token-scrub",
+  fix: [
+    "stop every bendit-flow process (bendit-flow server stop), then run any bendit-flow command",
+  ],
+  run: async () => {
+    const marker = join(home(), TOKEN_SCRUB_MARKER);
+    const pending = await access(marker, constants.F_OK).then(
+      () => true,
+      () => false,
+    );
+    return pending
+      ? warn(`plain-text GitHub token bytes may remain in bendit-flow.db (${marker})`)
+      : ok("no plain-text token bytes pending");
+  },
+});
+
 // bendit-flow.db needs SQLite 3.38; macOS ships it with the system, Linux with bendit-flow's own bun.
 export const checkSqlite = (found: string): Outcome => {
   const checked = checkSqliteVersion(found);
@@ -286,6 +311,7 @@ export const CHECKS: readonly Check[] = [
     ],
     run: checkSamskara,
   },
+  buildTokenScrubCheck(() => benditFlowHome()),
 ];
 
 // Applied in summarize, which every row passes through, so an optional row can never block.

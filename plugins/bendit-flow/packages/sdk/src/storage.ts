@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { openDatabase, SESSION_MIGRATIONS } from "./db.ts";
@@ -15,7 +15,12 @@ import { projectRepository } from "./storage/projects.ts";
 import { runRepository } from "./storage/runs.ts";
 import { sessionLogStore } from "./storage/session-logs.ts";
 import { triggerRepository } from "./storage/triggers.ts";
-import { encryptPlaintextTokens, type TokenKey, userRepository } from "./storage/users.ts";
+import {
+  encryptPlaintextTokens,
+  scrubFreedBytes,
+  type TokenKey,
+  userRepository,
+} from "./storage/users.ts";
 import { loadTokenKey } from "./token-crypto.ts";
 
 // Loaded once, on first use: opening the database alone never asks the keychain.
@@ -27,11 +32,35 @@ const lazyKey = (load: () => Uint8Array): TokenKey => {
   };
 };
 
-const sqliteStorage = (sqlite: Database, key: TokenKey): IStorage => {
+// Left in the bendit-flow home while plain-text token bytes may remain in bendit-flow.db: a scrub
+// another connection blocked. Every open retries it; the doctor warns while it is there.
+export const TOKEN_SCRUB_MARKER = "token-scrub.pending";
+
+// Plain text to scrub (tokens just encrypted, or a scrub an earlier open left pending) is scrubbed
+// now; the marker stays until a scrub finishes.
+const scrubPlaintext = (sqlite: Database, migrated: number, marker: string | undefined): void => {
+  if (marker === undefined || (migrated === 0 && !existsSync(marker))) return;
+  if (scrubFreedBytes(sqlite)) {
+    rmSync(marker, { force: true });
+    return;
+  }
+  writeFileSync(
+    marker,
+    "GitHub tokens are encrypted, but plain-text bytes may remain in bendit-flow.db\n",
+    {
+      mode: 0o600,
+    },
+  );
+  console.warn(
+    "bendit-flow: GitHub tokens are encrypted, but another connection kept their old plain-text bytes in bendit-flow.db; the next open scrubs them",
+  );
+};
+
+const sqliteStorage = (sqlite: Database, key: TokenKey, marker?: string): IStorage => {
   const db = drizzle(sqlite, { schema: tables });
   // What a token update frees is zeroed, so an old token's bytes do not linger in a free page.
   sqlite.run("PRAGMA secure_delete = ON");
-  encryptPlaintextTokens(sqlite, key);
+  scrubPlaintext(sqlite, encryptPlaintextTokens(sqlite, key), marker);
   return {
     users: userRepository(db, key),
     runs: runRepository(db),
@@ -48,6 +77,7 @@ export const openStorage = (home: string): IStorage => {
   return sqliteStorage(
     openDatabase(join(home, "bendit-flow.db")),
     lazyKey(() => loadTokenKey(home)),
+    join(home, TOKEN_SCRUB_MARKER),
   );
 };
 
@@ -59,6 +89,7 @@ export const openExistingStorage = (home: string): IStorage => {
   return sqliteStorage(
     openDatabase(path),
     lazyKey(() => loadTokenKey(home)),
+    join(home, TOKEN_SCRUB_MARKER),
   );
 };
 

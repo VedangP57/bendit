@@ -136,6 +136,7 @@ export {
   openExistingStorage,
   openSessionStore,
   openStorage,
+  TOKEN_SCRUB_MARKER,
   useStorage,
   withStorage,
 } from "./storage.ts";

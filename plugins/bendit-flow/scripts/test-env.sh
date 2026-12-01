@@ -20,6 +20,9 @@ export BENDIT_FLOW_SECURITY_BIN="$fakes/security" BENDIT_FLOW_SECRET_TOOL_BIN="$
 export BENDIT_FLOW_GH_BIN="$fakes/gh"
 # Every fake appends its argv here, for the whole run; kept afterwards, so a run can be checked.
 export FAKE_LOG="${FAKE_LOG:-$(mktemp "${TMPDIR:-/tmp}/bendit-flow-fake-calls.XXXXXX")}"
+# The latest bendit-flow version is read from the public repo; no test may reach it. Port 9 on
+# loopback refuses at once, so a test that forgets its own fake fails instead of going online.
+export BENDIT_FLOW_MAIN_URL="${BENDIT_FLOW_MAIN_URL:-http://127.0.0.1:9/plugin.json}"
 export GIT_CONFIG_GLOBAL="$cfg" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never
 unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 "$@"; code=$?

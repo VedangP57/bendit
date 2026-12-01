@@ -6,16 +6,13 @@ import { createInterface } from "node:readline/promises";
 import {
   agentBinary,
   BENDIT_FLOW_REPO,
+  claudeTracksLatest,
+  type LatestVersion,
+  latestFlowVersion,
   uninstallPlugin,
   type WorkflowAgent,
 } from "@bendit-flow/core";
-import {
-  benditFlowHome,
-  execWithTimeout,
-  type Result,
-  spawnInteractive,
-  toolPath,
-} from "@bendit-flow/sdk";
+import { benditFlowHome, execWithTimeout, type Result, spawnInteractive } from "@bendit-flow/sdk";
 import { isCompiled, VERSION } from "@bendit-flow/sdk/internal";
 import { Command } from "@commander-js/extra-typings";
 import * as z from "zod";
@@ -115,34 +112,10 @@ const MANAGED_UNINSTALL: Readonly<Record<PackageManager, string>> = {
 const realExecPath = (): string => realpathSync(process.execPath);
 const DEV_UNINSTALL = "bendit-flow-dev is this checkout: there is nothing to uninstall";
 
-const ghAuthToken = (): string | null => {
-  const result = Bun.spawnSync([toolPath("gh"), "auth", "token"], {
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  return result.success ? result.stdout.toString() : null;
-};
-
-// The repo is private, so every API call needs a token from someone who can see it.
-export const githubToken = (
-  env: Readonly<Record<string, string | undefined>>,
-  gh: () => string | null = ghAuthToken,
-): string | null => {
-  const token = env.GH_TOKEN || env.GITHUB_TOKEN || gh()?.trim();
-  return token ? token : null;
-};
-
-const authorization = (token: string | null): Record<string, string> =>
-  token === null ? {} : { Authorization: `Bearer ${token}` };
-
-// An asset's API URL redirects to storage that rejects a second credential, so the token goes
-// only to the API and the redirect is followed without it.
-const download = async (url: string, token: string | null): Promise<Uint8Array> => {
-  const headers = { ...authorization(token), Accept: "application/octet-stream" };
-  const first = await fetch(url, { headers, redirect: "manual" });
-  const location = first.headers.get("location");
-  const response =
-    first.status >= 300 && first.status < 400 && location ? await fetch(location) : first;
+// The repo is public: releases and their files download with no credential, so the updater never
+// runs gh and never reads a token. An asset's API URL redirects to storage, which fetch follows.
+const download = async (url: string): Promise<Uint8Array> => {
+  const response = await fetch(url, { headers: { Accept: "application/octet-stream" } });
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   return new Uint8Array(await response.arrayBuffer());
 };
@@ -153,15 +126,12 @@ const sha256 = (bytes: Uint8Array): string =>
 export type UpdateTarget = Readonly<{
   execPath: string;
   releasesUrl: string;
-  token: string | null;
   version: string;
+  // The version Claude would install (main's plugin.json); see claudeTracksLatest.
+  latest: LatestVersion;
 }>;
 
-type ReleaseSource = Omit<UpdateTarget, "token">;
-
 const RELEASES_URL = `https://api.github.com/repos/${BENDIT_FLOW_REPO}/releases?per_page=30`;
-
-const NO_ACCESS = `bendit-flow is private: run gh auth login with an account that can see ${BENDIT_FLOW_REPO}, or set GH_TOKEN`;
 
 const assetUrl = (releases: Releases, tag: string, name: string): string => {
   const url = releases.find((r) => r.tag_name === tag)?.assets.find((a) => a.name === name)?.url;
@@ -177,8 +147,8 @@ const replaceBinary = async (
   asset: string,
 ): Promise<string | null> => {
   const [binary, checksums] = await Promise.all([
-    download(assetUrl(releases, tag, asset), target.token),
-    download(assetUrl(releases, tag, "checksums.txt"), target.token).then((bytes) =>
+    download(assetUrl(releases, tag, asset)),
+    download(assetUrl(releases, tag, "checksums.txt")).then((bytes) =>
       new TextDecoder().decode(bytes),
     ),
   ]);
@@ -222,17 +192,25 @@ export const runUpdate = async (
 ): Promise<UpdateOutcome> => {
   const asset = assetName(process.platform, process.arch);
   const listed = await fetch(target.releasesUrl, {
-    headers: { ...authorization(target.token), Accept: "application/vnd.github+json" },
+    headers: { Accept: "application/vnd.github+json" },
   });
   if (!listed.ok) {
-    const hint = listed.status === 404 || listed.status === 401 ? `\n${NO_ACCESS}` : "";
-    return failed(`could not list releases: HTTP ${listed.status}${hint}`);
+    return failed(
+      `could not list releases at ${target.releasesUrl}: HTTP ${listed.status}; the installed bendit-flow is unchanged`,
+    );
   }
   const releases = ReleasesSchema.parse(await listed.json());
   const tag = pickRelease(releases, asset, preRelease);
-  if (tag === null) return failed(`no release has ${asset}`);
+  if (tag === null) return failed(`no release has ${asset} and checksums.txt`);
   // Not newer is not the same tag: a pre-release is ahead of the newest stable release.
-  if (Bun.semver.order(tag.slice(1), target.version) <= 0) {
+  const newer = Bun.semver.order(tag.slice(1), target.version) > 0;
+  // Claude's plugin comes from bendit's unpinned marketplace, the latest release: a version it
+  // cannot match is refused here, before the binary or any plugin moves.
+  if (named === undefined || named.includes("claude")) {
+    const tracked = await claudeTracksLatest(newer ? tag.slice(1) : target.version, target.latest);
+    if (!tracked.ok) return failed(tracked.error);
+  }
+  if (!newer) {
     console.log(`bendit-flow ${target.version} is up to date: the newest release is ${tag}`);
   } else {
     const problem = await replaceBinary(target, releases, tag, asset);
@@ -254,16 +232,14 @@ const runManagedUpdate = async (
   return { code: await installPluginWith(update.binary, named), binaryReady: true };
 };
 
-// Only the release download needs the token, so a Homebrew or npm update works without gh.
 const update = async (
   named: readonly WorkflowAgent[] | undefined,
   preRelease: boolean,
-  source: ReleaseSource,
-  env: Readonly<Record<string, string | undefined>>,
+  source: UpdateTarget,
 ): Promise<UpdateOutcome> => {
   const execPath = realpathSync(source.execPath);
   const manager = installedBy(execPath);
-  if (manager === null) return runUpdate({ ...source, token: githubToken(env) }, named, preRelease);
+  if (manager === null) return runUpdate(source, named, preRelease);
   const managed = managedUpdate(manager, execPath, preRelease);
   return managed.ok ? runManagedUpdate(managed.value, named) : failed(managed.error);
 };
@@ -273,7 +249,7 @@ export type UpdateRequest = Readonly<{
   preRelease: boolean;
   env: Readonly<Record<string, string | undefined>>;
   // The release this binary updates from; built from this process when absent.
-  target?: ReleaseSource;
+  target?: UpdateTarget;
 }>;
 
 // The update command without the restart warning, which the action prints once the binary is ready.
@@ -289,8 +265,9 @@ export const updateBenditFlow = async (
     releasesUrl: RELEASES_URL,
     execPath: process.execPath,
     version: VERSION,
+    latest: latestFlowVersion(env),
   };
-  return update(agent, preRelease, from, env);
+  return update(agent, preRelease, from);
 };
 
 export const updateCommand = () =>

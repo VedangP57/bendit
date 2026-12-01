@@ -20,9 +20,16 @@ const sha256 = (text: string): string => createHash("sha256").update(text).diges
 const fakeBenditFlow = (version: string, log: string): string =>
   `#!/bin/sh\nif [ "$1" = "--version" ]; then echo ${version}; exit 0; fi\necho "${version} $*" >> "${log}"\n`
 
-const releaseFiles = (version: string, log: string, checksum?: string): Record<string, string> => {
+// A release's files, and main's bendit-flow plugin.json (at MAIN, the release's own version unless
+// given): what a Claude install would get.
+const releaseFiles = (version: string, log: string, checksum?: string, main = version): Record<string, string> => {
   const script = fakeBenditFlow(version, log)
-  return { [ASSET]: script, "checksums.txt": `${checksum ?? sha256(script)}  ${ASSET}\n` }
+  return {
+    [ASSET]: script,
+    "checksums.txt": `${checksum ?? sha256(script)}  ${ASSET}\n`,
+    "main-plugin.json": `{\n  "name": "bendit-flow",\n  "version": "${main}"\n}\n`,
+    "plugin.json": `{\n  "name": "bendit-flow",\n  "version": "${main}"\n}\n`,
+  }
 }
 
 const servers: { close: () => void }[] = []
@@ -62,7 +69,7 @@ const fakeCurl = (bin: string, files: Readonly<Record<string, string>> | null): 
   const fetch =
     files === null
       ? 'echo "curl: (22) The requested URL returned error: 404" >&2; exit 22'
-      : `cp "${store}/$(basename "$url")" "$out"`
+      : `if [ -n "$out" ]; then cp "${store}/$(basename "$url")" "$out"; else cat "${store}/$(basename "$url")"; fi`
   const script = [
     "#!/bin/sh",
     'url=""; out=""; prev=""',
@@ -81,7 +88,15 @@ type Installed ={ readonly code: number | null; readonly stdout: string; readonl
 const install = (home: string, url: string, agentBin: string, env: Record<string, string> = {}): Promise<Installed> =>
   new Promise((done) => {
     const child = spawn("sh", [INSTALL], {
-      env: { HOME: home, SHELL: "/bin/zsh", PATH: `${agentBin}:/usr/bin:/bin`, BENDIT_FLOW_RELEASE_URL: url, ...env },
+      env: {
+        HOME: home,
+        SHELL: "/bin/zsh",
+        PATH: `${agentBin}:/usr/bin:/bin`,
+        BENDIT_FLOW_RELEASE_URL: url,
+        // Main's plugin.json beside the release; with no release URL, the default (fake curl's).
+        ...(url === "" ? {} : { BENDIT_FLOW_MAIN_URL: `${url}/main-plugin.json` }),
+        ...env,
+      },
     })
     let stdout = ""
     let stderr = ""
@@ -220,11 +235,14 @@ describe("install.sh", () => {
     assert.equal(pinned.code, 0, pinned.stderr)
     assert.equal(latest.code, 0, latest.stderr)
     const base = "https://github.com/VedangP57/bendit/releases"
+    const main = "https://raw.githubusercontent.com/VedangP57/bendit/main/plugins/bendit-flow/.claude-plugin/plugin.json"
     assert.deepEqual(logLines(curlLog), [
       `${base}/download/v0.0.9/${ASSET}`,
       `${base}/download/v0.0.9/checksums.txt`,
+      main,
       `${base}/latest/download/${ASSET}`,
       `${base}/latest/download/checksums.txt`,
+      main,
     ])
   })
 
@@ -238,5 +256,48 @@ describe("install.sh", () => {
     assert.match(result.stderr, /BENDIT_FLOW_VERSION=vX\.Y\.Z/)
     assert.match(result.stderr, /VedangP57\/bendit/)
     assert.deepEqual(readdirSync(home), [])
+  })
+
+  test("with Claude, refuses a release that is not main's version, or main it cannot read, before installing anything", async () => {
+    const home = temp("bendit-flow-install-home-")
+    const log = join(temp("bendit-flow-install-log-"), "log")
+    const url = await serve({
+      ...under("/v0.0.1", releaseFiles("0.0.1", log)),
+      ...under("/old", releaseFiles("0.0.1", log, undefined, "0.0.2")),
+    })
+    const agents = fakeAgents(["claude"])
+    const binary = join(home, ".bendit-flow/bin/bendit-flow")
+    const first = await install(home, `${url}/v0.0.1`, agents)
+    assert.equal(first.code, 0, first.stderr)
+    const before = readFileSync(binary, "utf8")
+
+    const behind = await install(home, `${url}/old`, agents)
+    const unread = await install(home, `${url}/v0.0.1`, agents, { BENDIT_FLOW_MAIN_URL: "http://127.0.0.1:9/plugin.json" })
+
+    assert.notEqual(behind.code, 0)
+    assert.match(behind.stderr, /bendit-flow 0\.0\.1 cannot be installed for Claude/)
+    assert.match(behind.stderr, /latest release, 0\.0\.2/)
+    assert.match(behind.stderr, /BENDIT_FLOW_AGENTS=codex/)
+    assert.notEqual(unread.code, 0)
+    assert.match(unread.stderr, /could not read the latest bendit-flow version/)
+    assert.equal(readFileSync(binary, "utf8"), before)
+    assert.deepEqual(readdirSync(join(home, ".bendit-flow/bin")).sort(), ["bendit-flow", "bendit-flow-remote"])
+    assert.deepEqual(logLines(log), ["0.0.1 plugin install"])
+  })
+
+  test("without Claude (BENDIT_FLOW_AGENTS=codex, or no claude found) installs an older release and never asks main", async () => {
+    const log = join(temp("bendit-flow-install-log-"), "log")
+    const url = await serve(under("/old", releaseFiles("0.0.1", log, undefined, "0.0.2")))
+    const unread = { BENDIT_FLOW_MAIN_URL: "http://127.0.0.1:9/plugin.json" }
+
+    const codex = await install(temp("bendit-flow-install-home-"), `${url}/old`, fakeAgents(["claude", "codex"]), {
+      BENDIT_FLOW_AGENTS: "codex",
+      ...unread,
+    })
+    const none = await install(temp("bendit-flow-install-home-"), `${url}/old`, fakeAgents(["codex"]), unread)
+
+    assert.equal(codex.code, 0, codex.stderr)
+    assert.equal(none.code, 0, none.stderr)
+    assert.deepEqual(logLines(log), ["0.0.1 plugin install --agent codex", "0.0.1 plugin install"])
   })
 })

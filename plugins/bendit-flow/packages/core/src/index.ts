@@ -43,8 +43,11 @@ export { orchestrateCommand } from "./orchestrate.ts";
 export { buildPlanPage, PLAN_PAGE_PATH, writePlanPage } from "./plan-page.ts";
 export {
   BENDIT_FLOW_REPO,
+  claudeTracksLatest,
   enabledVersions,
   installPlugin,
+  type LatestVersion,
+  latestFlowVersion,
   pluginCheck,
   uninstallPlugin,
 } from "./plugin.ts";

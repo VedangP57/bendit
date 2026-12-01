@@ -14,11 +14,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { latestFlowVersion } from "@bendit-flow/core";
 import { VERSION } from "@bendit-flow/sdk/internal";
 import {
   assetName,
   checksumFor,
-  githubToken,
   managedUpdate,
   pickRelease,
   removeInstall,
@@ -123,29 +123,33 @@ afterEach(() => {
   for (const server of servers.splice(0)) server.stop();
 });
 
-type Published = Readonly<{ tag: string; script: string; checksum?: string }>;
+type Published = Readonly<{ tag: string; script: string; checksum?: string; main?: string }>;
 
-const TOKEN = "t0k";
-
-// A private repo's API: the release list and each asset answer 404 without the token, and an
-// asset redirects to storage that must not receive it, as GitHub's does.
+// A public repo's API, as GitHub's: the release list, and each asset redirecting to storage. A
+// request carrying any credential is recorded, and main's bendit-flow plugin.json says MAIN (the
+// tag's version unless given).
 const serveReleases = (published: Published) => {
   const stored: Record<string, string> = {
     [`/storage/${ASSET}`]: published.script,
     "/storage/checksums.txt": `${published.checksum ?? sha256(published.script)}  ${ASSET}\n`,
   };
-  const tokensAtStorage: (string | null)[] = [];
+  const credentials: string[] = [];
   const server = Bun.serve({
     port: 0,
+    hostname: "127.0.0.1",
     fetch: (request) => {
       const { origin, pathname: path } = new URL(request.url);
+      const auth = request.headers.get("authorization");
+      if (auth !== null) credentials.push(auth);
+      if (path === "/main/plugin.json") {
+        return Response.json({
+          name: "bendit-flow",
+          version: published.main ?? published.tag.slice(1),
+        });
+      }
       if (path.startsWith("/storage/")) {
-        tokensAtStorage.push(request.headers.get("authorization"));
         const body = stored[path];
         return body === undefined ? new Response("", { status: 404 }) : new Response(body);
-      }
-      if (request.headers.get("authorization") !== `Bearer ${TOKEN}`) {
-        return new Response("", { status: 404 });
       }
       if (path === "/releases") {
         const assets = [ASSET, "checksums.txt"].map((name) => ({
@@ -162,7 +166,8 @@ const serveReleases = (published: Published) => {
     },
   });
   servers.push(server);
-  return { target: { releasesUrl: `${server.url}releases`, token: TOKEN }, tokensAtStorage };
+  const latest = latestFlowVersion({ BENDIT_FLOW_MAIN_URL: `${server.url}main/plugin.json` });
+  return { target: { releasesUrl: `${server.url}releases`, latest }, credentials };
 };
 
 const installed = (log: string) => {
@@ -180,7 +185,7 @@ describe("runUpdate", () => {
     const log = join(temp("bendit-flow-log-"), "log");
     const execPath = installed(log);
     const script = fakeBenditFlow("0.0.2", log, 3);
-    const { target, tokensAtStorage } = serveReleases({ tag: "v0.0.2", script });
+    const { target, credentials } = serveReleases({ tag: "v0.0.2", script });
 
     const { code, binaryReady } = await runUpdate(
       { ...target, execPath, version: "0.0.1" },
@@ -189,7 +194,7 @@ describe("runUpdate", () => {
     );
 
     expect(readFileSync(execPath, "utf8")).toBe(script);
-    expect(tokensAtStorage).toEqual([null, null]);
+    expect(credentials).toEqual([]);
     expect(existsSync(`${execPath}.new`)).toBe(false);
     expect(logLines(log)).toEqual(["0.0.2 plugin install --agent claude"]);
     expect(code).toBe(3);
@@ -262,7 +267,11 @@ describe("runUpdate", () => {
     const log = join(temp("bendit-flow-log-"), "log");
     const execPath = installed(log);
     const before = readFileSync(execPath, "utf8");
-    const { target } = serveReleases({ tag: "v0.0.1", script: fakeBenditFlow("0.0.1-old", log) });
+    const { target } = serveReleases({
+      tag: "v0.0.1",
+      script: fakeBenditFlow("0.0.1-old", log),
+      main: "0.0.2-rc.1",
+    });
     const lines = spyOn(console, "log").mockImplementation(() => undefined);
 
     const { code, binaryReady } = await runUpdate(
@@ -279,7 +288,7 @@ describe("runUpdate", () => {
     expect(printed).toContain("bendit-flow 0.0.2-rc.1 is up to date: the newest release is v0.0.1");
   });
 
-  test("without a token, a private repo's 404 says how to get access and leaves the binary", async () => {
+  test("a 404 from the release list names it and leaves the binary, with no word of gh or a login", async () => {
     const log = join(temp("bendit-flow-log-"), "log");
     const execPath = installed(log);
     const before = readFileSync(execPath, "utf8");
@@ -287,7 +296,12 @@ describe("runUpdate", () => {
     const errors = spyOn(console, "error").mockImplementation(() => undefined);
 
     const { code, binaryReady } = await runUpdate(
-      { ...target, token: null, execPath, version: "0.0.1" },
+      {
+        ...target,
+        releasesUrl: target.releasesUrl.replace("releases", "storage/no-such-list"),
+        execPath,
+        version: "0.0.1",
+      },
       ["claude"],
       false,
     );
@@ -296,10 +310,106 @@ describe("runUpdate", () => {
     errors.mockRestore();
     expect(code).toBe(1);
     expect(binaryReady).toBe(false);
-    expect(printed).toContain("could not list releases: HTTP 404");
-    expect(printed).toContain("gh auth login");
+    expect(printed).toContain("HTTP 404");
+    expect(printed).toContain("the installed bendit-flow is unchanged");
+    expect(printed).not.toMatch(/\bgh\b|login|private/);
     expect(readFileSync(execPath, "utf8")).toBe(before);
     expect(logLines(log)).toEqual([]);
+  });
+
+  test("refuses up front, swapping nothing and installing no plugin, when Claude would get another version from main", async () => {
+    const log = join(temp("bendit-flow-log-"), "log");
+    const execPath = installed(log);
+    const before = readFileSync(execPath, "utf8");
+    const errors = spyOn(console, "error").mockImplementation(() => undefined);
+
+    const behind = serveReleases({
+      tag: "v0.0.2",
+      script: fakeBenditFlow("0.0.2", log),
+      main: "0.0.3",
+    });
+    const mismatch = await runUpdate(
+      { ...behind.target, execPath, version: "0.0.1" },
+      undefined,
+      false,
+    );
+    const offline = await runUpdate(
+      {
+        ...behind.target,
+        latest: latestFlowVersion({ BENDIT_FLOW_MAIN_URL: "http://127.0.0.1:9/plugin.json" }),
+        execPath,
+        version: "0.0.1",
+      },
+      ["claude"],
+      false,
+    );
+
+    const printed = errors.mock.calls.flat().join("\n");
+    errors.mockRestore();
+    expect([mismatch.code, mismatch.binaryReady, offline.code, offline.binaryReady]).toEqual([
+      1,
+      false,
+      1,
+      false,
+    ]);
+    expect(printed).toContain("bendit-flow 0.0.2 cannot be installed for Claude");
+    expect(printed).toContain("latest release, 0.0.3");
+    expect(printed).toMatch(/nothing was changed/i);
+    expect(readFileSync(execPath, "utf8")).toBe(before);
+    expect(existsSync(`${execPath}.new`)).toBe(false);
+    expect(logLines(log)).toEqual([]);
+  });
+
+  test("a Codex-only update does not ask main, so main's version does not hold it back", async () => {
+    const log = join(temp("bendit-flow-log-"), "log");
+    const execPath = installed(log);
+    const { target } = serveReleases({
+      tag: "v0.0.2",
+      script: fakeBenditFlow("0.0.2", log),
+      main: "0.0.3",
+    });
+    const lines = spyOn(console, "log").mockImplementation(() => undefined);
+
+    const { code } = await runUpdate({ ...target, execPath, version: "0.0.1" }, ["codex"], false);
+
+    lines.mockRestore();
+    expect(code).toBe(0);
+    expect(logLines(log)).toEqual(["0.0.2 plugin install --agent codex"]);
+  });
+
+  test("never runs gh: a logging gh first on PATH is not called by any update", async () => {
+    const log = join(temp("bendit-flow-log-"), "log");
+    const ghDir = temp("bendit-flow-gh-");
+    const ghLog = join(ghDir, "gh.log");
+    writeFileSync(join(ghDir, "gh"), `#!/bin/sh\necho "gh $*" >> "${ghLog}"\necho t0k\n`);
+    chmodSync(join(ghDir, "gh"), 0o755);
+    const saved = { ...process.env };
+    process.env.PATH = `${ghDir}:${process.env.PATH ?? ""}`;
+    process.env.BENDIT_FLOW_GH_BIN = join(ghDir, "gh");
+    const lines = spyOn(console, "log").mockImplementation(() => undefined);
+    const errors = spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { target, credentials } = serveReleases({
+        tag: "v0.0.2",
+        script: fakeBenditFlow("0.0.2", log),
+      });
+      await updateBenditFlow(
+        {
+          agent: ["claude"],
+          preRelease: false,
+          env: { PATH: process.env.PATH, GH_TOKEN: "t0k", GITHUB_TOKEN: "t0k" },
+          target: { ...target, execPath: installed(log), version: "0.0.1" },
+        },
+        true,
+      );
+      expect(existsSync(ghLog)).toBe(false);
+      expect(credentials).toEqual([]);
+      expect(logLines(log)).toEqual(["0.0.2 plugin install --agent claude"]);
+    } finally {
+      process.env = saved;
+      lines.mockRestore();
+      errors.mockRestore();
+    }
   });
 
   test("SC643: hands the named agents to the new binary's plugin install, and no --agent when none was named", async () => {
@@ -380,8 +490,8 @@ describe("updateBenditFlow", () => {
       {
         agent: undefined,
         preRelease: false,
-        env: { PATH: binDir(["claude"]), GH_TOKEN: TOKEN },
-        target: { releasesUrl: target.releasesUrl, execPath, version: "0.0.1" },
+        env: { PATH: binDir(["claude"]) },
+        target: { ...target, execPath, version: "0.0.1" },
       },
       true,
     );
@@ -415,7 +525,12 @@ describe("updateBenditFlow", () => {
         agent: undefined,
         preRelease: false,
         env: { PATH: binDir(["claude"]) },
-        target: { releasesUrl: "http://127.0.0.1:1/releases", execPath, version: "0.0.1" },
+        target: {
+          releasesUrl: "http://127.0.0.1:1/releases",
+          execPath,
+          version: "0.0.1",
+          latest: async () => ({ ok: false, error: "unread" }),
+        },
       },
       true,
     ).finally(() => {
@@ -443,6 +558,7 @@ describe("updateBenditFlow", () => {
           releasesUrl: "http://127.0.0.1:1/releases",
           execPath,
           version: "0.0.1",
+          latest: async () => ({ ok: false, error: "unread" }),
         },
       },
       true,
@@ -830,16 +946,6 @@ describe("managedUpdate", () => {
     ],
   ] as const)("%s", (_label, manager, binary, prerelease, expected) => {
     expect(managedUpdate(manager, binary, prerelease)).toEqual(expected);
-  });
-});
-
-describe("githubToken", () => {
-  test("takes GH_TOKEN, then GITHUB_TOKEN, then what gh prints, else none", () => {
-    const gh = (printed: string | null) => () => printed;
-    expect(githubToken({ GH_TOKEN: "a", GITHUB_TOKEN: "b" }, gh("c"))).toBe("a");
-    expect(githubToken({ GITHUB_TOKEN: "b" }, gh("c"))).toBe("b");
-    expect(githubToken({}, gh("c\n"))).toBe("c");
-    expect(githubToken({ GH_TOKEN: "" }, gh(null))).toBeNull();
   });
 });
 

@@ -235,10 +235,13 @@ const marketplaceSource = (agent: WorkflowAgent, listJson: string): string | nul
   return found === undefined ? undefined : (found.repo ?? found.url ?? null);
 };
 
-// bendit's marketplace serves bendit, bendit-web and bendit-flow, so bendit-flow adds it when it
-// is missing and refreshes it when it is there, and never removes it: removing it would take the
-// person's bendit with it. Claude adds it with no ref, as bendit's own install does (a ref would
-// freeze every plugin in it); Codex has only bendit-flow in it and pins it at the binary's tag.
+// bendit's marketplace serves bendit, bendit-web and bendit-flow. On Claude it is shared with the
+// person's bendit, so bendit-flow adds it when it is missing, refreshes it when it is there, and
+// never removes it: removing it would take bendit with it. Claude adds it with no ref, as bendit's
+// own install does, so a Claude install always gets the version on main, the latest release
+// (claudeTracksLatest refuses any other version before anything changes). On Codex the marketplace
+// holds only bendit-flow (the repo's .agents/plugins/marketplace.json), so it is pinned at the
+// binary's tag, and moving to another tag removes and re-adds it.
 const addMarketplace = (agent: WorkflowAgent, tag: string): readonly string[] =>
   agent === "claude"
     ? ["plugin", "marketplace", "add", BENDIT_FLOW_REPO]
@@ -252,7 +255,8 @@ const installSteps = (
 ): readonly (readonly string[])[] => {
   if (agent === "codex") {
     const add = ["plugin", "add", PLUGIN, "--marketplace", MARKETPLACE];
-    return marketplacePresent ? [add] : [addMarketplace(agent, tag), add];
+    const repin = [["plugin", "marketplace", "remove", MARKETPLACE], addMarketplace(agent, tag)];
+    return marketplacePresent ? [...repin, add] : [addMarketplace(agent, tag), add];
   }
   const install = pluginListed
     ? ["plugin", "update", "bendit-flow@bendit"]
@@ -260,6 +264,54 @@ const installSteps = (
   return marketplacePresent
     ? [["plugin", "marketplace", "update", MARKETPLACE], install]
     : [addMarketplace(agent, tag), install];
+};
+
+// The version Claude would install: bendit-flow's plugin.json on main, read from the public repo.
+export const MAIN_PLUGIN_URL = `https://raw.githubusercontent.com/${BENDIT_FLOW_REPO}/main/plugins/bendit-flow/.claude-plugin/plugin.json`;
+
+export type LatestVersion = () => Promise<Result<string, string>>;
+
+const MainPluginSchema = z.looseObject({ version: z.string() });
+
+// BENDIT_FLOW_MAIN_URL points it elsewhere (tests point it at a local server). Any failure is an
+// error, never a guess: the caller refuses on it.
+export const latestFlowVersion =
+  (env: Readonly<Record<string, string | undefined>> = process.env): LatestVersion =>
+  async () => {
+    const url = env.BENDIT_FLOW_MAIN_URL || MAIN_PLUGIN_URL;
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+      if (!response.ok)
+        return { ok: false, error: `could not read ${url}: HTTP ${response.status}` };
+      const parsed = MainPluginSchema.safeParse(await response.json());
+      if (!parsed.success) return { ok: false, error: `${url} names no version` };
+      return { ok: true, value: parsed.data.version };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, error: `could not read ${url}: ${message}` };
+    }
+  };
+
+// Refuses, before anything changes, a version a Claude install could not match: Claude installs
+// bendit-flow from bendit's unpinned marketplace, which always gives the latest release.
+export const claudeTracksLatest = async (
+  version: string,
+  latest: LatestVersion,
+): Promise<Result<string, string>> => {
+  const main = await latest();
+  if (!main.ok) {
+    return {
+      ok: false,
+      error: `${main.error}. bendit-flow checks which version Claude would install before it changes anything, so nothing was changed`,
+    };
+  }
+  if (main.value === version) return main;
+  return {
+    ok: false,
+    error:
+      `bendit-flow ${version} cannot be installed for Claude: Claude installs bendit-flow from bendit's marketplace, which tracks the latest release, ${main.value}. ` +
+      "Nothing was changed. Install the latest (unset BENDIT_FLOW_VERSION, or run bendit-flow update), or limit it to Codex (BENDIT_FLOW_AGENTS=codex, or --agent codex)",
+  };
 };
 
 const isListed = (agent: WorkflowAgent, listJson: string): boolean => {
@@ -274,10 +326,9 @@ const isListed = (agent: WorkflowAgent, listJson: string): boolean => {
 
 const wrongVersion = (agent: WorkflowAgent, found: readonly string[], version: string): string =>
   `the bendit marketplace gave ${agent} bendit-flow ${found.length > 0 ? found.join(", ") : "nothing"}, not this binary's ${version}. ` +
-  "bendit-flow never removes that marketplace, because bendit installs from it too. " +
   (agent === "claude"
-    ? "If this binary is behind, run bendit-flow update; if the marketplace is pinned to another tag, move it yourself with claude plugin marketplace."
-    : "Codex keeps a marketplace at the tag it was added at: run codex plugin marketplace remove bendit yourself (it holds only bendit-flow on Codex), then bendit-flow plugin install --agent codex.");
+    ? "bendit-flow never removes that marketplace, because bendit installs from it too: if it is pinned to another tag, move it yourself with claude plugin marketplace."
+    : "Run bendit-flow plugin install --agent codex again.");
 
 // owner/repo, a GitHub HTTPS or SSH URL, with an optional .git and #ref. Anything else, such as a
 // fork or another host, is not this repo.
@@ -312,13 +363,14 @@ const ownMarketplace = async (agent: WorkflowAgent, run: Run): Promise<Result<bo
 };
 
 // Adds or refreshes bendit's marketplace, installs or updates bendit-flow from it, then checks the
-// agent now has this binary's version on. It never removes the marketplace (see addMarketplace).
+// agent now has this binary's version on. Claude's marketplace is never removed (see addMarketplace).
 export const installPlugin = async (
   agent: WorkflowAgent,
   binary: string,
   version: string,
   exec: Exec,
   cwd: string,
+  latest: LatestVersion = latestFlowVersion(),
 ): Promise<Result<string, string>> => {
   const run = runner(binary, exec, cwd);
   const listed = await run(["plugin", "list", "--json"]);
@@ -326,6 +378,10 @@ export const installPlugin = async (
   const versions = enabledVersions(agent, listed.value, cwd);
   if (versions.length > 0 && versions.every((v) => v === version)) {
     return { ok: true, value: `bendit-flow ${version} is already installed for ${agent}` };
+  }
+  if (agent === "claude") {
+    const tracked = await claudeTracksLatest(version, latest);
+    if (!tracked.ok) return tracked;
   }
   const own = await ownMarketplace(agent, run);
   if (!own.ok) return own;

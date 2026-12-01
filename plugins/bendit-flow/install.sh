@@ -3,7 +3,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/vX.Y.Z/plugins/bendit-flow/install.sh | sh
 # bendit-flow is an add-on to bendit and needs it: bendit's own installer offers to run this one.
 # BENDIT_FLOW_VERSION=vX.Y.Z picks a release (bendit's installer passes its own); with none, the
-# newest release. BENDIT_FLOW_AGENTS="claude" limits the plugin install.
+# newest release. BENDIT_FLOW_AGENTS="claude" limits the plugin install. A Claude install tracks
+# the latest release, so with Claude a pinned version must be the latest (see MAIN_URL below).
 # The binary is checked against the release's checksums.txt before it replaces anything: a
 # mismatch, or a checksums.txt with no line for it, installs nothing and leaves the old binary.
 set -eu
@@ -38,6 +39,35 @@ release_url() {
   fi
 }
 
+# Claude installs bendit-flow's plugin from bendit's marketplace, which is not pinned (bendit
+# installs from it too), so a Claude install always gets the latest release: the version in
+# bendit-flow's plugin.json on main. A binary of any other version could never match its plugin,
+# so it is refused before anything is installed. BENDIT_FLOW_MAIN_URL is a plain server, for tests.
+MAIN_URL="https://raw.githubusercontent.com/$REPO/main/plugins/bendit-flow/.claude-plugin/plugin.json"
+
+# 0 when the plugin install will include Claude: named in BENDIT_FLOW_AGENTS or, with none
+# named, found the way bendit-flow finds it.
+wants_claude() {
+  if [ -n "${BENDIT_FLOW_AGENTS:-}" ]; then
+    case ",$(printf '%s' "$BENDIT_FLOW_AGENTS" | tr ' ' ',')," in *,claude,*) return 0 ;; esac
+    return 1
+  fi
+  [ -n "${BENDIT_FLOW_CLAUDE_BIN:-}" ] || command -v claude >/dev/null 2>&1
+}
+
+# $1 is the verified, not yet installed binary.
+check_claude_tracks_latest() {
+  wants_claude || return 0
+  url="${BENDIT_FLOW_MAIN_URL:-$MAIN_URL}"
+  chmod 755 "$1"
+  have=$("$1" --version) || die "the downloaded bendit-flow did not run; nothing installed"
+  main=$(curl -fsSL "$url" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+  [ -n "$main" ] ||
+    die "could not read the latest bendit-flow version from $url, which a Claude install must match; nothing installed"
+  [ "$have" = "$main" ] ||
+    die "bendit-flow $have cannot be installed for Claude: Claude installs bendit-flow from bendit's marketplace, which tracks the latest release, $main. Nothing installed. Install the latest (unset BENDIT_FLOW_VERSION), or limit it to Codex (BENDIT_FLOW_AGENTS=codex)"
+}
+
 # Puts the asset and checksums.txt in $2. bendit and bendit-flow share one release tag, and a
 # release that ships only bendit has no bendit-flow build, so a failed download names the way out.
 download_release() {
@@ -68,6 +98,7 @@ install_binary() {
   want=$(awk -v a="$asset" '$2 == a { print $1 }' "$tmp/checksums.txt")
   [ -n "$want" ] || die "checksums.txt has no line for $asset; nothing installed"
   [ "$(sha256_of "$tmp/$asset")" = "$want" ] || die "checksum mismatch for $asset; nothing installed"
+  check_claude_tracks_latest "$tmp/$asset"
   mkdir -p "$BIN_DIR"
   next="$BIN_DIR/.bendit-flow.new.$$"
   cp "$tmp/$asset" "$next"

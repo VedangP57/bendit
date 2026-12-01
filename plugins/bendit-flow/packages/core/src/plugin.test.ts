@@ -7,7 +7,11 @@ import { evaluate, summarize, verdict } from "./doctor.ts";
 import {
   benditCheck,
   benditCodexCheck,
+  claudeTracksLatest,
   installPlugin,
+  type LatestVersion,
+  latestFlowVersion,
+  MAIN_PLUGIN_URL,
   pluginCheck,
   uninstallPlugin,
 } from "./plugin.ts";
@@ -35,6 +39,19 @@ const recordingExec = (replies: Replies): { readonly exec: Exec; readonly calls:
 const MARKETPLACE_REMOVE = "plugin marketplace remove bendit";
 const removedMarketplace = (calls: readonly string[]): boolean =>
   calls.some((call) => call.startsWith("plugin marketplace remove"));
+
+// The version on main, as latestFlowVersion would read it; records each read.
+const reads: string[] = [];
+const latestIs =
+  (version: string): LatestVersion =>
+  async () => {
+    reads.push(version);
+    return { ok: true, value: version };
+  };
+const latestFails: LatestVersion = async () => ({
+  ok: false,
+  error: "could not read main: offline",
+});
 
 const LIST = "plugin list --json";
 const MARKETS = "plugin marketplace list --json";
@@ -123,36 +140,45 @@ const codexMarket = (marketplaceSource: Readonly<Record<string, string>> | undef
   });
 
 describe("installPlugin", () => {
-  test.each([
-    [
-      "SC129: Claude",
-      "claude",
-      claudeMarket("VedangP57/bendit"),
-      ["plugin marketplace update bendit", "plugin update bendit-flow@bendit"],
-    ],
-    [
-      "Codex",
-      "codex",
-      codexMarket({ sourceType: "git", source: REPO_URL }),
-      ["plugin add bendit-flow --marketplace bendit"],
-    ],
-  ] as const)(
-    "%s at 0.0.1 moves to 0.0.2 from the bendit marketplace it already has, which stays",
-    async (_label, agent, markets, installs) => {
-      const { exec, calls } = recordingExec({
-        [LIST]: [{ stdout: listOf(agent, ["0.0.1"]) }, { stdout: listOf(agent, ["0.0.2"]) }],
-        [MARKETS]: { stdout: markets },
-      });
+  test("SC129: Claude at 0.0.1 moves to 0.0.2 from the bendit marketplace it already has, which stays", async () => {
+    const { exec, calls } = recordingExec({
+      [LIST]: [{ stdout: listOf("claude", ["0.0.1"]) }, { stdout: listOf("claude", ["0.0.2"]) }],
+      [MARKETS]: { stdout: claudeMarket("VedangP57/bendit") },
+    });
 
-      const result = await installPlugin(agent, agent, "0.0.2", exec, "/p");
+    const result = await installPlugin("claude", "claude", "0.0.2", exec, "/p", latestIs("0.0.2"));
 
-      expect(calls).toEqual([LIST, MARKETS, ...installs, LIST]);
-      expect(calls).not.toContain(MARKETPLACE_REMOVE);
-      expect(result.ok && result.value).toContain(
-        "running sessions keep the old skills until /reload-plugins or a restart",
-      );
-    },
-  );
+    expect(calls).toEqual([
+      LIST,
+      MARKETS,
+      "plugin marketplace update bendit",
+      "plugin update bendit-flow@bendit",
+      LIST,
+    ]);
+    expect(calls).not.toContain(MARKETPLACE_REMOVE);
+    expect(result.ok && result.value).toContain(
+      "running sessions keep the old skills until /reload-plugins or a restart",
+    );
+  });
+
+  test("Codex at 0.0.1 re-pins its own bendit marketplace (it holds only bendit-flow there) at v0.0.2, then adds the plugin", async () => {
+    const { exec, calls } = recordingExec({
+      [LIST]: [{ stdout: listOf("codex", ["0.0.1"]) }, { stdout: listOf("codex", ["0.0.2"]) }],
+      [MARKETS]: { stdout: codexMarket({ sourceType: "git", source: REPO_URL }) },
+    });
+
+    const result = await installPlugin("codex", "codex", "0.0.2", exec, "/p", latestFails);
+
+    expect(result.ok).toBe(true);
+    expect(calls).toEqual([
+      LIST,
+      MARKETS,
+      MARKETPLACE_REMOVE,
+      "plugin marketplace add VedangP57/bendit --ref v0.0.2",
+      "plugin add bendit-flow --marketplace bendit",
+      LIST,
+    ]);
+  });
 
   test("Claude with no plugin and no marketplace adds bendit's marketplace with no ref, as bendit's own install does", async () => {
     const { exec, calls } = recordingExec({
@@ -160,7 +186,7 @@ describe("installPlugin", () => {
       [MARKETS]: { stdout: "[]" },
     });
 
-    const result = await installPlugin("claude", "claude", "0.0.2", exec, "/p");
+    const result = await installPlugin("claude", "claude", "0.0.2", exec, "/p", latestIs("0.0.2"));
 
     expect(result.ok).toBe(true);
     expect(calls).toEqual([
@@ -178,7 +204,7 @@ describe("installPlugin", () => {
       [MARKETS]: { stdout: JSON.stringify({ marketplaces: [] }) },
     });
 
-    const result = await installPlugin("codex", "codex", "0.0.2", exec, "/p");
+    const result = await installPlugin("codex", "codex", "0.0.2", exec, "/p", latestIs("0.0.2"));
 
     expect(result.ok).toBe(true);
     expect(calls).toEqual([
@@ -190,54 +216,38 @@ describe("installPlugin", () => {
     ]);
   });
 
-  test.each([...AGENTS])(
-    "%s: when the marketplace still gives 0.0.1, fails naming both versions, and removes no marketplace",
-    async (agent) => {
-      const market =
-        agent === "claude"
-          ? claudeMarket("VedangP57/bendit")
-          : codexMarket({ sourceType: "git", source: REPO_URL });
-      const { exec, calls } = recordingExec({
-        [LIST]: { stdout: listOf(agent, ["0.0.1"]) },
-        [MARKETS]: { stdout: market },
-      });
+  test("Claude: when the marketplace still gives 0.0.1, fails naming both versions, and removes no marketplace", async () => {
+    const { exec, calls } = recordingExec({
+      [LIST]: { stdout: listOf("claude", ["0.0.1"]) },
+      [MARKETS]: { stdout: claudeMarket("VedangP57/bendit") },
+    });
 
-      const result = await installPlugin(agent, agent, "0.0.2", exec, "/p");
+    const result = await installPlugin("claude", "claude", "0.0.2", exec, "/p", latestIs("0.0.2"));
 
-      expect(result.ok).toBe(false);
-      expect(!result.ok && result.error).toContain("0.0.1");
-      expect(!result.ok && result.error).toContain("0.0.2");
-      expect(!result.ok && result.error).toContain("bendit installs from it too");
-      expect(removedMarketplace(calls)).toBe(false);
-    },
-  );
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.error).toContain("0.0.1");
+    expect(!result.ok && result.error).toContain("0.0.2");
+    expect(!result.ok && result.error).toContain("bendit installs from it too");
+    expect(removedMarketplace(calls)).toBe(false);
+  });
 
-  test("never removes the bendit marketplace, whatever the agent, the versions and the marketplace", async () => {
-    const markets = {
-      claude: [claudeMarket("VedangP57/bendit"), "[]", claudeMarket("someone/else")],
-      codex: [
-        codexMarket({ sourceType: "git", source: REPO_URL }),
-        JSON.stringify({ marketplaces: [] }),
-        codexMarket(undefined),
-      ],
-    } as const;
+  test("Claude never removes the bendit marketplace, whatever the versions, main's version and the marketplace", async () => {
     let runs = 0;
-    for (const agent of AGENTS) {
-      for (const market of markets[agent]) {
-        for (const before of [[], ["0.0.1"], ["0.0.2"], ["0.0.1", "0.0.2"]]) {
-          for (const after of [[], ["0.0.1"], ["0.0.2"]]) {
+    for (const market of [claudeMarket("VedangP57/bendit"), "[]", claudeMarket("someone/else")]) {
+      for (const before of [[], ["0.0.1"], ["0.0.2"], ["0.0.1", "0.0.2"]]) {
+        for (const after of [[], ["0.0.1"], ["0.0.2"]]) {
+          for (const main of [latestIs("0.0.2"), latestIs("0.0.3"), latestFails]) {
             const { exec, calls } = recordingExec({
-              [LIST]: [{ stdout: listOf(agent, before) }, { stdout: listOf(agent, after) }],
+              [LIST]: [{ stdout: listOf("claude", before) }, { stdout: listOf("claude", after) }],
               [MARKETS]: { stdout: market },
             });
-            await installPlugin(agent, agent, "0.0.2", exec, "/p");
+            await installPlugin("claude", "claude", "0.0.2", exec, "/p", main);
             const removed = recordingExec({
-              [LIST]: { stdout: listOf(agent, before) },
+              [LIST]: { stdout: listOf("claude", before) },
               [MARKETS]: { stdout: market },
             });
-            await uninstallPlugin(agent, agent, removed.exec, "/p");
-            expect([agent, market, removedMarketplace([...calls, ...removed.calls])]).toEqual([
-              agent,
+            await uninstallPlugin("claude", "claude", removed.exec, "/p");
+            expect([market, removedMarketplace([...calls, ...removed.calls])]).toEqual([
               market,
               false,
             ]);
@@ -246,7 +256,69 @@ describe("installPlugin", () => {
         }
       }
     }
-    expect(runs).toBe(72);
+    expect(runs).toBe(108);
+  });
+
+  test("Codex removes a bendit marketplace only when it is this repo's and the plugin must move, and never on uninstall", async () => {
+    const cases = [
+      [codexMarket({ sourceType: "git", source: REPO_URL }), ["0.0.1"], true],
+      [codexMarket({ sourceType: "git", source: REPO_URL }), ["0.0.2"], false],
+      [JSON.stringify({ marketplaces: [] }), [], false],
+      [
+        codexMarket({ sourceType: "git", source: "https://github.com/someone/else.git" }),
+        ["0.0.1"],
+        false,
+      ],
+      [codexMarket(undefined), [], false],
+    ] as const;
+    for (const [market, before, removes] of cases) {
+      const { exec, calls } = recordingExec({
+        [LIST]: [{ stdout: listOf("codex", before) }, { stdout: listOf("codex", ["0.0.2"]) }],
+        [MARKETS]: { stdout: market },
+      });
+      await installPlugin("codex", "codex", "0.0.2", exec, "/p", latestFails);
+      const removed = recordingExec({
+        [LIST]: { stdout: listOf("codex", before) },
+        [MARKETS]: { stdout: market },
+      });
+      await uninstallPlugin("codex", "codex", removed.exec, "/p");
+      expect([
+        market,
+        before,
+        removedMarketplace(calls),
+        removedMarketplace(removed.calls),
+      ]).toEqual([market, before, removes, false]);
+    }
+  });
+
+  test("Claude refuses a version that is not main's, or main it cannot read, before it touches anything", async () => {
+    for (const main of [latestIs("0.0.3"), latestFails]) {
+      const { exec, calls } = recordingExec({
+        [LIST]: { stdout: listOf("claude", ["0.0.1"]) },
+        [MARKETS]: { stdout: claudeMarket("VedangP57/bendit") },
+      });
+
+      const result = await installPlugin("claude", "claude", "0.0.2", exec, "/p", main);
+
+      expect(result.ok).toBe(false);
+      expect(calls).toEqual([LIST]);
+      expect(!result.ok && /nothing was changed/i.test(result.error)).toBe(true);
+    }
+    const mismatch = await claudeTracksLatest("0.0.2", latestIs("0.0.3"));
+    expect(!mismatch.ok && mismatch.error).toContain("bendit-flow 0.0.2");
+    expect(!mismatch.ok && mismatch.error).toContain("latest release, 0.0.3");
+    expect(!mismatch.ok && mismatch.error).toContain("BENDIT_FLOW_AGENTS=codex");
+  });
+
+  test("Codex never asks for main's version: its marketplace is pinned at the binary's tag", async () => {
+    reads.length = 0;
+    const { exec } = recordingExec({
+      [LIST]: [{ stdout: listOf("codex", []) }, { stdout: listOf("codex", ["0.0.2"]) }],
+      [MARKETS]: { stdout: JSON.stringify({ marketplaces: [] }) },
+    });
+    const result = await installPlugin("codex", "codex", "0.0.2", exec, "/p", latestIs("9.9.9"));
+    expect(result.ok).toBe(true);
+    expect(reads).toEqual([]);
   });
 
   test("refuses a Codex bendit marketplace that records no source and changes nothing", async () => {
@@ -255,7 +327,7 @@ describe("installPlugin", () => {
       [MARKETS]: { stdout: codexMarket(undefined) },
     });
 
-    const result = await installPlugin("codex", "codex", "0.0.2", exec, "/p");
+    const result = await installPlugin("codex", "codex", "0.0.2", exec, "/p", latestIs("0.0.2"));
 
     expect(result.ok).toBe(false);
     expect(calls).toEqual([LIST, MARKETS]);
@@ -264,7 +336,7 @@ describe("installPlugin", () => {
   test("SC131: does nothing past the list when Claude already has only 0.0.2 on", async () => {
     const { exec, calls } = recordingExec({ [LIST]: { stdout: listOf("claude", ["0.0.2"]) } });
 
-    const result = await installPlugin("claude", "claude", "0.0.2", exec, "/p");
+    const result = await installPlugin("claude", "claude", "0.0.2", exec, "/p", latestIs("0.0.2"));
 
     expect(calls).toEqual([LIST]);
     expect(result).toEqual({
@@ -279,7 +351,7 @@ describe("installPlugin", () => {
       [MARKETS]: { stdout: claudeMarket("someone/else") },
     });
 
-    const result = await installPlugin("claude", "claude", "0.0.2", exec, "/p");
+    const result = await installPlugin("claude", "claude", "0.0.2", exec, "/p", latestIs("0.0.2"));
 
     expect(result.ok).toBe(false);
     expect(!result.ok && result.error).toContain("someone/else");
@@ -296,7 +368,7 @@ describe("installPlugin", () => {
       },
     });
 
-    const result = await installPlugin("claude", "claude", "0.0.2", exec, "/p");
+    const result = await installPlugin("claude", "claude", "0.0.2", exec, "/p", latestIs("0.0.2"));
 
     expect(result.ok).toBe(false);
     expect(!result.ok && result.error).toContain("plugin marketplace add");
@@ -508,5 +580,47 @@ describe("benditCheck", () => {
     expect(row).toMatchObject({ name: "bendit", status: "warn" });
     expect(row.detail).toContain("Codex");
     expect(verdict(summarize([row]))).toBe("DEGRADED bendit");
+  });
+});
+
+describe("latestFlowVersion", () => {
+  test("reads the version from main's bendit-flow plugin.json, at the public raw URL by default", async () => {
+    expect(MAIN_PLUGIN_URL).toBe(
+      "https://raw.githubusercontent.com/VedangP57/bendit/main/plugins/bendit-flow/.claude-plugin/plugin.json",
+    );
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: (request) => {
+        const path = new URL(request.url).pathname;
+        if (path === "/ok") return Response.json({ name: "bendit-flow", version: "1.2.3" });
+        if (path === "/bare") return Response.json({ name: "bendit-flow" });
+        if (path === "/text") return new Response("not json");
+        return new Response("", { status: 404 });
+      },
+    });
+    try {
+      const at = (path: string) =>
+        latestFlowVersion({ BENDIT_FLOW_MAIN_URL: `${server.url}${path.slice(1)}` })();
+      expect(await at("/ok")).toEqual({ ok: true, value: "1.2.3" });
+      for (const [path, says] of [
+        ["/gone", "HTTP 404"],
+        ["/bare", "names no version"],
+        ["/text", "could not read"],
+      ] as const) {
+        const result = await at(path);
+        expect([path, result.ok, !result.ok && result.error.includes(says)]).toEqual([
+          path,
+          false,
+          true,
+        ]);
+      }
+    } finally {
+      server.stop();
+    }
+    const refused = await latestFlowVersion({
+      BENDIT_FLOW_MAIN_URL: "http://127.0.0.1:9/plugin.json",
+    })();
+    expect(refused.ok).toBe(false);
   });
 });

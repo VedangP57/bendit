@@ -592,6 +592,62 @@ describe("tick", () => {
     },
     TIMEOUT_MS,
   );
+
+  test(
+    "a trigger block's bypassPermissions fires only when the person's home allows it",
+    async () => {
+      const bypass = DIGEST.replace(
+        "  timezone: UTC",
+        "  timezone: UTC\n  permissionMode: bypassPermissions",
+      );
+      const refused = await setup(bypass);
+      await tick(refused.deps("2026-10-23T09:00:10.000Z"));
+      const [fired] = await refused.store.readFires(refused.trigger.id, 20);
+      expect(refused.launches).toHaveLength(0);
+      expect(fired?.status).toBe("failed");
+      expect(fired?.reason).toContain("ALLOW_BYPASS_PERMISSIONS=true");
+
+      const allowed = await setup(bypass);
+      writeFileSync(join(allowed.home, ".env"), "ALLOW_BYPASS_PERMISSIONS=true\n");
+      await tick(allowed.deps("2026-10-23T09:00:10.000Z"));
+      expect(allowed.launches.map((options) => options.permissionMode)).toEqual([
+        "bypassPermissions",
+      ]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "an opt-in in the repo's config or workflow is ignored for a trigger's run; the person's home turns one on",
+    async () => {
+      const ALL = "  autoApprove: true\n  allowTrustWrites: true\n  allowProjectMcp: true\n";
+      const { cwd, storage, store, launches, deps, trigger } = await setup(
+        DIGEST.replace("nodes:", `policies:\n${ALL}nodes:`),
+      );
+      writeFileSync(
+        join(cwd, "orchestrate.config.json"),
+        '{ "version": 2, "policies": { "autoApprove": true, "allowTrustWrites": true, "allowProjectMcp": true } }\n',
+      );
+
+      await tick(deps("2026-10-23T09:00:10.000Z"));
+      const [fired] = await store.readFires(trigger.id, 20);
+      const run = await storage.runs.findRun(fired?.runId ?? "");
+      expect(run?.policies?.values).toEqual({ interaction: false, learning: true });
+      expect(launches[0]?.allowTrustWrites).toBeUndefined();
+      expect(launches[0]?.allowProjectMcp).toBeUndefined();
+
+      // The same, with the person's home turning auto-approve on.
+      const again = await setup();
+      writeFileSync(join(again.home, ".env"), "AUTO_APPROVE=true\n");
+      await tick(again.deps("2026-10-23T09:00:10.000Z"));
+      const [second] = await again.store.readFires(again.trigger.id, 20);
+      const next = await again.storage.runs.findRun(second?.runId ?? "");
+      expect(next?.policies?.values.autoApprove).toBe(true);
+      expect(next?.policies?.sources.autoApprove).toBe("user");
+      expect(next?.policies?.values.allowTrustWrites).toBeUndefined();
+    },
+    TIMEOUT_MS,
+  );
 });
 
 describe("scheduler", () => {

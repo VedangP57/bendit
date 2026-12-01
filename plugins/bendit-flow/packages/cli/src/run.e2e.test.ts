@@ -750,6 +750,41 @@ describe("bendit-flow run", () => {
   );
 
   test(
+    "an opt-in in the repo's orchestrate config or workflow is ignored; --auto-approve turns it on",
+    async () => {
+      const repo = makeRepo();
+      const ALL = "  autoApprove: true\n  allowTrustWrites: true\n  allowProjectMcp: true";
+      writeFileSync(
+        join(repo, "orchestrate.config.json"),
+        '{ "version": 2, "policies": { "autoApprove": true, "allowTrustWrites": true, "allowProjectMcp": true } }\n',
+      );
+      writeFileSync(
+        join(repo, "opted.yaml"),
+        OK_WORKFLOW.replace("name: ok", `name: ok\npolicies:\n${ALL}`),
+      );
+      const { env, home } = makeEnv();
+
+      const plain = benditFlow(repo, env, "run", "opted.yaml", "--prompt", "x");
+      expect(plain.code).toBe(0);
+      const plainId = plain.stdout.trim().split("\n")[0] ?? "";
+      expect((await savedRun(home, plainId))?.policies?.values).toEqual({
+        interaction: true,
+        learning: true,
+      });
+
+      const flagged = benditFlow(repo, env, "run", "ok.yaml", "--auto-approve", "--prompt", "y");
+      expect(flagged.code).toBe(0);
+      const flaggedId = flagged.stdout.trim().split("\n")[0] ?? "";
+      const policies = (await savedRun(home, flaggedId))?.policies;
+      expect(policies?.values).toEqual({ interaction: true, learning: true, autoApprove: true });
+      expect(policies?.sources.autoApprove).toBe("cli");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
     "--config naming a missing file stops bendit-flow run before any run or session starts",
     async () => {
       const repo = makeRepo();

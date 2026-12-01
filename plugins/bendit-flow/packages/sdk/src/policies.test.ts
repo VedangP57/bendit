@@ -7,6 +7,7 @@ import {
   resolvePolicies,
   type SavedPolicies,
   SavedPoliciesSchema,
+  userOptIns,
 } from "./policies.ts";
 
 describe("resolvePolicies", () => {
@@ -137,5 +138,31 @@ describe("opt-ins for unattended runs", () => {
       allowTrustWrites: "allow-trust-writes",
       allowProjectMcp: "allow-project-mcp",
     });
+  });
+
+  test("an opt-in the repo's config or workflow names is ignored; the person's home and flags turn it on", () => {
+    const all = { autoApprove: true, allowTrustWrites: true, allowProjectMcp: true } as const;
+    const fromRepo = resolvePolicies({
+      config: { ...all, learning: false },
+      workflow: { ...all, interaction: false },
+    });
+    expect(fromRepo.values).toEqual({ interaction: false, learning: false });
+    expect(fromRepo.sources).toEqual({ interaction: "workflow", learning: "config" });
+
+    const fromHome = resolvePolicies({
+      config: { allowTrustWrites: true },
+      user: userOptIns({ AUTO_APPROVE: "true", ALLOW_PROJECT_MCP: "yes" }),
+    });
+    expect(fromHome.values).toMatchObject({ autoApprove: true });
+    expect(fromHome.values.allowTrustWrites).toBeUndefined();
+    expect(fromHome.values.allowProjectMcp).toBeUndefined();
+    expect(fromHome.sources.autoApprove).toBe("user");
+
+    // The home layer carries opt-ins only, and a flag still wins over it.
+    const flagged = resolvePolicies({
+      user: { autoApprove: true, interaction: false },
+      cli: { autoApprove: false },
+    });
+    expect(flagged.values).toMatchObject({ autoApprove: false, interaction: true });
   });
 });

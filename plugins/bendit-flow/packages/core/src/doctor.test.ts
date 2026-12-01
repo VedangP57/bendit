@@ -749,29 +749,76 @@ describe("the samskara-upload row", () => {
 });
 
 describe("the opt-ins row", () => {
-  const rowFor = async (config: object, workflow: Parameters<typeof buildOptInCheck>[0]) => {
+  const rowFor = async (
+    config: object,
+    workflow: Parameters<typeof buildOptInCheck>[0],
+    homeEnv = "",
+  ) => {
     const root = realpathSync(await mkdtemp(join(tmpdir(), "doctor-opt-ins-")));
     const path = join(root, "orchestrate.config.json");
     await writeFile(path, JSON.stringify({ version: 2, ...config }));
-    return evaluate(buildOptInCheck(workflow), { root, exec: fakeExec({}), config: path });
+    const home = join(root, "home");
+    await mkdir(home);
+    await writeFile(join(home, ".env"), homeEnv);
+    const check = buildOptInCheck(workflow, () => home);
+    return { path, home, row: await evaluate(check, { root, exec: fakeExec({}), config: path }) };
   };
 
   test("no opt-in anywhere is ok", async () => {
-    expect(await rowFor({}, undefined)).toMatchObject({ name: "opt-ins", status: "ok" });
-    expect(await rowFor({ policies: { interaction: false } }, {})).toMatchObject({
+    expect((await rowFor({}, undefined)).row).toMatchObject({ name: "opt-ins", status: "ok" });
+    expect((await rowFor({ policies: { interaction: false } }, {})).row).toMatchObject({
       status: "ok",
     });
   });
 
-  test("each opt-in the config or the workflow turns on is a WARN that names it and where", async () => {
-    const row = await rowFor(
+  test("an opt-in in the repo's config or workflow is a WARN that it is ignored, naming the file", async () => {
+    const { path, row } = await rowFor(
       { policies: { autoApprove: true, allowProjectMcp: true } },
       { allowTrustWrites: true },
     );
     expect(row).toMatchObject({ name: "opt-ins", status: "warn" });
-    expect(row.detail).toContain("auto-approve (config)");
-    expect(row.detail).toContain("allow-project-mcp (config)");
-    expect(row.detail).toContain("allow-trust-writes (workflow)");
+    expect(row.detail).toContain("ignored");
+    expect(row.detail).toContain(`autoApprove in ${path}`);
+    expect(row.detail).toContain(`allowProjectMcp in ${path}`);
+    expect(row.detail).toContain("allowTrustWrites in the workflow");
+    expect(row.detail).not.toContain("on:");
+  });
+
+  test("an opt-in the person turns on in their bendit-flow home is on for every run, so it WARNs", async () => {
+    const { home, row } = await rowFor(
+      {},
+      undefined,
+      "AUTO_APPROVE=true\nALLOW_PROJECT_MCP=false\n",
+    );
+    expect(row).toMatchObject({ name: "opt-ins", status: "warn" });
+    expect(row.detail).toContain(`on: auto-approve (${join(home, ".env")})`);
+    expect(row.detail).not.toContain("allow-project-mcp");
+  });
+});
+
+describe("a trigger's bypassPermissions in the opt-ins row", () => {
+  const rowFor = async (homeEnv: string) => {
+    const root = realpathSync(await mkdtemp(join(tmpdir(), "doctor-bypass-")));
+    const home = join(root, "home");
+    await mkdir(home);
+    await writeFile(join(home, ".env"), homeEnv);
+    const check = buildOptInCheck(undefined, () => home, "bypassPermissions");
+    return { home, row: await evaluate(check, { root, exec: fakeExec({}) }) };
+  };
+
+  test("asked for by the workflow alone, it is a WARN that it is ignored, naming the key that allows it", async () => {
+    const { row } = await rowFor("");
+    expect(row).toMatchObject({ name: "opt-ins", status: "warn" });
+    expect(row.detail).toContain("ignored");
+    expect(row.detail).toContain("bypassPermissions");
+    expect(row.detail).toContain("ALLOW_BYPASS_PERMISSIONS=true");
+  });
+
+  test("allowed in the person's home, it is a WARN that it is on, naming the home's file", async () => {
+    const { home, row } = await rowFor("ALLOW_BYPASS_PERMISSIONS=true\n");
+    expect(row).toMatchObject({ name: "opt-ins", status: "warn" });
+    expect(row.detail).toContain(`on: bypassPermissions trigger (${join(home, ".env")})`);
+    expect(row.detail).not.toContain("ignored");
   });
 });
 

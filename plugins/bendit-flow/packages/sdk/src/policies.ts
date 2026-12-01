@@ -58,7 +58,7 @@ export const PolicyLayerSchema = z.strictObject(
 );
 export type PolicyLayer = z.output<typeof PolicyLayerSchema>;
 
-export const PolicySourceSchema = z.enum(["default", "config", "workflow", "cli"]);
+export const PolicySourceSchema = z.enum(["default", "config", "workflow", "user", "cli"]);
 
 // What the server saves on the run: each value, and where it came from. A policy added after the
 // run was saved has no source and reads as its default.
@@ -71,15 +71,53 @@ export type SavedPolicies = z.output<typeof SavedPoliciesSchema>;
 export type PolicyLayers = Readonly<{
   config?: PolicyLayer;
   workflow?: PolicyLayer;
+  user?: PolicyLayer;
   cli?: PolicyLayer;
 }>;
 
-const LAYER_ORDER = ["config", "workflow", "cli"] as const;
+const LAYER_ORDER = ["config", "workflow", "user", "cli"] as const;
 
-// Merged once when the run starts: the CLI wins over the workflow, the workflow over the config,
-// and the config over the default.
-export const resolvePolicies = (layers: PolicyLayers): SavedPolicies => ({
-  values: PoliciesSchema.parse({ ...layers.config, ...layers.workflow, ...layers.cli }),
+// The opt-ins come only from the person: a flag on the command that starts the run, or their own
+// bendit-flow home (USER_OPT_IN_KEYS in ~/.bendit-flow/.env). The repo's orchestrate config and its
+// workflows are files an agent working in the repo can write, so an opt-in there is ignored (the
+// doctor warns and names the file).
+export const USER_OPT_IN_KEYS = {
+  autoApprove: "AUTO_APPROVE",
+  allowTrustWrites: "ALLOW_TRUST_WRITES",
+  allowProjectMcp: "ALLOW_PROJECT_MCP",
+} as const satisfies Record<OptInName, string>;
+
+// The opt-ins a person turned on in their bendit-flow home's .env, given parsed: KEY=true.
+export const userOptIns = (homeEnv: Readonly<Record<string, string | undefined>>): PolicyLayer =>
+  Object.fromEntries(
+    Object.entries(USER_OPT_IN_KEYS).flatMap(([name, key]) =>
+      homeEnv[key]?.trim().toLowerCase() === "true" ? [[name, true]] : [],
+    ),
+  );
+
+// A trigger block's permissionMode is in the repo's workflow, so bypassPermissions there is used
+// only when the person allows it in their home: ALLOW_BYPASS_PERMISSIONS=true.
+export const BYPASS_PERMISSIONS_KEY = "ALLOW_BYPASS_PERMISSIONS";
+export const userAllowsBypass = (homeEnv: Readonly<Record<string, string | undefined>>): boolean =>
+  homeEnv[BYPASS_PERMISSIONS_KEY]?.trim().toLowerCase() === "true";
+
+// The opt-ins a repo-owned layer names, which resolvePolicies ignores.
+export const optInsIn = (layer: PolicyLayer | undefined): readonly OptInName[] =>
+  (Object.keys(OPT_IN_FLAGS) as OptInName[]).filter((name) => layer?.[name] !== undefined);
+
+const withoutOptIns = (layer: PolicyLayer | undefined): PolicyLayer =>
+  Object.fromEntries(Object.entries(layer ?? {}).filter(([name]) => !isOptIn(name)));
+
+const userLayer = (layer: PolicyLayer | undefined): PolicyLayer =>
+  Object.fromEntries(Object.entries(layer ?? {}).filter(([name]) => isOptIn(name)));
+
+const resolveLayers = (layers: PolicyLayers): SavedPolicies => ({
+  values: PoliciesSchema.parse({
+    ...layers.config,
+    ...layers.workflow,
+    ...layers.user,
+    ...layers.cli,
+  }),
   // An opt-in no layer names has no source, so a plain run's policies read as they always have.
   sources: Object.fromEntries(
     POLICY_NAMES.flatMap((name) => {
@@ -89,6 +127,19 @@ export const resolvePolicies = (layers: PolicyLayers): SavedPolicies => ({
     }),
   ),
 });
+
+// Merged once when the run starts: the CLI wins over the person's home, the home over the workflow,
+// the workflow over the config, and the config over the default. Opt-ins in the config or the
+// workflow are dropped first.
+export const resolvePolicies = (given: PolicyLayers): SavedPolicies => {
+  const layers: PolicyLayers = {
+    config: withoutOptIns(given.config),
+    workflow: withoutOptIns(given.workflow),
+    user: userLayer(given.user),
+    ...(given.cli === undefined ? {} : { cli: given.cli }),
+  };
+  return resolveLayers(layers);
+};
 
 // A run saved before policies existed has none, and follows the defaults. Only the values are read,
 // so a run the server's client hands back, whose JSON type loosens sources, passes as it is.

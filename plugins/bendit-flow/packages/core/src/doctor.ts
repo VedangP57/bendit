@@ -22,16 +22,24 @@ import {
   noopLogger,
   type Outcome,
   ok,
+  type PermissionMode,
   type PolicyLayer,
   type Result,
   type Samskara,
   warn,
 } from "@bendit-flow/sdk";
 import {
+  BYPASS_PERMISSIONS_KEY,
   checkSqliteVersion,
+  homeEnvPath,
   OPT_IN_FLAGS,
+  optInsIn,
+  readHomeEnv,
   sqliteVersion,
   TOKEN_SCRUB_MARKER,
+  USER_OPT_IN_KEYS,
+  userAllowsBypass,
+  userOptIns,
 } from "@bendit-flow/sdk/internal";
 import * as z from "zod";
 import { findMissingNotifierKeys } from "./notifier.ts";
@@ -189,32 +197,59 @@ export const buildSamskaraCheck = (workflowSamskara: Samskara | undefined): Chec
   run: (context) => checkSamskaraUpload(context, workflowSamskara),
 });
 
-// Each opt-in that lets an unattended run do what a person would otherwise agree to. On in the
-// config or the workflow, it is on for every run they start, so the doctor warns.
+// Each opt-in lets an unattended run do what a person would otherwise agree to. Only the person
+// turns one on: a flag on the command, or their bendit-flow home's .env, which is on for every run,
+// so the doctor warns. One in the repo's config or workflow is ignored, and the doctor names it.
 const checkOptIns = async (
   context: CheckContext,
   workflowPolicies: PolicyLayer | undefined,
+  home: () => string,
+  triggerMode: PermissionMode | undefined,
 ): Promise<Outcome> => {
+  const homeEnv = homeEnvPath(home());
+  const env = readHomeEnv(home());
+  const bypass = triggerMode === "bypassPermissions";
+  const on = [
+    ...optInsIn(userOptIns(env)).map((name) => `${OPT_IN_FLAGS[name]} (${homeEnv})`),
+    ...(bypass && userAllowsBypass(env) ? [`bypassPermissions trigger (${homeEnv})`] : []),
+  ];
   const config = await readConfig(context);
-  const layers = [
-    ["config", config.ok ? config.value.config.policies : undefined],
-    ["workflow", workflowPolicies],
-  ] as const;
-  const on = layers.flatMap(([where, policies]) =>
-    Object.entries(OPT_IN_FLAGS).flatMap(([name, flag]) =>
-      policies?.[name as keyof typeof OPT_IN_FLAGS] === true ? [`${flag} (${where})`] : [],
-    ),
-  );
-  return on.length === 0 ? ok("none on") : warn(`on: ${on.join(", ")}`);
+  const ignored = [
+    ...(config.ok
+      ? optInsIn(config.value.config.policies).map((name) => `${name} in ${config.value.path}`)
+      : []),
+    ...optInsIn(workflowPolicies).map((name) => `${name} in the workflow`),
+    ...(bypass && !userAllowsBypass(env)
+      ? [
+          `the trigger's permissionMode bypassPermissions in the workflow (set ${BYPASS_PERMISSIONS_KEY}=true)`,
+        ]
+      : []),
+  ];
+  const parts = [
+    ...(on.length === 0 ? [] : [`on: ${on.join(", ")}`]),
+    ...(ignored.length === 0
+      ? []
+      : [
+          `ignored (a repo file cannot turn on an opt-in; pass the flag, or set it in ${homeEnv}): ${ignored.join(", ")}`,
+        ]),
+  ];
+  return parts.length === 0 ? ok("none on") : warn(parts.join("; "));
 };
 
-export const buildOptInCheck = (workflowPolicies: PolicyLayer | undefined): Check => ({
+export const buildOptInCheck = (
+  workflowPolicies: PolicyLayer | undefined,
+  home: () => string = benditFlowHome,
+  triggerMode?: PermissionMode,
+): Check => ({
   name: "opt-ins",
   fix: [
-    "remove autoApprove, allowTrustWrites and allowProjectMcp from the config's and the workflow's policies",
+    "remove autoApprove, allowTrustWrites and allowProjectMcp from the repo's orchestrate config and workflow: they are ignored there",
     "pass --auto-approve, --allow-trust-writes or --allow-project-mcp to the one bendit-flow run that needs it",
+    `or, for every run, set ${Object.values(USER_OPT_IN_KEYS)
+      .map((key) => `${key}=true`)
+      .join(", ")} in ~/.bendit-flow/.env`,
   ],
-  run: (context) => checkOptIns(context, workflowPolicies),
+  run: (context) => checkOptIns(context, workflowPolicies, home, triggerMode),
 });
 
 // Plain-text GitHub token bytes may remain in bendit-flow.db while this marker is there: an
@@ -245,12 +280,12 @@ export const checkSqlite = (found: string): Outcome => {
 // The rows for bendit-flow's built-in subscribers, from a workflow's blocks when there is one; bendit-flow run and
 // bendit-flow doctor both add them, so the two agree on what blocks a run.
 export const builtInChecks = (
-  plan: Pick<WorkflowPlan, "notifier" | "samskara" | "policies"> | undefined,
+  plan: Pick<WorkflowPlan, "notifier" | "samskara" | "policies" | "trigger"> | undefined,
   env: RunEnv,
 ): readonly Check[] => [
   buildNotifierCheck(plan?.notifier, env),
   buildSamskaraCheck(plan?.samskara),
-  buildOptInCheck(plan?.policies),
+  buildOptInCheck(plan?.policies, benditFlowHome, plan?.trigger?.permissionMode),
 ];
 
 export const CHECKS: readonly Check[] = [

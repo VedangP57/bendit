@@ -50,9 +50,11 @@ import {
   type ISessionStore,
   launchOptIns,
   type RunDraft,
+  readHomeEnv,
   resolvePolicies,
   resolveTiers,
   selfArgv,
+  userOptIns,
   writeShim,
 } from "@bendit-flow/sdk/internal";
 import { zValidator } from "@hono/zod-validator";
@@ -114,6 +116,7 @@ const resolveRunSettings = async (
   cwd: string,
   plan: WorkflowPlan,
   cli: PolicyLayer,
+  home: string,
 ): Promise<
   Result<
     Readonly<{
@@ -130,6 +133,8 @@ const resolveRunSettings = async (
   const policies = resolvePolicies({
     config: loaded.value.config.policies ?? {},
     workflow: plan.policies,
+    // the person's own opt-ins; the repo's config and workflow cannot turn one on
+    user: userOptIns(readHomeEnv(home)),
     cli,
   });
   const notifier = pickNotifier(plan.notifier, loaded.value.config.notifier);
@@ -220,7 +225,7 @@ export const launchRun = async (
   }
   if (!checked.env.ok) return refused(400, "bad-request", checked.env.error);
 
-  const resolved = await resolveRunSettings(config, cwd, plan, request.policies);
+  const resolved = await resolveRunSettings(config, cwd, plan, request.policies, deps.home);
   if (!resolved.ok) {
     log.error(
       { err: resolved.error, workflow, agent },

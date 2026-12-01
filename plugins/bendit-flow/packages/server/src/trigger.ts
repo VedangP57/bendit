@@ -2,7 +2,14 @@ import { resolve } from "node:path";
 import { isWorkflowFile, unwrap, WorkflowError } from "@bendit-flow/core";
 import type { ILogger } from "@bendit-flow/sdk";
 import { SlugSchema } from "@bendit-flow/sdk";
-import type { Fire, Trigger } from "@bendit-flow/sdk/internal";
+import {
+  BYPASS_PERMISSIONS_KEY,
+  type Fire,
+  homeEnvPath,
+  readHomeEnv,
+  type Trigger,
+  userAllowsBypass,
+} from "@bendit-flow/sdk/internal";
 import { Cron } from "croner";
 import type { Context } from "hono";
 import { Hono } from "hono";
@@ -108,6 +115,16 @@ const launchFiring = async (trigger: Trigger, slot: Date, deps: TriggerDeps): Pr
   const { plan } = unwrap(await compileWorkflow(trigger.workflow, root, trigger.config));
   if (plan.trigger === undefined) {
     return { status: "failed", reason: `${trigger.workflow} has no trigger block any more` };
+  }
+  // The workflow is the repo's, which an agent can write; only the person allows a bypass.
+  if (
+    plan.trigger.permissionMode === "bypassPermissions" &&
+    !userAllowsBypass(readHomeEnv(deps.home))
+  ) {
+    return {
+      status: "failed",
+      reason: `${trigger.workflow} asks for permissionMode bypassPermissions; set ${BYPASS_PERMISSIONS_KEY}=true in ${homeEnvPath(deps.home)} to allow it`,
+    };
   }
   const runName = runNameFor(trigger, slot);
   const launched = await startProjectRun(

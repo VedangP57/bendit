@@ -430,7 +430,10 @@ It refuses:
   `bendit-flow-token-key`; reading is refused too, as is sqlite3 on a path held
   in a variable. Agents use the `bendit-flow` CLI, which is allowed, as is a
   repo's own `.bendit-flow/<run>/` folder and a commit message or echo that
-  only mentions a name. Not caught: a path a script assembles at run time;
+  only mentions a name. Not caught: a path a script assembles at run time.
+  The keychain item has no access list (an item that trusts only bendit-flow
+  makes bendit-flow's own read wait on a macOS prompt), so this rule is what
+  keeps an agent from it;
 - a payload it cannot read.
 
 It allows, among others: `git push --force-with-lease` when it discards only

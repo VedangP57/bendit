@@ -81,13 +81,18 @@ export {
   stringifyYaml,
 } from "./files.ts";
 export {
+  BYPASS_PERMISSIONS_KEY,
   isOptIn,
   launchOptIns,
   OPT_IN_FLAGS,
   type OptInName,
+  optInsIn,
   type PolicyLayers,
   parsePolicyFlags,
   resolvePolicies,
+  USER_OPT_IN_KEYS,
+  userAllowsBypass,
+  userOptIns,
 } from "./policies.ts";
 export { devPluginDir, isCompiled, prependPath, selfArgv, writeShim } from "./process.ts";
 export {

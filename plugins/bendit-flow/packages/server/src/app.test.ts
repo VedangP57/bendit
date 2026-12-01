@@ -653,6 +653,38 @@ describe("POST /runs", () => {
     },
   );
 
+  test("an opt-in in the repo's config or workflow is ignored at an API start; the person's home or the request turns one on", async () => {
+    const ALL = { autoApprove: true, allowTrustWrites: true, allowProjectMcp: true };
+    const start = async (homeEnv: string, request: object) => {
+      const launched: LaunchOptions[] = [];
+      const deps = await buildDeps((options) => {
+        launched.push(options);
+        return launchesOk();
+      });
+      writeFileSync(join(deps.home, ".env"), homeEnv);
+      const { cwd } = await tempWorkspace(deps.storage, okWorkflow({ policies: ALL }));
+      writeFileSync(join(cwd, "policy.json"), JSON.stringify({ version: 2, policies: ALL }));
+      const res = await postRun(createApi(deps), { config: "policy.json", ...request });
+      expect(res.status).toBe(201);
+      const { run } = z.object({ run: WorkflowRunSchema }).parse(await res.json());
+      return { policies: (await deps.storage.runs.findRun(run.id))?.policies, launched };
+    };
+
+    const repoOnly = await start("", {});
+    expect(repoOnly.policies?.values).toEqual({ interaction: true, learning: true });
+    expect(repoOnly.launched[0]?.allowTrustWrites).toBeUndefined();
+    expect(repoOnly.launched[0]?.allowProjectMcp).toBeUndefined();
+
+    const home = await start("ALLOW_PROJECT_MCP=true\n", {});
+    expect(home.policies?.values.allowProjectMcp).toBe(true);
+    expect(home.policies?.sources.allowProjectMcp).toBe("user");
+    expect(home.policies?.values.autoApprove).toBeUndefined();
+
+    const flagged = await start("", { policies: { allowTrustWrites: true } });
+    expect(flagged.policies?.sources.allowTrustWrites).toBe("cli");
+    expect(flagged.launched[0]?.allowTrustWrites).toBe(true);
+  });
+
   test.each([
     ["SC602: a policy value that is not a boolean", { policies: { interaction: "maybe" } }],
   ])("%s is 400 bad-request and saves no run", async (_label, extra) => {
@@ -1922,6 +1954,22 @@ describe("Slack run command", () => {
       `*\`${run?.id}\` started* · http://localhost:1/runs/${run?.id}`,
     );
     expect(posts.every((post) => post.form.thread_ts === "100.1")).toBe(true);
+  });
+
+  test("an opt-in in the project's orchestrate config is ignored for a run started from Slack", async () => {
+    const { app, deps, posts, launches, cwd } = await slackRunRoot();
+    writeFileSync(
+      join(cwd, "orchestrate.config.yaml"),
+      "version: 2\nnotifier: { type: slack }\npolicies:\n  autoApprove: true\n  allowTrustWrites: true\n  allowProjectMcp: true\n",
+    );
+
+    await signedHook(app, mention('<@UBOT> run ok.yaml --project demo --prompt "fix login"'));
+
+    await until(() => posts.length >= 2);
+    const [run] = await deps.storage.runs.listRuns();
+    expect(run?.policies?.values).toEqual({ interaction: false, learning: true });
+    expect(launches[0]?.allowTrustWrites).toBeUndefined();
+    expect(launches[0]?.allowProjectMcp).toBeUndefined();
   });
 
   test("SC21: --interaction true still saves the run with interaction off, and the reply says why", async () => {

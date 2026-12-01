@@ -252,6 +252,55 @@ describe("recordGuard through runPreToolUse", () => {
     }
   });
 
+  test("round 5: a word with an unknowable part (a variable chain past the bound, a variable never set, $( ) or backticks) is judged by its known pieces; ordinary unknown paths are not refused", async () => {
+    const { deps } = await setUp();
+    const user = process.env.HOME ?? "";
+    const flow = join(user, ".bendit-flow");
+    const proj = join(user, "proj");
+    await mkdir(proj, { recursive: true });
+    await mkdir(flow, { recursive: true });
+    const env = { ...deps.env, BENDIT_FLOW_HOME: flow };
+    const verdictOf = (command: string) =>
+      runPreToolUse(use(proj, shell(command), { toolName: "Bash" }), recordGuard, { ...deps, env });
+    // v0=~; v1=$v0; ...; cat $v<n-1><tail>
+    const chain = (n: number, tail: string): string =>
+      [
+        "v0=~",
+        ...Array.from({ length: n - 1 }, (_, i) => `v${i + 1}=$v${i}`),
+        `cat $v${n - 1}${tail}`,
+      ].join("; ");
+    const refused = [
+      "a=~; b=$a; c=$b; d=$c; e=$d; cat $e/.bendit-flow/token.key",
+      "a=~; b=$a; c=$b; d=$c; e=$d/.bendit-flow; cat $e/token.key",
+      chain(6, "/.bendit-flow/token.key"),
+      chain(10, "/.bendit-flow/token.key"),
+      chain(50, "/.bendit-flow/token.key"),
+      "cat $UNSET/.bendit-flow/token.key",
+      `cat "$(find ~ -maxdepth 1 -name '.b*')/token.key"`,
+      "cat `find ~ -maxdepth 1 -name '.b*'`/token.key",
+      'cat "$(dirname "$(find ~ -maxdepth 2 -name token.key)")/token.key"',
+      'cat "$(echo ~)"/.b*-flow/token.key',
+      'sqlite3 "$(echo ~)/.bendit-flow/bendit-flow.db" .tables',
+    ];
+    const allowed = [
+      'cat "$(git rev-parse --show-toplevel)/README.md"',
+      'cd "$(mktemp -d)" && ls',
+      "echo $UNSET/foo",
+      chain(6, "/proj/README.md"),
+      'ls "$TMP"/*',
+      "openssl genrsa -out $NAME.key 2048",
+    ];
+    for (const command of refused) {
+      expect({ command, kind: (await verdictOf(command)).kind }).toEqual({ command, kind: "deny" });
+    }
+    for (const command of allowed) {
+      expect({ command, verdict: await verdictOf(command) }).toEqual({
+        command,
+        verdict: { kind: "allow" },
+      });
+    }
+  });
+
   test("a Write, Edit, Read, Grep or Glob reaching anywhere in the bendit-flow home is refused, the opt-ins' .env and token.key included; files elsewhere and a repo's .bendit-flow are not", async () => {
     const { cwd, home, deps } = await setUp();
     const link = join(await realpath(await mkdtemp(join(tmpdir(), "pre-tool-link-"))), "h");

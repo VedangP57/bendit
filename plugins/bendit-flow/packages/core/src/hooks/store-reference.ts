@@ -226,7 +226,9 @@ const substitute = (
   values: ReadonlyMap<string, readonly string[]>,
 ): readonly string[] => {
   let forms: readonly string[] = [word];
-  for (let round = 0; round < 4; round += 1) {
+  // A name still unresolved after these rounds stays in the word, where unknownPartsNameStore judges
+  // it as unknowable, never as resolved.
+  for (let round = 0; round < 16; round += 1) {
     const next = new Set<string>();
     for (const form of forms) {
       let outs: readonly string[] = [form];
@@ -336,11 +338,83 @@ const namesAHomeFolder = (word: string, homes: readonly string[]): boolean => {
   });
 };
 
+// UNKNOWABLE PARTS. A word holding a variable this command never resolves (set in an earlier call,
+// never set, or a chain past the substitution bound) or a command substitution may be any path:
+// `$e` may be ~, `$(find ~ -name '.b*')` may be the home. It is judged by its KNOWN pieces: a path
+// component spelled like a home's folder or a store file (in any case, a glob in it honoured)
+// refuses. A component holding a wildcard or an unknown part counts only with KNOWN_LETTERS letters
+// or digits of its own, so `"$D"/*`, `$f.$ext` and `$NAME.key` do not.
+const UNKNOWN_PART = "\ue011";
+const STORE_FILES = [
+  "token.key",
+  "bendit-flow.db",
+  "bendit-flow.db-wal",
+  "bendit-flow.db-shm",
+  "bendit-flow.db-journal",
+];
+const KNOWN_LETTERS = 4;
+const PARAM = /^\$(?:[A-Za-z_]\w*|[0-9@*#?$!-])/;
+
+// The word with each $( ), $(( )), backtick, ${..} and $name as one UNKNOWN_PART.
+const maskUnknown = (word: string): string => {
+  let out = "";
+  for (let i = 0; i < word.length; ) {
+    const two = word.slice(i, i + 2);
+    if (two === "$(" || two === "${") {
+      const [open, close] = two === "$(" ? ["(", ")"] : ["{", "}"];
+      let depth = 0;
+      let j = i + 1;
+      for (; j < word.length; j += 1) {
+        if (word[j] === open) depth += 1;
+        else if (word[j] === close) {
+          depth -= 1;
+          if (depth === 0) break;
+        }
+      }
+      out += UNKNOWN_PART;
+      i = j + 1;
+    } else if (word[i] === "`") {
+      const j = word.indexOf("`", i + 1);
+      out += UNKNOWN_PART;
+      i = j === -1 ? word.length : j + 1;
+    } else {
+      const param = PARAM.exec(word.slice(i));
+      out += param === null ? word[i] : UNKNOWN_PART;
+      i += param === null ? 1 : param[0].length;
+    }
+  }
+  return out;
+};
+
+const unknownPartsNameStore = (word: string, homes: readonly string[]): boolean => {
+  const masked = maskUnknown(word);
+  if (!masked.includes(UNKNOWN_PART)) return false;
+  const names = [
+    ...new Set([
+      ...homes.map((home) => basename(home).toLowerCase()),
+      ".bendit-flow",
+      ".bendit-flow-dev",
+    ]),
+  ];
+  return masked.split("/").some((part) => {
+    const known = part.replaceAll(UNKNOWN_PART, "");
+    if (known === "" || known === "." || known === "..") return false;
+    const lower = part.toLowerCase();
+    if (!part.includes(UNKNOWN_PART) && !GLOB.test(part)) {
+      return names.includes(lower) || STORE_FILES.includes(lower);
+    }
+    if ((known.match(/[A-Za-z0-9]/g)?.length ?? 0) < KNOWN_LETTERS) return false;
+    const pattern = lower.replaceAll(UNKNOWN_PART, STAR_DOT);
+    return [...names, ...STORE_FILES].some((name) => globReaches(`/${pattern}`, `/${name}`));
+  });
+};
+
 // One spelling of a word: brace-expanded and with this command's variables substituted.
 const namesStoreAs = (word: string, { here, homes, cwdUnknown }: Judge): boolean => {
   const lower = word.toLowerCase();
   if (NAMES.some((name) => lower.includes(name))) return true;
   if (HOME_VARIABLE.test(word) || HOME_WORD.test(word)) return true;
+  if (/[$`]/.test(word) && unknownPartsNameStore(word, homes)) return true;
   if (homes.some((home) => lower.includes(home.toLowerCase()))) return true;
   if (cwdUnknown && !/^[/~$]/.test(word) && namesAHomeFolder(word, homes)) return true;
   const abs = expandPath(word, here);

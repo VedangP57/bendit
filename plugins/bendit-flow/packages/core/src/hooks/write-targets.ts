@@ -85,13 +85,52 @@ const splitHeredocs = (command: string): Readonly<{ text: string; bodies: readon
 const startsWord = (text: string, i: number): boolean =>
   i === 0 || /\s/.test(text.charAt(i - 1)) || SEPARATORS.has(text.charAt(i - 1));
 
+// Where the `$( )` or backtick substitution starting at i ends (the index of its closing character),
+// or undefined when there is none there. `$((` is arithmetic, not a command.
+const substitutionEnd = (text: string, i: number): number | undefined => {
+  if (text.charAt(i) === "`") {
+    for (let j = i + 1; j < text.length; j += 1) {
+      if (text.charAt(j) === "\\") j += 1;
+      else if (text.charAt(j) === "`") return j;
+    }
+    return text.length - 1;
+  }
+  if (!text.startsWith("$(", i) || text.startsWith("$((", i)) return undefined;
+  let depth = 0;
+  let quote: string | undefined;
+  for (let j = i + 1; j < text.length; j += 1) {
+    const char = text.charAt(j);
+    if (quote !== undefined) {
+      if (char === "\\" && quote === '"') j += 1;
+      else if (char === quote) quote = undefined;
+    } else if (char === "'" || char === '"') quote = char;
+    else if (char === "\\") j += 1;
+    else if (char === "(") depth += 1;
+    else if (char === ")") {
+      depth -= 1;
+      if (depth === 0) return j;
+    }
+  }
+  return text.length - 1;
+};
+
 // Splits on separators outside quotes and drops `#` comments; an unclosed quote runs to the end.
+// A `$( )` or backtick substitution stays whole inside the word that holds it (its value is part of
+// that word), and its own commands follow as segments of their own.
 const splitSegments = (text: string): readonly string[] => {
   const segments: string[] = [];
+  const inner: string[] = [];
   let current = "";
   let quote: string | undefined;
   for (let i = 0; i < text.length; i += 1) {
     const char = text.charAt(i);
+    const end = quote === "'" ? undefined : substitutionEnd(text, i);
+    if (end !== undefined) {
+      current += text.slice(i, end + 1);
+      inner.push(...splitSegments(text.slice(char === "`" ? i + 1 : i + 2, end)));
+      i = end;
+      continue;
+    }
     if (quote !== undefined) {
       current += char;
       if (char === "\\" && quote === '"') {
@@ -120,7 +159,7 @@ const splitSegments = (text: string): readonly string[] => {
     } else current += char;
   }
   segments.push(current);
-  return segments;
+  return [...segments, ...inner];
 };
 
 // A quoted { } , or . is text, not brace syntax (bash brace-expands only bare text): with `coded`,
@@ -141,6 +180,14 @@ const shellWords = (segment: string, coded = false): readonly string[] | undefin
   let quote: string | undefined;
   for (let i = 0; i < segment.length; i += 1) {
     const char = segment.charAt(i);
+    const end = quote === "'" ? undefined : substitutionEnd(segment, i);
+    if (end !== undefined) {
+      // a substitution is one piece of the word, kept as written
+      current += segment.slice(i, end + 1);
+      inWord = true;
+      i = end;
+      continue;
+    }
     if (quote === "'") {
       if (char === "'") quote = undefined;
       else current += quotedChar(char, coded);

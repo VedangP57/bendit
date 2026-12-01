@@ -278,6 +278,30 @@ const isFile = (path: string): Promise<boolean> =>
 const contentType = (path: string): string =>
   fileType(path) === "html" ? "text/html; charset=utf-8" : Bun.file(path).type;
 
+// An artifact is written by the agent, so whatever it holds runs as a stranger's page: sandboxed
+// with scripts but no origin (no cookie, no storage, no same-origin call to this server), able to
+// fetch nothing and post no form. The header holds even when the file is opened in a tab of its
+// own, where the viewer's iframe sandbox does not apply. Inline scripts and styles, the files beside
+// it and the pinned CDN files the plan page loads are what a mockup needs.
+export const ARTIFACT_CSP = [
+  "sandbox allow-scripts",
+  "default-src 'none'",
+  "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "img-src 'self' data: blob:",
+  "media-src 'self' data: blob:",
+  "connect-src 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'self'",
+].join("; ");
+
+const ARTIFACT_HEADERS = {
+  "content-security-policy": ARTIFACT_CSP,
+  "x-content-type-options": "nosniff",
+} as const;
+
 type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
 
 const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
@@ -538,7 +562,9 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       const relPath = decodeURIComponent(c.req.path.slice(`/runs/${id}/raw/`.length));
       const abs = resolveArtifactPath(page.runDir, relPath);
       if (abs === null || !(await isFile(abs))) return notFound(c);
-      return new Response(Bun.file(abs), { headers: { "content-type": contentType(abs) } });
+      return new Response(Bun.file(abs), {
+        headers: { "content-type": contentType(abs), ...ARTIFACT_HEADERS },
+      });
     })
     .get("/runs/:id/comments", async (c) => {
       const page = await requireReadyRun(c, deps);

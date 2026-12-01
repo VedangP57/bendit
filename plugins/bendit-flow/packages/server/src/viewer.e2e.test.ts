@@ -155,10 +155,22 @@ const MOCKUP = `<!doctype html><html><body>
 <script>document.getElementById("go").textContent = "Continue";</script>
 </body></html>`;
 
+// An agent-written page that tries what a prompt-injected agent's page would: read the dashboard,
+// its cookie and storage, and call its API. It reports what happened to the page around it.
 const MODULE_PAGE = `<!doctype html><html><body>
-<p id="mod">waiting</p><p id="data">waiting</p>
-<script type="module" src="./module.js"></script>
-<script>fetch("./module.json").then((r) => r.json()).then((d) => { document.getElementById("data").textContent = d.word; });</script>
+<p id="mod">waiting</p>
+<script src="./module.js"></script>
+<script>
+const report = {};
+try { report.parent = String(parent.document.title); } catch { report.parent = "blocked"; }
+try { report.cookie = String(document.cookie); } catch { report.cookie = "blocked"; }
+try { localStorage.setItem("k", "v"); report.storage = "open"; } catch { report.storage = "blocked"; }
+fetch("/api/runs").then(() => "open", () => "blocked").then((fetched) => {
+  report.fetch = fetched;
+  report.sibling = document.getElementById("mod").textContent;
+  parent.postMessage({ artifact: report }, "*");
+});
+</script>
 </body></html>`;
 
 // One browser for the file; every test gets its own context, so no tab, storage or viewport leaks
@@ -442,44 +454,35 @@ describe("viewer in a browser", () => {
     expect(c1?.thread.at(-1)).toMatchObject({ by: "agent", text: "Simpler to review." });
   }, 30000);
 
-  test("SC35: text selected inside an HTML artifact becomes a comment with an element path", async () => {
+  test("SC35: an HTML artifact shows in a frame sandboxed to scripts only, and the page cannot reach into it", async () => {
     await page.goto(`${url}#artifacts/mock.html`);
-    await until(
-      "document.querySelector('#htmlFrame')?.contentDocument?.getElementById('go')?.textContent === 'Continue'",
+    await until("document.querySelector('#htmlFrame') !== null");
+    expect(await evaluate("document.querySelector('#htmlFrame').getAttribute('sandbox')")).toBe(
+      "allow-scripts",
     );
-    await ensureCommentMode();
-    await selectText(true, "Sign in");
-    await until(barShown);
-    await page.click("#selbar button[data-kind=comment]");
-    await page.fill("#composerText", "Make the title bolder");
-    await page.click("#batchBtn");
-    await until("document.querySelector('.batch') !== null");
-    await page.click("#sendBtn");
-    await until("document.querySelector('.batch') === null");
-    await until(
-      "[...document.querySelectorAll('#threads .loc')].some((l) => l.textContent.includes('div.mk-card > h2.mk-title'))",
-    );
+    // Its script ran (the button's text changed), in a frame whose document this page cannot read.
+    const button = page.frameLocator("#htmlFrame").locator("#go");
+    await button.filter({ hasText: "Continue" }).waitFor({ timeout: 5000 });
+    expect(await evaluate("document.querySelector('#htmlFrame').contentDocument")).toBeNull();
   }, 30000);
 
-  test("an HTML artifact loads a sibling module script and fetches a sibling file, and the fetched text takes a comment", async () => {
+  test("an HTML artifact's script cannot read the dashboard, its cookie or storage, or call its API; a sibling script still loads", async () => {
+    await page.addInitScript(() => {
+      const seen: unknown[] = [];
+      Object.assign(window, { artifactReports: seen });
+      addEventListener("message", (event) => {
+        if (event.data?.artifact !== undefined) seen.push(event.data.artifact);
+      });
+    });
     await page.goto(`${url}#artifacts/module.html`);
-    const text = (id: string): string =>
-      `document.querySelector('#htmlFrame')?.contentDocument?.getElementById('${id}')?.textContent`;
-    await until(`${text("mod")} === 'module ran' && ${text("data")} === 'fetched'`);
-    await ensureCommentMode();
-    await selectText(true, "fetched");
-    await until(barShown);
-    await page.click("#selbar button[data-kind=comment]");
-    await page.fill("#composerText", "Say where this came from");
-    await page.click("#sendNowBtn");
-    await until(
-      "[...document.querySelectorAll('#threads .loc')].some((l) => l.textContent.includes('module.html · p:nth-of-type(2)'))",
-    );
-    expect(
-      await evaluate(
-        "[...document.querySelectorAll('#threads .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
-      ),
-    ).toBe(false);
+    await until("window.artifactReports.length > 0");
+    expect(await evaluate("window.artifactReports[0]")).toEqual({
+      parent: "blocked",
+      cookie: "blocked",
+      storage: "blocked",
+      fetch: "blocked",
+      sibling: "module ran",
+    });
   }, 30000);
 
   test("a code block is one wrapped box with diff colors, not a stack of inline chips", async () => {

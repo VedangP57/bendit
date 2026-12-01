@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import hljs from "highlight.js/lib/common";
 import MarkdownIt, { type Token } from "markdown-it";
 import DOC_CSS from "./doc.css" with { type: "text" };
+import { sanitizeHtml } from "./sanitize.ts";
 import { isInsideDir } from "./workflow/done.ts";
 
 // The markdown renderer bendit-flow view and the plan page share, so a plan reads the same in both.
@@ -233,8 +234,9 @@ markdown.renderer.rules.fence = (tokens, index, options, env, self) => {
   return defaultFence(tokens, index, options, env, self).replace(/^<pre>/, `<pre${lines}>`);
 };
 
+// Sanitised on the way out, so the viewer's innerHTML and the plan page get only allowlisted markup.
 export const renderMarkdown = (source: string, repo: RepoFiles = NO_REPO): string =>
-  markdown.render(source, { repo });
+  sanitizeHtml(markdown.render(source, { repo }));
 
 const MAX_SOURCE_BYTES = 2_000_000;
 

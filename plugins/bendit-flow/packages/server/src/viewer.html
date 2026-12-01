@@ -663,11 +663,18 @@ function withLineLabels(article) {
   }
 }
 
+// One exact build, checked by its hash: a changed file on the CDN does not run on this page.
+const MERMAID = [
+  "https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js",
+  "sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2",
+];
 let mermaidLoading = null;
 function loadMermaid() {
   mermaidLoading ??= new Promise((resolve) => {
     const script = document.createElement("script");
-    script.src = "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js";
+    script.src = MERMAID[0];
+    script.integrity = MERMAID[1];
+    script.crossOrigin = "anonymous";
     script.onload = () => resolve(window.mermaid);
     script.onerror = () => resolve(null);
     document.head.append(script);
@@ -687,9 +694,13 @@ async function drawMermaid(root) {
 
 const MARK_CSS = "mark.hl{color:inherit;background:#fde7a4;border-bottom:2px solid #c99400;border-radius:2px;cursor:pointer;padding:0 1px}mark.hl.k-delete{background:#fbe2df;border-bottom-color:#b2362d;text-decoration:line-through}mark.hl.k-replace{background:#ebe5fa;border-bottom-color:#6449b0}mark.hl.is-draft{background:transparent;border-bottom-style:dashed}mark.hl.is-done{background:transparent;border-bottom-width:1px}mark.hl.pulse{animation:pulseMark 1.2s ease-out}@keyframes pulseMark{0%,40%{box-shadow:0 0 0 4px #c99400}100%{box-shadow:0 0 0 0 transparent}}";
 
+// A sandboxed artifact (every HTML one) has no document this page can read: it only refreshes.
 function iframeLoaded(iframe) {
   const doc = iframe.contentDocument;
-  if (!doc) return;
+  if (!doc) {
+    refresh();
+    return;
+  }
   const style = doc.createElement("style");
   style.textContent = MARK_CSS;
   doc.head.append(style);
@@ -886,10 +897,13 @@ function docView(reply) {
     const frame = el("div", "html-frame");
     const chrome = el("div", "html-chrome");
     chrome.append(el("i"), el("i"), el("i"), el("span", "", reply.path));
-    // Same-origin and unsandboxed on purpose: the agent that writes artifacts already runs as this
-    // user with a shell and bendit-flow, and a sandbox breaks sibling module scripts, fetch() and comments
-    // on text a script writes after load.
+    // The agent wrote this page, and a prompt-injected agent could write a script into it, so it
+    // runs sandboxed: scripts, but no origin of this dashboard's, so no cookie and no call to the
+    // API or the terminal. The raw route's CSP says the same, for a tab opened on the file itself.
+    // The cost: this page cannot read the frame, so its text takes no selection comments, only
+    // whole-file comments and approval, and its own fetch() and module scripts do not load.
     const iframe = el("iframe");
+    iframe.setAttribute("sandbox", "allow-scripts");
     iframe.id = "htmlFrame";
     iframe.src = `${reply.raw}?v=${Date.now()}`;
     iframe.title = reply.path;

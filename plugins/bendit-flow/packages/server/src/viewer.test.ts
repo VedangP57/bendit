@@ -52,6 +52,11 @@ import {
 import { folderSlug } from "./protocol.ts";
 import { editorCommand, listArtifacts, resolveArtifactPath, viewerRoutes } from "./viewer.ts";
 
+// The one Mermaid build the pages may load, and its hash, checked against cdn.jsdelivr.net and
+// unpkg.com when it was pinned.
+const MERMAID_URL = "https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js";
+const MERMAID_SRI = "sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2";
+
 const tempDir = (prefix: string): string =>
   realpathSync(mkdtempSync(join(tmpdir(), `bendit-flow-${prefix}-`)));
 
@@ -383,6 +388,59 @@ describe("viewer routes", () => {
     );
     expect((await get(d.raw as string)).headers.get("content-type")).toBe("image/png");
     expect([e.html, e.text, e.raw]).toEqual([undefined, undefined, undefined]);
+  });
+
+  test("an artifact's raw bytes come with a sandboxing CSP, so agent-written HTML gets no origin of the dashboard's, even opened in a tab of its own", async () => {
+    const { get, runDir } = await setup();
+    put(runDir, "artifacts/c.html", "<script>fetch('/api/runs')</script>");
+    put(
+      runDir,
+      "artifacts/d.svg",
+      "<svg xmlns='http://www.w3.org/2000/svg'><script>x()</script></svg>",
+    );
+
+    for (const path of ["artifacts/c.html", "artifacts/d.svg"]) {
+      const reply = await get(`/runs/r-named/raw/${path}`);
+      const csp = reply.headers.get("content-security-policy") ?? "";
+      const directives = csp.split(";").map((d) => d.trim());
+      expect({ path, sandbox: directives.find((d) => d.startsWith("sandbox")) }).toEqual({
+        path,
+        sandbox: "sandbox allow-scripts",
+      });
+      expect(directives).toContain("default-src 'none'");
+      expect(directives).toContain("connect-src 'none'");
+      expect(directives).toContain("form-action 'none'");
+      expect(csp).not.toContain("allow-same-origin");
+      expect(reply.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+  });
+
+  test("the run page shows an HTML artifact in an iframe sandboxed to scripts only, never with its own origin", async () => {
+    const { get } = await setup();
+    const page = await (await get("/runs/r-named")).text();
+    expect(page).toContain('iframe.setAttribute("sandbox", "allow-scripts")');
+    expect(page).not.toContain("allow-same-origin");
+  });
+
+  test("the run page and the plan page load one pinned Mermaid, checked by its SRI hash", async () => {
+    const { get } = await setup();
+    const page = await (await get("/runs/r-named")).text();
+    const plan = await Bun.file(join(import.meta.dir, "../../core/src/plan-page.html")).text();
+    for (const [name, html] of [
+      ["viewer", page],
+      ["plan page", plan],
+    ] as const) {
+      expect({ name, floating: /mermaid@\d+(\.\d+)?\//.test(html) }).toEqual({
+        name,
+        floating: false,
+      });
+      expect({ name, pinned: html.includes(MERMAID_URL) }).toEqual({ name, pinned: true });
+      expect({ name, sri: html.includes(MERMAID_SRI) }).toEqual({ name, sri: true });
+      expect({ name, cors: /crossOrigin\s*=\s*"anonymous"/.test(html) }).toEqual({
+        name,
+        cors: true,
+      });
+    }
   });
 
   test("SC709: the run page carries core's document styles in place of their slot, and a markdown diff still comes back placed in the repo", async () => {

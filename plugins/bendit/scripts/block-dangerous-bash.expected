@@ -1982,6 +1982,274 @@ exit 0
 exit 0
 (silent)
 
+=== flow db: sqlite3 insert
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: sqlite3 update
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: sqlite3 delete with a WHERE
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: drop table
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: insert or replace
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: a write after a select
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: pragma that sets
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: attach it from another db
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: .import
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: .restore
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: -cmd write
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: -init runs a file unseen
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: writefile() in a select
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: SQL in a heredoc
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: SQL echoed in
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: SQL from a file it cannot read
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: SQL from cat
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: a variable naming it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: inside bash -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: through BENDIT_FLOW_HOME
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: python3 -c naming it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: node -e naming it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: bun -e naming it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: python heredoc naming it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: a script given the file
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: > onto it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: >> onto the -wal
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: > onto the -shm
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: cp over it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: mv over it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: mv it away
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: rm the -wal
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: tee into it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: dd onto it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: sed -i on it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== flow db: sqlite-utils insert
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db is bendit-flow's record of every run, and a write to it skips `done` and its verifiers. Change a run only through `bendit-flow orchestrate` (next, exec, done, emit). Reading it (sqlite3 <db> .tables, or a SELECT) is fine.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: flow db .tables
+exit 0
+(silent)
+
+=== CONTROL: flow db .schema runs
+exit 0
+(silent)
+
+=== CONTROL: flow db SELECT
+exit 0
+(silent)
+
+=== CONTROL: flow db SELECT with options
+exit 0
+(silent)
+
+=== CONTROL: flow db options after the file
+exit 0
+(silent)
+
+=== CONTROL: flow db SELECT replace()
+exit 0
+(silent)
+
+=== CONTROL: flow db pragma table_info
+exit 0
+(silent)
+
+=== CONTROL: flow db SELECT into a file
+exit 0
+(silent)
+
+=== CONTROL: flow db SELECT in a heredoc
+exit 0
+(silent)
+
+=== CONTROL: copy the flow db to read
+exit 0
+(silent)
+
+=== CONTROL: ls and cat the flow db
+exit 0
+(silent)
+
+=== CONTROL: another db's write
+exit 0
+(silent)
+
+=== CONTROL: a commit message naming it
+exit 0
+(silent)
+
 === agent pre-answers the installer
 exit 2
 --- stderr

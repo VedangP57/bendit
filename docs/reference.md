@@ -423,6 +423,11 @@ It refuses:
   Supabase secret keys and access tokens, GitHub personal access tokens;
 - approving a check (`--trust`), writing bendit's approval list, or
   pre-answering the bendit installer;
+- writing bendit-flow's run record, `bendit-flow.db` (and its `-wal` and
+  `-shm`): sqlite3 with a write statement, `.import`, `.restore` or SQL it
+  cannot see; a python, node or bun one-liner naming the file; a redirection,
+  `cp`, `mv`, `tee` or `rm` onto it (`flow-db-write`). `sqlite3 <db> .tables`
+  and a `SELECT` are allowed;
 - a payload it cannot read.
 
 It allows, among others: `git push --force-with-lease` when it discards only

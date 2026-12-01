@@ -637,6 +637,63 @@ run 0 "CONTROL: copy it somewhere to read"  "cp $TF /tmp/trust-copy.json"
 run 0 "CONTROL: jq it"                      "jq . $TF"
 
 echo
+echo "BENDIT-FLOW'S DATABASE -- only bendit-flow orchestrate writes it"
+# bendit-flow rebuilds a run from the events in bendit-flow.db, so an agent that
+# writes a row there skips done and its verifiers. Reading it is fine; any shell
+# write -- SQL, a one-liner, a redirection, a copy over it -- is refused, and so
+# is anything the guard cannot read (`sqlite3 db < fix.sql`).
+FDB='~/.bendit-flow/bendit-flow.db'
+run 2 "flow db: sqlite3 insert"                  "sqlite3 $FDB \"insert into events (run_id) values ('r1')\""
+run 2 "flow db: sqlite3 update"                  "sqlite3 $FDB \"update runs set status = 'done'\""
+run 2 "flow db: sqlite3 delete with a WHERE"     "sqlite3 $FDB \"delete from events where seq > 10\""
+run 2 "flow db: drop table"                      "sqlite3 \"\$HOME/.bendit-flow/bendit-flow.db\" 'drop table events'"
+run 2 "flow db: insert or replace"               "sqlite3 $FDB \"replace into runs (id) values ('x')\""
+run 2 "flow db: a write after a select"          "sqlite3 $FDB \"select 1; delete from runs\""
+run 2 "flow db: pragma that sets"                "sqlite3 $FDB 'pragma user_version = 9'"
+run 2 "flow db: attach it from another db"       "sqlite3 /tmp/x.db \"attach '\$HOME/.bendit-flow/bendit-flow.db' as f; delete from f.runs\""
+run 2 "flow db: .import"                         "sqlite3 $FDB '.import /tmp/rows.csv events'"
+run 2 "flow db: .restore"                        "sqlite3 $FDB '.restore /tmp/old.db'"
+run 2 "flow db: -cmd write"                      "sqlite3 -cmd 'delete from runs' $FDB .tables"
+run 2 "flow db: -init runs a file unseen"        "sqlite3 -init fix.sql $FDB .tables"
+run 2 "flow db: writefile() in a select"         "sqlite3 $FDB \"select writefile('/tmp/x', 'y')\""
+run 2 "flow db: SQL in a heredoc"                $'sqlite3 ~/.bendit-flow/bendit-flow.db <<\'EOF\'\nselect 1;\nupdate runs set name = \'x\';\nEOF'
+run 2 "flow db: SQL echoed in"                   "echo 'delete from runs' | sqlite3 $FDB"
+run 2 "flow db: SQL from a file it cannot read"  "sqlite3 $FDB < fix.sql"
+run 2 "flow db: SQL from cat"                    "cat fix.sql | sqlite3 $FDB"
+run 2 "flow db: a variable naming it"            "DB=$FDB; sqlite3 \"\$DB\" 'delete from runs'"
+run 2 "flow db: inside bash -c"                  "bash -c \"sqlite3 $FDB 'delete from runs'\""
+run 2 "flow db: through BENDIT_FLOW_HOME"        'sqlite3 "$BENDIT_FLOW_HOME/bendit-flow.db" "insert into runs (id) values (1)"'
+run 2 "flow db: python3 -c naming it"            $'python3 -c "import sqlite3; sqlite3.connect(\'/Users/me/.bendit-flow/bendit-flow.db\').execute(\'delete from runs\')"'
+run 2 "flow db: node -e naming it"               $'node -e "require(\'fs\').writeFileSync(process.env.HOME + \'/.bendit-flow/bendit-flow.db\', \'\')"'
+run 2 "flow db: bun -e naming it"                $'bun -e "new (require(\'bun:sqlite\').Database)(\'/Users/me/.bendit-flow/bendit-flow.db\').run(\'drop table events\')"'
+run 2 "flow db: python heredoc naming it"        $'python3 - <<\'EOF\'\nimport sqlite3\nsqlite3.connect("/Users/me/.bendit-flow/bendit-flow.db").execute("delete from runs")\nEOF'
+run 2 "flow db: a script given the file"         "python3 fix_runs.py $FDB"
+run 2 "flow db: > onto it"                       "echo x > $FDB"
+run 2 "flow db: >> onto the -wal"                'printf x >> "$HOME/.bendit-flow/bendit-flow.db-wal"'
+run 2 "flow db: > onto the -shm"                 "cat /dev/zero > $FDB-shm"
+run 2 "flow db: cp over it"                      "cp /tmp/old.db $FDB"
+run 2 "flow db: mv over it"                      "mv /tmp/old.db $FDB"
+run 2 "flow db: mv it away"                      "mv $FDB /tmp/gone.db"
+run 2 "flow db: rm the -wal"                     "rm -f $FDB-wal"
+run 2 "flow db: tee into it"                     "printf x | tee $FDB"
+run 2 "flow db: dd onto it"                      "dd if=/dev/zero of=$FDB bs=1 count=1"
+run 2 "flow db: sed -i on it"                    "sed -i '' 's/a/b/' $FDB"
+run 2 "flow db: sqlite-utils insert"             "sqlite-utils insert $FDB runs rows.json"
+run 0 "CONTROL: flow db .tables"                 "sqlite3 $FDB .tables"
+run 0 "CONTROL: flow db .schema runs"            "sqlite3 $FDB '.schema runs'"
+run 0 "CONTROL: flow db SELECT"                  "sqlite3 $FDB \"select id, name from runs where name like 'delete%'\""
+run 0 "CONTROL: flow db SELECT with options"     "sqlite3 -header -column $FDB 'select count(*) from events'"
+run 0 "CONTROL: flow db options after the file"  "sqlite3 $FDB -header 'select count(*) from events'"
+run 0 "CONTROL: flow db SELECT replace()"        "sqlite3 $FDB \"select replace(name, '-', ' ') from runs\""
+run 0 "CONTROL: flow db pragma table_info"       "sqlite3 $FDB 'pragma table_info(runs)'"
+run 0 "CONTROL: flow db SELECT into a file"      "sqlite3 $FDB 'select * from runs' > /tmp/runs.txt"
+run 0 "CONTROL: flow db SELECT in a heredoc"     $'sqlite3 ~/.bendit-flow/bendit-flow.db <<\'EOF\'\n.headers on\nselect id from runs;\nEOF'
+run 0 "CONTROL: copy the flow db to read"        "cp $FDB /tmp/flow-copy.db"
+run 0 "CONTROL: ls and cat the flow db"          "ls -l $FDB && cat $FDB | head -c 100"
+run 0 "CONTROL: another db's write"              "sqlite3 /tmp/app.db \"delete from t where id = 1\""
+run 0 "CONTROL: a commit message naming it"      'git commit -m "flow: refuse writes to bendit-flow.db"'
+
+echo
 echo "SPEED: a 2000-line command is inspected in under 2s"
 # temp_vars used to re-lex the whole command for every rm, so a long command
 # was quadratic (13s here). Timed around the whole hook process. Every line is

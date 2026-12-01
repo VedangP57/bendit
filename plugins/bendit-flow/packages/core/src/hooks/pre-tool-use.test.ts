@@ -240,25 +240,53 @@ describe("recordGuard through runPreToolUse", () => {
     }
   });
 
-  test("a SQL client is not judged by its SQL: reads and writes through sqlite3, python or bun -e are allowed", async () => {
+  test("SQL that writes the database, through sqlite3 or a one-liner, is refused; reading it is allowed", async () => {
     const { cwd, home, deps } = await setUp();
-    const commands = [
-      `sqlite3 $BENDIT_FLOW_HOME/bendit-flow.db "select id from runs where name like 'create%'"`,
-      `sqlite3 ${home}/bendit-flow.db "select replace(name, '-', ' ') from runs"`,
+    const refused = [
       'sqlite3 ~/.bendit-flow/bendit-flow.db "delete from events"',
+      `sqlite3 ${home}/bendit-flow.db "insert into runs (id) values ('x')"`,
+      `sqlite3 $BENDIT_FLOW_HOME/bendit-flow.db "update runs set name = 'y'"`,
+      `sqlite3 ${home}/bendit-flow.db "select 1; drop table events"`,
+      `sqlite3 ${home}/bendit-flow.db 'pragma user_version = 9'`,
+      `sqlite3 ${home}/bendit-flow.db '.import /tmp/rows.csv events'`,
+      `sqlite3 ${home}/bendit-flow.db '.restore /tmp/old.db'`,
+      `sqlite3 -init fix.sql ${home}/bendit-flow.db .tables`,
+      `sqlite3 ${home}/bendit-flow.db < fix.sql`,
+      `cat fix.sql | sqlite3 ${home}/bendit-flow.db`,
+      `echo 'delete from runs' | sqlite3 ${home}/bendit-flow.db`,
+      `sqlite3 ${home}/bendit-flow.db <<'EOF'\nupdate runs set name = 'x';\nEOF`,
+      `sqlite3 /tmp/x.db "attach '${home}/bendit-flow.db' as f; delete from f.runs"`,
+      `sqlite3 ${home}/sessions.db "delete from session_logs"`,
       `python3 -c "import sqlite3; sqlite3.connect('${home}/bendit-flow.db').execute('delete from runs')"`,
       `bun -e "new (require('bun:sqlite').Database)('$BENDIT_FLOW_HOME/bendit-flow.db').run('drop table events')"`,
+      `python3 fix_runs.py ${home}/bendit-flow.db`,
+      `bash -c "sqlite3 ${home}/bendit-flow.db 'delete from runs'"`,
+    ];
+    const allowed = [
+      `sqlite3 $BENDIT_FLOW_HOME/bendit-flow.db "select id from runs where name like 'create%'"`,
+      `sqlite3 ${home}/bendit-flow.db "select replace(name, '-', ' ') from runs"`,
+      `sqlite3 ${home}/bendit-flow.db .tables`,
+      `sqlite3 -header ${home}/bendit-flow.db 'pragma table_info(runs)'`,
+      `sqlite3 ${home}/bendit-flow.db 'select * from runs' > /tmp/runs.txt`,
       `cat ${home}/bendit-flow.db | head -c 100`,
+      `cp ${home}/bendit-flow.db /tmp/copy.db`,
+      'sqlite3 /tmp/app.db "delete from t where id = 1"',
       "bendit-flow orchestrate events --run feat-x",
     ];
+    const verdictOf = (command: string) =>
+      runPreToolUse(use(cwd, shell(command), { toolName: "Bash" }), recordGuard, deps);
 
-    for (const command of commands) {
-      const verdict = await runPreToolUse(
-        use(cwd, shell(command), { toolName: "Bash" }),
-        recordGuard,
-        deps,
-      );
-      expect({ command, verdict }).toEqual({ command, verdict: { kind: "allow" } });
+    for (const command of refused) {
+      const verdict = await verdictOf(command);
+      expect({ command, kind: verdict.kind }).toEqual({ command, kind: "deny" });
+      const message = verdict.kind === "deny" ? verdict.message : "";
+      expect(message).toContain("Change a run only through `bendit-flow orchestrate`");
+    }
+    for (const command of allowed) {
+      expect({ command, verdict: await verdictOf(command) }).toEqual({
+        command,
+        verdict: { kind: "allow" },
+      });
     }
   });
 

@@ -28,6 +28,7 @@ import {
   recordSessionEvent,
   requireSessionState,
 } from "./common.ts";
+import { type DatabaseNames, databaseProgramWrite } from "./database-sql.ts";
 import {
   expandPath,
   type PathBase,
@@ -96,12 +97,34 @@ const folderRefusal = (call: ToolCall, base: PathBase): Refusal | undefined => {
   return { path, message: databaseRefusal(path, what) };
 };
 
+const DATABASE_NAMES: DatabaseNames = {
+  files: DATABASE_FILES,
+  isDatabase: (path, base) => databaseFileOf(path, base) !== undefined,
+};
+
+// SQL that writes, or a program handed the database: sqlite3 "delete ...", python -c "...db...".
+const programRefusal = (call: ToolCall, base: PathBase): Refusal | undefined => {
+  if (call.kind !== "shell") return undefined;
+  const program = databaseProgramWrite(call.command, base, DATABASE_NAMES);
+  if (program === undefined) return undefined;
+  return {
+    path: join(base.benditFlowHome, "bendit-flow.db"),
+    message:
+      `${program} here writes bendit-flow's database, or runs SQL this guard cannot read, so this ` +
+      "call was refused. Change a run only through `bendit-flow orchestrate` (`next`, `exec`, " +
+      "`done`, `emit`, `link-session`). Reading it is fine: `sqlite3 <db> .tables`, or a SELECT.",
+  };
+};
+
 // Refuses a call that writes, moves or deletes bendit-flow's database.
 export const recordGuard: PreToolUseHandler = {
   name: "record-guard",
   run: async (use, deps) => {
     const base = { cwd: use.cwd, home: homedir(), benditFlowHome: benditFlowHome(deps.env) };
-    const refusal = fileRefusal(use.call, base) ?? folderRefusal(use.call, base);
+    const refusal =
+      fileRefusal(use.call, base) ??
+      folderRefusal(use.call, base) ??
+      programRefusal(use.call, base);
     return refusal === undefined ? ALLOW : { kind: "deny", ...refusal };
   },
 };

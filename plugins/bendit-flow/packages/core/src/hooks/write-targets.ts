@@ -306,6 +306,47 @@ const walkShell = (
   return targets;
 };
 
+export type ShellCommand = Readonly<{
+  name: string;
+  // its words after the command name, quotes removed; redirection targets are left out
+  args: readonly string[];
+  redirects: readonly string[];
+  cwd: string;
+  // the bodies of the heredocs the command's own line opens
+  bodies: readonly string[];
+}>;
+
+// Every simple command a shell command runs, `sh -c` and eval scripts included, each with the
+// heredoc bodies its line opens. A segment it cannot parse is left out.
+export const shellCommands = (
+  command: string,
+  base: PathBase,
+  depth = 0,
+): readonly ShellCommand[] => {
+  const { text: commands, bodies } = splitHeredocs(command);
+  let cwd = base.cwd;
+  const found: ShellCommand[] = [];
+  for (const text of splitSegments(commands)) {
+    const segment = parseSegment(text);
+    if (segment === undefined) continue;
+    const { name, args, redirects } = segment;
+    const here = { ...base, cwd };
+    if (name === "cd" && args[0] !== undefined) {
+      cwd = expandPath(args[0], here) ?? cwd;
+      continue;
+    }
+    const script = depth < MAX_NESTING ? nestedScript(name, args) : undefined;
+    if (script !== undefined) found.push(...shellCommands(script, here, depth + 1));
+    const own = text.includes("<<")
+      ? bodies
+          .filter((body) => body.opener.includes(text.trim()))
+          .map((body) => body.lines.join("\n"))
+      : [];
+    found.push({ name, args, redirects, cwd, bodies: own });
+  }
+  return found;
+};
+
 // The absolute paths a shell command writes, moves or deletes. A segment it cannot parse gives none.
 export const shellWriteTargets = (command: string, base: PathBase): readonly string[] =>
   walkShell(command, base, commandTargets, true, 0);

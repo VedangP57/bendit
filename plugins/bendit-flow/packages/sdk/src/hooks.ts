@@ -65,6 +65,8 @@ export type StopHandler = Readonly<{
 // for the person, or none of these.
 export type ToolCall =
   | { readonly kind: "file-write"; readonly path: string }
+  // a file it reads, or the roots and patterns a search walks (search: true)
+  | { readonly kind: "file-read"; readonly paths: readonly string[]; readonly search: boolean }
   | { readonly kind: "shell"; readonly command: string }
   | { readonly kind: "question"; readonly questions: readonly AskedQuestion[] }
   | { readonly kind: "other" };

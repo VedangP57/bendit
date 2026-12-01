@@ -1,4 +1,5 @@
 /// <reference path="./vendor-sh.d.ts" />
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, matchesGlob, resolve } from "node:path";
 import {
@@ -28,7 +29,7 @@ import {
   recordSessionEvent,
   requireSessionState,
 } from "./common.ts";
-import { storeReference } from "./store-reference.ts";
+import { globReaches, storeReference } from "./store-reference.ts";
 import {
   expandPath,
   type PathBase,
@@ -69,7 +70,7 @@ const foldersHolding = (benditFlowHome: string): readonly string[] =>
 
 const databaseRefusal = (path: string, what: string): string =>
   `${path} ${what} bendit-flow's database, so this call was refused. Change a run only through ` +
-  "`bendit-flow orchestrate` (`next`, `exec`, `done`, `emit`, `link-session`). Reading it is fine.";
+  "`bendit-flow orchestrate` (`next`, `exec`, `done`, `emit`, `link-session`). Reading it is refused too.";
 
 type Refusal = Readonly<{ path: string; message: string }>;
 
@@ -97,6 +98,64 @@ const folderRefusal = (call: ToolCall, base: PathBase): Refusal | undefined => {
   return { path, message: databaseRefusal(path, what) };
 };
 
+// Every bendit-flow home here: the configured one and the two defaults, each also through its links.
+const flowHomes = (base: PathBase): readonly string[] => {
+  const homes = [
+    base.benditFlowHome,
+    join(base.home, ".bendit-flow"),
+    join(base.home, ".bendit-flow-dev"),
+  ].map((home) => resolve(home));
+  return [...new Set(homes.flatMap((home) => [home, realOf(home)]))];
+};
+
+// The path with its symlinks resolved as far as they exist: a link to the home is the home.
+const realOf = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch {
+    const parent = dirname(path);
+    return parent === path ? path : join(realOf(parent), path.slice(parent.length + 1));
+  }
+};
+
+const within = (home: string, path: string): boolean =>
+  path === home || path.startsWith(`${home}/`);
+
+// The home a file tool's path reaches, or the path itself when it cannot be resolved (fail closed).
+// A search rooted above a home walks it too.
+const homeReached = (path: string, base: PathBase, search: boolean): string | undefined => {
+  const abs = path === "" ? undefined : expandPath(path, base);
+  if (abs === undefined) return path === "" ? "(no path)" : path;
+  const forms = GLOB.test(abs) ? [abs] : [abs, realOf(abs)];
+  return flowHomes(base).find((home) =>
+    forms.some((form) =>
+      GLOB.test(form)
+        ? globReaches(form, home)
+        : within(home, form) || (search && within(form, home)),
+    ),
+  );
+};
+
+const HOME_MESSAGE =
+  "is bendit-flow's home, or reaches into it: it holds every run's record, users' GitHub tokens and " +
+  "their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI " +
+  "instead: `bendit-flow ls` and `bendit-flow orchestrate events` to read a run, `bendit-flow " +
+  "orchestrate` (`next`, `exec`, `done`, `emit`) to change one; a change to the opt-ins is the " +
+  "person's to make.";
+
+// A Write, Edit, Read, Grep or Glob of anything in the home, not only the database: token.key and
+// .env (the opt-ins) are there too.
+const homeRefusal = (call: ToolCall, base: PathBase): Refusal | undefined => {
+  const checks =
+    call.kind === "file-write"
+      ? [{ path: call.path, search: false }]
+      : call.kind === "file-read"
+        ? call.paths.map((path) => ({ path, search: call.search }))
+        : [];
+  const hit = checks.find(({ path, search }) => homeReached(path, base, search) !== undefined);
+  return hit === undefined ? undefined : { path: hit.path, message: `${hit.path} ${HOME_MESSAGE}` };
+};
+
 // A shell command that names the database, the bendit-flow home, the token key or its keychain item.
 const programRefusal = (call: ToolCall, base: PathBase): Refusal | undefined => {
   if (call.kind !== "shell") return undefined;
@@ -119,6 +178,7 @@ export const recordGuard: PreToolUseHandler = {
     const base = { cwd: use.cwd, home: homedir(), benditFlowHome: benditFlowHome(deps.env) };
     const refusal =
       fileRefusal(use.call, base) ??
+      homeRefusal(use.call, base) ??
       folderRefusal(use.call, base) ??
       programRefusal(use.call, base);
     return refusal === undefined ? ALLOW : { kind: "deny", ...refusal };

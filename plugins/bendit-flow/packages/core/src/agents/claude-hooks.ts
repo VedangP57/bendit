@@ -52,6 +52,15 @@ const PATH_FIELDS: ReadonlyMap<string, string> = new Map([
   ["MultiEdit", "file_path"],
   ["NotebookEdit", "notebook_path"],
 ]);
+// The tools that read files: the path each reads, or the root and pattern a search walks.
+const READ_FIELDS: ReadonlyMap<string, string> = new Map([
+  ["Read", "file_path"],
+  ["NotebookRead", "notebook_path"],
+]);
+const SEARCH_FIELDS: ReadonlyMap<string, string> = new Map([
+  ["Grep", "glob"],
+  ["Glob", "pattern"],
+]);
 // Claude Code saves a Stop hook's block reason back into the transcript as a user line.
 const HOOK_FEEDBACK = "Stop hook feedback:";
 
@@ -256,6 +265,22 @@ const toToolCall = (toolName: string, toolInput: Readonly<Record<string, unknown
   if (toolName === "Bash")
     return typeof command === "string" ? { kind: "shell", command } : OTHER_TOOL;
   if (toolName === "AskUserQuestion") return parseQuestionCall(toolInput);
+  const read = READ_FIELDS.get(toolName);
+  if (read !== undefined) {
+    const path = toolInput[read];
+    // A read with no path it can show refuses in record-guard, never passes unread.
+    return { kind: "file-read", paths: [typeof path === "string" ? path : ""], search: false };
+  }
+  const search = SEARCH_FIELDS.get(toolName);
+  if (search !== undefined) {
+    const root = typeof toolInput.path === "string" && toolInput.path !== "" ? toolInput.path : ".";
+    const pattern = toolInput[search];
+    const under =
+      typeof pattern !== "string" || pattern === ""
+        ? []
+        : [/^(?:\/|~|\$)/.test(pattern) ? pattern : `${root.replace(/\/+$/, "")}/${pattern}`];
+    return { kind: "file-read", paths: [root, ...under], search: true };
+  }
   const field = PATH_FIELDS.get(toolName);
   const path = field === undefined ? undefined : toolInput[field];
   return typeof path === "string" ? { kind: "file-write", path } : OTHER_TOOL;
@@ -390,6 +415,10 @@ const claudeHooks = () =>
       {
         matcher: [...PATH_FIELDS.keys(), "Bash"].join("|"),
         handlers: [recordGuard, recordResumed],
+      },
+      {
+        matcher: [...READ_FIELDS.keys(), ...SEARCH_FIELDS.keys()].join("|"),
+        handlers: [recordGuard],
       },
       { matcher: "Bash", handlers: [bashAntipatterns] },
       { matcher: "AskUserQuestion", handlers: [questionGuard, questionNotice] },

@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, join, matchesGlob } from "node:path";
 import { isInsideDir } from "../workflow/done.ts";
 import { expandPath, type PathBase, shellCommands } from "./write-targets.ts";
 
@@ -40,6 +40,33 @@ const HOME_VARIABLE = /\$\{?BENDIT_FLOW_HOME\b/;
 const HOME_WORD =
   /(?:^|[\s=:"'(])(?:~[\w.-]*|\$\{?HOME\}?|\/Users\/[^/\s"']+|\/home\/[^/\s"']+|\/root|\/var\/root)\/\.bendit-flow(?:-dev)?(?:\/|$|[\s"')])/;
 const RUN_TIME = /[$`*?[]/;
+const GLOB = /[*?[]/;
+
+// An absolute glob that can match HOME or a path in it, compared folder by folder.
+export const globReaches = (pattern: string, home: string): boolean => {
+  const parts = pattern.split("/").filter((part) => part !== "");
+  const wanted = home.split("/").filter((part) => part !== "");
+  for (const [i, name] of wanted.entries()) {
+    const part = parts[i];
+    if (part === undefined) return false;
+    if (part === "**") return true;
+    if (!matchesGlob(name, part)) return false;
+  }
+  return true;
+};
+
+// A glob word that the shell could expand into a home: ~/.b*-flow is the home even when it is not there.
+const globIntoHome = (word: string, here: PathBase): boolean => {
+  if (!GLOB.test(word)) return false;
+  const abs = expandPath(word, here);
+  if (abs === undefined) return false;
+  const homes = [
+    here.benditFlowHome,
+    join(here.home, ".bendit-flow"),
+    join(here.home, ".bendit-flow-dev"),
+  ];
+  return homes.some((home) => globReaches(abs, home));
+};
 
 // echo, printf, or git commit/tag/log/show/diff/notes show text and open no file; a pipe anywhere
 // in the call could hand that text to a shell, so then they count like any other command.
@@ -68,7 +95,8 @@ const namesStore = (word: string, here: PathBase): boolean =>
   HOME_VARIABLE.test(word) ||
   HOME_WORD.test(word) ||
   word.includes(here.benditFlowHome) ||
-  insideHome(expandPath(word, here), here);
+  insideHome(expandPath(word, here), here) ||
+  globIntoHome(word, here);
 
 // The first command in a shell call that reaches bendit-flow's store, or undefined.
 export const storeReference = (command: string, base: PathBase): string | undefined =>

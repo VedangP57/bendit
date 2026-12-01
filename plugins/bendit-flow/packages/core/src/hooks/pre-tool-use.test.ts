@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -131,6 +131,51 @@ const write = (path: string): ToolCall => ({ kind: "file-write", path });
 const shell = (command: string): ToolCall => ({ kind: "shell", command });
 
 describe("recordGuard through runPreToolUse", () => {
+  test("a Write, Edit, Read, Grep or Glob reaching anywhere in the bendit-flow home is refused, the opt-ins' .env and token.key included; files elsewhere and a repo's .bendit-flow are not", async () => {
+    const { cwd, home, deps } = await setUp();
+    const link = join(await realpath(await mkdtemp(join(tmpdir(), "pre-tool-link-"))), "h");
+    await symlink(home, link);
+    const read = (paths: readonly string[], search = false): ToolCall => ({
+      kind: "file-read",
+      paths,
+      search,
+    });
+    const verdictOf = (call: ToolCall, toolName: string) =>
+      runPreToolUse(use(cwd, call, { toolName }), recordGuard, deps);
+    const refused: readonly (readonly [ToolCall, string])[] = [
+      [write(join(home, ".env")), "Write"],
+      [write(join(home, "token.key")), "Write"],
+      [write("$BENDIT_FLOW_HOME/.env"), "Edit"],
+      [write(join(link, ".env")), "Write"],
+      [write("$NOT_KNOWN_HERE/x"), "Write"],
+      [read([join(home, "token.key")]), "Read"],
+      [read([join(home, "bendit-flow.db")]), "Read"],
+      [read([join(link, "token.key")]), "Read"],
+      [read([""]), "Read"],
+      [read([home, `${home}/*.db`], true), "Grep"],
+      [read([join(home, "..")], true), "Grep"],
+      [read([".", `${home.replace(/[^/]+$/, "*")}/*`], true), "Glob"],
+      [shell(`cat ${home.replace(/[^/]+$/, "pre-tool-home-*")}/token.key`), "Bash"],
+    ];
+    const allowed: readonly (readonly [ToolCall, string])[] = [
+      [write(join(cwd, "src", "a.ts")), "Write"],
+      [write(join(cwd, ".bendit-flow", "feat-x", "plan.md")), "Write"],
+      [read([join(cwd, "src", "a.ts")]), "Read"],
+      [read([cwd, `${cwd}/**/*.ts`], true), "Glob"],
+      [read(["src"], true), "Grep"],
+    ];
+    for (const [call, toolName] of refused) {
+      const verdict = await verdictOf(call, toolName);
+      expect({ call, kind: verdict.kind }).toEqual({ call, kind: "deny" });
+    }
+    for (const [call, toolName] of allowed) {
+      expect({ call, verdict: await verdictOf(call, toolName) }).toEqual({
+        call,
+        verdict: { kind: "allow" },
+      });
+    }
+  });
+
   test("SC214: a Write to bendit-flow.db, rm of bendit-flow.db-wal and cp onto bendit-flow.db-shm are refused naming the path and the orchestrate commands; a Write to notes.txt and another database's read are allowed", async () => {
     const { cwd, home, deps } = await setUp();
     const refused = [
@@ -153,7 +198,7 @@ describe("recordGuard through runPreToolUse", () => {
       expect(message).toContain("Change a run only through `bendit-flow orchestrate`");
     });
     const allowed = [
-      use(cwd, write(join(home, "notes.txt"))),
+      use(cwd, write(join(cwd, "notes.txt"))),
       use(cwd, shell("sqlite3 /tmp/app.db 'select 1'"), { toolName: "Bash" }),
     ];
     for (const call of allowed) {

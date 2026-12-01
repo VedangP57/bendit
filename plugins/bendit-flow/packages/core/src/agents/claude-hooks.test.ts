@@ -193,6 +193,7 @@ describe("claudeSettings", () => {
             matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash",
             hooks: [guard("record-guard"), entry("pre-tool-use", "record-resumed")],
           },
+          { matcher: "Read|NotebookRead|Grep|Glob", hooks: [guard("record-guard")] },
           { matcher: "Bash", hooks: [guard("bash-antipatterns")] },
           {
             matcher: "AskUserQuestion",
@@ -262,8 +263,19 @@ describe("claudeAdapter.preToolUse", () => {
         },
       });
     }
-    const read = stdin("Read", { file_path: TARGET });
-    expect(await claudePreToolUse?.(read, deps, recordGuard)).toBe("");
+    // Reading the home is refused too: token.key and the database together decrypt the tokens.
+    for (const read of [
+      stdin("Read", { file_path: TARGET }),
+      stdin("NotebookRead", { notebook_path: "$BENDIT_FLOW_HOME/n.ipynb" }),
+      stdin("Grep", { pattern: "enc:v1", path: "$BENDIT_FLOW_HOME" }),
+      stdin("Glob", { pattern: "$BENDIT_FLOW_HOME/*" }),
+    ]) {
+      const out = (await claudePreToolUse?.(read, deps, recordGuard)) ?? "";
+      expect(JSON.parse(out).hookSpecificOutput.permissionDecision).toBe("deny");
+    }
+    expect(
+      await claudePreToolUse?.(stdin("Read", { file_path: "/repo/src/a.ts" }), deps, recordGuard),
+    ).toBe("");
   });
 
   test("input the hook cannot read is refused by every safety handler and let through by the advisory ones", async () => {

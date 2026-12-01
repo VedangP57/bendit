@@ -1,0 +1,1138 @@
+import { join } from "node:path";
+import * as z from "zod";
+import { AgentTypeSchema } from "./agent.ts";
+import {
+  AbsolutePathSchema,
+  AgentModeSchema,
+  AgentStateSchema,
+  ArtifactRefSchema,
+  AskedQuestionSchema,
+  type Blocker,
+  BlockerSchema,
+  ERROR_MESSAGE_LIMIT,
+  ErrorSchema,
+  type Event,
+  EventSchema,
+  EventTypeSchema,
+  FileArtifactSchema,
+  isRunLive,
+  JsonObjectSchema,
+  type JsonValue,
+  LayoutSchema,
+  type NodeRun,
+  NodeTypeSchema,
+  NonEmptyStringSchema,
+  pickTierModel,
+  type ResolvedTiers,
+  type Result,
+  SessionRefSchema,
+  SkipOutputSchema,
+  SlugSchema,
+  type State,
+  type TierModel,
+  TierModelSchema,
+} from "./contracts.ts";
+import { PoliciesSchema } from "./policies.ts";
+import type { EventHandler, EventHandlers } from "./state.ts";
+import { VerifierRunSchema } from "./verifier.ts";
+
+// The thrown error's own stack says where it broke; a wrapper's stack only says who caught it.
+export const stackOf = (error: Error): string | undefined =>
+  error.cause instanceof Error ? error.cause.stack : error.stack;
+
+// Built without an undefined stack key, so the error stays a JSON value an event payload can carry.
+export const eventError = (kind: string, message: string, stack: string | undefined) => {
+  const error = { kind, message: message.slice(0, ERROR_MESSAGE_LIMIT) };
+  return stack === undefined ? error : { ...error, stack };
+};
+export type EventError = ReturnType<typeof eventError>;
+const attempts = z.int().nonnegative();
+// The ids of the loops, switches and includes a node sits inside, outermost first. Top-level nodes
+// leave it out. State is a tree keyed by node ids, so this says where in the tree the node goes.
+const placement = { parents: z.array(NonEmptyStringSchema).min(1).optional() };
+
+// Each event family adds the top-level fields its events must carry; other envelope
+// fields pass through, since EventSchema checks them when the store appends.
+const nodeEvent = <P extends z.ZodType>(payload: P) =>
+  z.object({ nodeId: NonEmptyStringSchema, nodeRunId: NonEmptyStringSchema, payload });
+
+export const NodeStartedEvent = nodeEvent(
+  z.strictObject({
+    nodeType: NodeTypeSchema,
+    input: z.json().optional(),
+    branch: NonEmptyStringSchema.optional(),
+    notify: z.boolean().optional(),
+    stage: SlugSchema.optional(),
+    agentState: AgentStateSchema.optional(),
+    // an agent node: whether the session runs it itself or in a background subagent
+    mode: AgentModeSchema.optional(),
+    ...placement,
+  }),
+);
+// A script's process record stays in the event log; the run's state keeps only the node's output value.
+export const ProcessRecordSchema = z.strictObject({
+  stdout: z.string(),
+  stderr: z.string(),
+  exitCode: z.int(),
+});
+export type ProcessRecord = z.infer<typeof ProcessRecordSchema>;
+
+const endFields = { nodeType: NodeTypeSchema, attempts, ...placement };
+
+// Keyed by how the node ended; each payload refuses the fields another ending carries.
+const nodeEndedEvents = {
+  completed: nodeEvent(
+    z.strictObject({
+      ...endFields,
+      output: z.json().optional(),
+      summary: NonEmptyStringSchema.optional(),
+      process: ProcessRecordSchema.optional(),
+      artifacts: z.array(ArtifactRefSchema).optional(),
+      // the session the node ran in, which a detached subscriber cannot read off the later state
+      session: SessionRefSchema.optional(),
+    }),
+  ),
+  failed: nodeEvent(
+    z.strictObject({ ...endFields, error: ErrorSchema, process: ProcessRecordSchema.optional() }),
+  ),
+  skipped: nodeEvent(z.strictObject({ ...endFields, skip: SkipOutputSchema })),
+  cancelled: nodeEvent(z.strictObject({ ...endFields, error: ErrorSchema.optional() })),
+  // the session working on the node died; next starts the node again
+  interrupted: nodeEvent(z.strictObject(endFields)),
+};
+
+// A failed node that retry reopens. `previous` is what a loop's failed pass read as
+// iteration.previous: the failure replaced the loop's output with its error.
+export const NodeRetriedEvent = nodeEvent(
+  z.strictObject({ ...endFields, previous: z.json().optional() }),
+);
+
+// A loop starting its next pass: the pass number, and the result of the pass that just ended.
+export const NodeIteratedEvent = nodeEvent(
+  z.strictObject({
+    nodeType: NodeTypeSchema,
+    iteration: z.int().min(2),
+    output: z.json(),
+    ...placement,
+  }),
+);
+
+export const WorkflowStartedEvent = z.object({
+  payload: z.strictObject({
+    workflow: SlugSchema,
+    inputs: JsonObjectSchema,
+    activeSessions: z.array(SessionRefSchema).optional(),
+  }),
+});
+
+export const WorkflowEndedEvent = z.object({ payload: z.strictObject({}) });
+
+// Why the Stop hook answered as it did. node-not-done, next-not-run and unanswered-stop send the
+// agent back to work; the rest let the turn end.
+export const StopReasonSchema = z.enum([
+  "run-finished",
+  "user-chat",
+  "max-blocks-reached",
+  "node-not-done",
+  "next-not-run",
+  "unanswered-stop",
+  "context-node",
+  "model-switch",
+  "awaiting-approval",
+  "background-task",
+]);
+export type StopReason = z.infer<typeof StopReasonSchema>;
+
+// nodeRunId rides in the payload: the envelope's nodeRunId needs a nodeId beside it.
+export const StopCalledEvent = z.object({
+  payload: z.strictObject({
+    agent: AgentTypeSchema,
+    sessionId: NonEmptyStringSchema,
+    // null when the hook did not need the transcript, or could not read it
+    touchedRun: z.boolean().nullable(),
+    decision: z.enum(["allow", "continue"]),
+    reason: StopReasonSchema,
+    blockStreak: z.int().nonnegative(),
+    // the text the agent was sent back with
+    message: z.string().optional(),
+    nodeRunId: NonEmptyStringSchema.optional(),
+    // tool calls in the session's transcript at this check, when the hook read it
+    toolCalls: z.int().nonnegative().optional(),
+  }),
+});
+
+export const SessionStartCalledEvent = z.object({
+  payload: z.strictObject({
+    agent: AgentTypeSchema,
+    sessionId: NonEmptyStringSchema,
+    // why the session started: startup, clear, compact or resume
+    source: NonEmptyStringSchema,
+  }),
+});
+
+export const PreToolUseCalledEvent = z.object({
+  payload: z.strictObject({
+    agent: AgentTypeSchema,
+    sessionId: NonEmptyStringSchema,
+    // the agent's own name for the tool, e.g. Bash or Write
+    tool: NonEmptyStringSchema,
+    // the registered handler that answered, e.g. record-guard or bash-antipatterns
+    handler: NonEmptyStringSchema,
+    decision: z.enum(["allow", "deny"]),
+    // the text the agent was refused with
+    message: z.string().optional(),
+    path: z.string().optional(),
+  }),
+});
+
+// The helper began a context node's action: for `new`, the session id it is starting; for
+// `compact`, the session it is compacting. The SessionStart hook matches against it.
+export const ContextStartedEvent = z.object({
+  payload: z.strictObject({
+    nodeRunId: NonEmptyStringSchema,
+    action: z.enum(["new", "compact"]),
+    sessionId: NonEmptyStringSchema,
+  }),
+});
+
+// A context node's new session took over from the old one, so it replaces it in activeSessions.
+export const SessionReplacedEvent = z.object({
+  payload: z.strictObject({
+    agent: AgentTypeSchema,
+    previousSessionId: NonEmptyStringSchema,
+    sessionId: NonEmptyStringSchema,
+  }),
+});
+
+// next asks for the model a stage's tier maps to; node is the stage's path (nodePath).
+const ModelRequestSchema = TierModelSchema.extend({ node: NonEmptyStringSchema });
+export const ModelRequestedEvent = z.object({ payload: ModelRequestSchema });
+
+// The helper switched the session to the model of request requestSeq, or says why it could not.
+const ModelAnswerSchema = ModelRequestSchema.extend({ requestSeq: z.int().positive() });
+export const ModelAppliedEvent = z.object({
+  payload: z.discriminatedUnion("applied", [
+    ModelAnswerSchema.extend({ applied: z.literal(true) }),
+    ModelAnswerSchema.extend({ applied: z.literal(false), reason: NonEmptyStringSchema }),
+  ]),
+});
+
+// The agent hit its plan's usage limit; message is its error text, which may name the reset time.
+export const LimitReachedEvent = z.object({
+  payload: z.strictObject({
+    agent: AgentTypeSchema,
+    sessionId: NonEmptyStringSchema,
+    error: NonEmptyStringSchema,
+    message: z.string().optional(),
+  }),
+});
+
+// from: where the reset time was read.
+export const LimitWaitingEvent = z.object({
+  payload: z.strictObject({
+    sessionId: NonEmptyStringSchema,
+    limitEventId: NonEmptyStringSchema,
+    resumeAt: z.iso.datetime(),
+    from: z.enum(["message", "screen", "fallback"]),
+  }),
+});
+
+export const LimitResumedEvent = z.object({
+  payload: z.strictObject({ sessionId: NonEmptyStringSchema, limitEventId: NonEmptyStringSchema }),
+});
+
+// The agent's turn ended on an API error that may pass, such as a dropped connection.
+// progressed: the agent called a tool after the last message it was sent, read from its transcript;
+// absent where the hook could not tell.
+export const ApiErrorReachedEvent = z.object({
+  payload: LimitReachedEvent.shape.payload.extend({ progressed: z.boolean().optional() }),
+});
+
+export const ApiErrorWaitingEvent = z.object({
+  payload: z.strictObject({
+    sessionId: NonEmptyStringSchema,
+    errorEventId: NonEmptyStringSchema,
+    error: NonEmptyStringSchema,
+    resumeAt: z.iso.datetime(),
+  }),
+});
+
+export const ApiErrorResumedEvent = z.object({
+  payload: z.strictObject({ sessionId: NonEmptyStringSchema, errorEventId: NonEmptyStringSchema }),
+});
+
+// One call of one subscriber for one stored event.
+export const SubscriberCalledEvent = z.object({
+  payload: z.strictObject({
+    subscriber: SlugSchema,
+    eventId: NonEmptyStringSchema,
+    eventSeq: z.int().positive(),
+    eventType: EventTypeSchema,
+    blocking: z.boolean(),
+    status: z.enum(["ok", "failed"]),
+    durationMs: z.int().nonnegative(),
+    output: z.json().optional(),
+    error: ErrorSchema.optional(),
+  }),
+});
+
+const questionCall = {
+  agent: AgentTypeSchema,
+  sessionId: NonEmptyStringSchema,
+  // Claude's id for the AskUserQuestion call; links an answer to its question
+  toolUseId: NonEmptyStringSchema.optional(),
+};
+
+// The agent asked the person something and is waiting for the answer.
+export const QuestionAskedEvent = z.object({
+  payload: z.strictObject({ ...questionCall, questions: z.array(AskedQuestionSchema).min(1) }),
+});
+
+export const AnsweredQuestionSchema = z.strictObject({
+  question: NonEmptyStringSchema,
+  answer: z.string(),
+  notes: z.string().optional(),
+});
+export type AnsweredQuestion = z.infer<typeof AnsweredQuestionSchema>;
+
+// The person answered the agent's questions.
+export const QuestionAnsweredEvent = z.object({
+  payload: z.strictObject({ ...questionCall, answers: z.array(AnsweredQuestionSchema).min(1) }),
+});
+
+// A turn an API error ended that waiting will not clear, such as authentication or billing, or
+// one the wait helper gave up on.
+export const AgentStoppedEvent = z.object({ payload: LimitReachedEvent.shape.payload });
+
+// The Stop hook let the agent's turn end after sending it back too many times in a row.
+export const AgentStuckEvent = z.object({
+  payload: z.strictObject({
+    agent: AgentTypeSchema,
+    sessionId: NonEmptyStringSchema,
+    message: z.string().optional(),
+  }),
+});
+
+// The agent's input box showed in its pane on no try at the resume line, so bendit-flow typed
+// nothing and nobody drives the run; the notifier pings a person to type line. step is the node
+// the line was meant for.
+export const AgentInputUnreachableEvent = z.object({
+  payload: z.strictObject({
+    agent: AgentTypeSchema,
+    sessionId: NonEmptyStringSchema,
+    step: NonEmptyStringSchema,
+    line: NonEmptyStringSchema,
+  }),
+});
+
+// The agent is working again after a block of this reason; tool is the call that showed it.
+export const AgentResumedEvent = z.object({
+  payload: z.strictObject({
+    agent: AgentTypeSchema,
+    sessionId: NonEmptyStringSchema,
+    reason: z.enum(BlockerSchema.options.map((option) => option.shape.reason.value)),
+    tool: NonEmptyStringSchema,
+  }),
+});
+
+// next found a stage it cannot hand out until the artifacts it consumes exist.
+export const WorkflowBlockedEvent = z.object({
+  payload: z.strictObject({
+    nodeId: NonEmptyStringSchema,
+    stage: NonEmptyStringSchema,
+    missing: z.array(NonEmptyStringSchema).min(1),
+  }),
+});
+
+// The notifier opened the run's conversation; its later posts reply in this thread. A run started
+// from a chat thread also keeps the thread's channel and whoever typed the command, so every later
+// post goes to that channel and tags them, whatever the session's env names.
+export const NotificationThreadStartedEvent = z.object({
+  payload: z.strictObject({
+    provider: NonEmptyStringSchema,
+    threadId: NonEmptyStringSchema,
+    channel: NonEmptyStringSchema.optional(),
+    user: NonEmptyStringSchema.optional(),
+  }),
+});
+
+// Values a subscriber or skill keeps between calls. Each top-level key replaces the one in state.custom,
+// so a writer keeps its values under its own key.
+export const CustomStateUpdatedEvent = z.object({ payload: JsonObjectSchema });
+
+// One id per event and subscriber, so a call is recorded at most once.
+export const buildSubscriberCallId = (eventId: string, subscriber: string): string =>
+  `subscriber:${eventId}:${subscriber}`;
+
+const workspaceEvent = <P extends z.ZodType>(payload: P) => z.object({ payload });
+
+const ShaSchema = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, "Expected a full commit SHA");
+
+const WorkspaceRepositorySchema = z.strictObject({
+  name: NonEmptyStringSchema,
+  worktreeDir: AbsolutePathSchema,
+  checkoutDir: AbsolutePathSchema,
+  baseBranch: NonEmptyStringSchema,
+  startSha: ShaSchema,
+});
+
+const located = { workspaceDir: AbsolutePathSchema, branch: NonEmptyStringSchema };
+
+const nonEmpty = (record: Readonly<Record<string, unknown>>): boolean =>
+  Object.keys(record).length > 0;
+
+const WorkspaceCreatedPayload = z
+  .strictObject({
+    ...located,
+    layout: LayoutSchema,
+    repositories: z
+      .record(SlugSchema, WorkspaceRepositorySchema)
+      .refine(nonEmpty, "At least one repository is required"),
+  })
+  .refine(
+    (payload) => payload.layout === "multi" || Object.keys(payload.repositories).length === 1,
+    {
+      path: ["repositories"],
+      message: "Mono has one repository",
+    },
+  );
+
+const RepositoryAddedPayload = z.strictObject({
+  ...located,
+  repoId: SlugSchema,
+  repository: WorkspaceRepositorySchema,
+});
+
+const RepositoryAddFailedPayload = z.strictObject({
+  ...located,
+  repoId: SlugSchema,
+  name: NonEmptyStringSchema,
+  worktreeDir: AbsolutePathSchema,
+  checkoutDir: AbsolutePathSchema,
+  error: ErrorSchema,
+});
+
+const RepositoryRemovedPayload = z.strictObject({
+  ...located,
+  repoId: SlugSchema,
+  name: NonEmptyStringSchema,
+  worktreeDir: AbsolutePathSchema,
+});
+
+const RepositoryRemoveFailedPayload = RepositoryRemovedPayload.extend({
+  error: ErrorSchema,
+});
+
+const WorkspaceRemovedPayload = z.strictObject({
+  ...located,
+  repositories: z.array(SlugSchema).min(1),
+});
+
+// A check that fails before any repo is touched records no event, so every error names its repo.
+const WorkspaceFailedPayload = z.strictObject({
+  ...located,
+  errors: z.array(ErrorSchema.extend({ repoId: SlugSchema })).min(1),
+});
+
+export const WorkspaceCreatedEvent = workspaceEvent(WorkspaceCreatedPayload);
+export const WorkspaceCreateFailedEvent = workspaceEvent(WorkspaceFailedPayload);
+export const WorkspaceRepositoryAddedEvent = workspaceEvent(RepositoryAddedPayload);
+export const WorkspaceRepositoryAddFailedEvent = workspaceEvent(RepositoryAddFailedPayload);
+export const WorkspaceRepositoryRemovedEvent = workspaceEvent(RepositoryRemovedPayload);
+export const WorkspaceRepositoryRemoveFailedEvent = workspaceEvent(RepositoryRemoveFailedPayload);
+export const WorkspaceRemovedEvent = workspaceEvent(WorkspaceRemovedPayload);
+export const WorkspaceRemoveFailedEvent = workspaceEvent(WorkspaceFailedPayload);
+
+// What orchestrate exec and done print.
+const StepReportSchema = z.strictObject({
+  nodeRunId: NonEmptyStringSchema,
+  nodeId: NonEmptyStringSchema,
+  status: z.enum(["completed", "failed"]),
+  attempts,
+  error: z.strictObject({ kind: z.string(), message: z.string() }).optional(),
+});
+export type StepReport = z.infer<typeof StepReportSchema>;
+
+// A call of orchestrate next, exec or done: what it was called with, and the reply it printed, or
+// the error it failed with. The run's state takes nothing from them.
+const callEvent = <I extends z.ZodType, O extends z.ZodType>(input: I, output: O) =>
+  z.object({ payload: z.strictObject({ input, output }) });
+const reportOrError = z.union([StepReportSchema, ErrorSchema.extend({ kind: z.literal("error") })]);
+
+const OrchestrateNextEvent = callEvent(z.strictObject({}), z.json());
+const OrchestrateResumeEvent = callEvent(z.strictObject({}), z.json());
+const OrchestrateRetryEvent = callEvent(z.strictObject({ answered: z.boolean() }), z.json());
+const OrchestrateExecEvent = callEvent(
+  z.strictObject({ nodeRunId: NonEmptyStringSchema }),
+  reportOrError,
+);
+const OutputOutcomeSchema = z.strictObject({
+  output: z.string(),
+  summary: NonEmptyStringSchema.optional(),
+});
+const ErrorOutcomeSchema = z.strictObject({ error: z.string() });
+const StepOutcomeSchema = z.union([OutputOutcomeSchema, ErrorOutcomeSchema]);
+export type StepOutcome = z.infer<typeof StepOutcomeSchema>;
+
+const doneInput = { nodeRunId: NonEmptyStringSchema, artifacts: z.array(ArtifactRefSchema) };
+// What a done call did to its node: completed or failed it, rejected it and left it open for
+// another try, or broke before it could do either.
+export const DoneStatusSchema = z.enum(["completed", "failed", "rejected", "error"]);
+export type DoneStatus = z.infer<typeof DoneStatusSchema>;
+const OrchestrateDoneEvent = z.object({
+  payload: z.strictObject({
+    input: z.union([OutputOutcomeSchema.extend(doneInput), ErrorOutcomeSchema.extend(doneInput)]),
+    output: reportOrError,
+    status: DoneStatusSchema,
+  }),
+});
+
+const OrchestrateVerifierEvent = z.object({ payload: VerifierRunSchema });
+
+// Where a comment points: the quote with the words around it, plus the Markdown source lines and
+// section, or the element path inside an HTML artifact.
+export const AnchorSchema = z.strictObject({
+  quote: NonEmptyStringSchema,
+  before: z.string(),
+  after: z.string(),
+  lines: z.tuple([z.int().positive(), z.int().positive()]).optional(),
+  heading: z.string().optional(),
+  selector: z.string().optional(),
+});
+export type Anchor = z.infer<typeof AnchorSchema>;
+
+export const CommentStatusSchema = z.enum(["sent", "delivered", "answered", "changed", "declined"]);
+export const AgentStatusSchema = CommentStatusSchema.extract(["answered", "changed", "declined"]);
+
+export const CommentFieldsSchema = z.strictObject({
+  // relative to the run folder (.bendit-flow/NAME), always under artifacts/: "artifacts/design.md"
+  file: NonEmptyStringSchema,
+  kind: z.enum(["comment", "delete", "replace", "global", "approve"]),
+  text: z.string(),
+  anchor: AnchorSchema.optional(),
+});
+
+export const CommentDraftSchema = CommentFieldsSchema.refine(
+  (c) => c.kind === "global" || c.kind === "approve" || c.anchor !== undefined,
+  "a comment on part of a file needs an anchor",
+).refine((c) => c.kind === "delete" || c.text.trim() !== "", "the comment has no text");
+export type CommentDraft = z.infer<typeof CommentDraftSchema>;
+
+const CommentAddedEvent = z.object({
+  payload: z.strictObject({
+    comments: z.array(CommentFieldsSchema.extend({ id: NonEmptyStringSchema })).min(1),
+  }),
+});
+const CommentDeliveredEvent = z.object({
+  payload: z.strictObject({ ids: z.array(NonEmptyStringSchema).min(1) }),
+});
+const CommentRepliedEvent = z.object({
+  payload: CommentFieldsSchema.omit({ kind: true, text: true }).extend({
+    id: NonEmptyStringSchema,
+    by: z.enum(["user", "agent"]),
+    status: CommentStatusSchema.exclude(["delivered"]),
+    text: NonEmptyStringSchema,
+  }),
+});
+
+const ApprovalRequestedEvent = nodeEvent(
+  z.strictObject({ path: FileArtifactSchema.shape.path, ...placement }),
+);
+
+// A run policy changed what would have happened: a question refused, an approval given without a
+// person, a node failed because its agent stopped with no one to answer, or the learn offer's
+// question let through after the PR, or that offer closed at the stop after it.
+export const PolicyAppliedEvent = z.object({
+  payload: z.strictObject({
+    policy: PoliciesSchema.keyof(),
+    effect: z.enum([
+      "question-refused",
+      "auto-approved",
+      "unanswered-stop",
+      "learn-offer-asked",
+      "learn-offer-closed",
+    ]),
+    nodeId: NonEmptyStringSchema.optional(),
+    path: FileArtifactSchema.shape.path.optional(),
+  }),
+});
+
+const catalog: Readonly<Record<string, z.ZodType>> = {
+  "workflow.started": WorkflowStartedEvent,
+  "workflow.completed": WorkflowEndedEvent,
+  "workflow.failed": WorkflowEndedEvent,
+  "workflow.resumed": WorkflowEndedEvent,
+  "workflow.node.started": NodeStartedEvent,
+  "workflow.node.completed": nodeEndedEvents.completed,
+  "workflow.node.skipped": nodeEndedEvents.skipped,
+  "workflow.node.cancelled": nodeEndedEvents.cancelled,
+  "workflow.node.interrupted": nodeEndedEvents.interrupted,
+  "workflow.node.retried": NodeRetriedEvent,
+  "workflow.node.failed": nodeEndedEvents.failed,
+  "workflow.node.iterated": NodeIteratedEvent,
+  "workflow.session.replaced": SessionReplacedEvent,
+  "workflow.context.started": ContextStartedEvent,
+  "workflow.blocked": WorkflowBlockedEvent,
+  "workflow.model.requested": ModelRequestedEvent,
+  "workflow.model.applied": ModelAppliedEvent,
+  "workspace.created": WorkspaceCreatedEvent,
+  "workspace.create-failed": WorkspaceCreateFailedEvent,
+  "workspace.repository.added": WorkspaceRepositoryAddedEvent,
+  "workspace.repository.add-failed": WorkspaceRepositoryAddFailedEvent,
+  "workspace.repository.removed": WorkspaceRepositoryRemovedEvent,
+  "workspace.repository.remove-failed": WorkspaceRepositoryRemoveFailedEvent,
+  "workspace.removed": WorkspaceRemovedEvent,
+  "workspace.remove-failed": WorkspaceRemoveFailedEvent,
+  "orchestrate.next": OrchestrateNextEvent,
+  "orchestrate.exec": OrchestrateExecEvent,
+  "orchestrate.done": OrchestrateDoneEvent,
+  "orchestrate.verifier": OrchestrateVerifierEvent,
+  "orchestrate.resume": OrchestrateResumeEvent,
+  "orchestrate.retry": OrchestrateRetryEvent,
+  "hooks.stop.called": StopCalledEvent,
+  "hooks.pre-tool-use.called": PreToolUseCalledEvent,
+  "hooks.session-start.called": SessionStartCalledEvent,
+  "agent.limit.reached": LimitReachedEvent,
+  "agent.limit.waiting": LimitWaitingEvent,
+  "agent.limit.resumed": LimitResumedEvent,
+  "agent.error.reached": ApiErrorReachedEvent,
+  "agent.error.waiting": ApiErrorWaitingEvent,
+  "agent.error.resumed": ApiErrorResumedEvent,
+  "agent.question.asked": QuestionAskedEvent,
+  "agent.question.answered": QuestionAnsweredEvent,
+  "agent.stopped": AgentStoppedEvent,
+  "agent.stuck": AgentStuckEvent,
+  "agent.input.unreachable": AgentInputUnreachableEvent,
+  "agent.resumed": AgentResumedEvent,
+  "subscriber.called": SubscriberCalledEvent,
+  "notification.thread.started": NotificationThreadStartedEvent,
+  "custom.state.updated": CustomStateUpdatedEvent,
+  "artifact.comment.added": CommentAddedEvent,
+  "artifact.comment.delivered": CommentDeliveredEvent,
+  "artifact.comment.replied": CommentRepliedEvent,
+  "artifact.approval.requested": ApprovalRequestedEvent,
+  "policy.applied": PolicyAppliedEvent,
+};
+
+// An event before the emitter fills runId, ts and (when not given) id. Built from the shape,
+// since EventSchema's refinements rule out omit(); the store checks the whole event on append.
+const { id, type, source, nodeId, nodeRunId, stage, payload } = EventSchema.shape;
+export const EmitInputSchema = z.strictObject({
+  type,
+  payload,
+  source,
+  id: id.optional(),
+  nodeId,
+  nodeRunId,
+  stage,
+});
+export type EmitInput = z.input<typeof EmitInputSchema>;
+
+const checkCatalog = (input: EmitInput): Result<EmitInput> => {
+  const schema = catalog[input.type];
+  if (!schema) return { ok: true, value: input };
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: `${input.type}: ${z.prettifyError(parsed.error)}` };
+  }
+  return { ok: true, value: input };
+};
+
+export const buildEvent = (
+  runId: string,
+  draft: EmitInput & Readonly<{ id: string }>,
+  seq: number,
+): Result<Event> => {
+  const checked = checkCatalog(draft);
+  if (!checked.ok) return checked;
+  const ts = new Date().toISOString();
+  const parsed = EventSchema.safeParse({ ...draft, schemaVersion: 1, seq, runId, ts });
+  if (!parsed.success) {
+    return { ok: false, error: `Event ${draft.id} is invalid: ${z.prettifyError(parsed.error)}` };
+  }
+  return { ok: true, value: parsed.data };
+};
+
+export const runDirOf = (cwd: string, name: string): string => join(cwd, ".bendit-flow", name);
+
+export type RunRef = Readonly<{ id: string; cwd: string; name: string }>;
+
+type Nodes = Readonly<Record<string, NodeRun>>;
+
+// A node's path in the workflow: the containers above it, then its own id.
+export const nodePath = (parents: readonly string[], id: string): string =>
+  [...parents, id].join(".");
+
+// Where the run's model switches stand, folded from its events in order.
+export type ModelSwitch = Readonly<{
+  // the model the session is on: its launch model until a switch is applied
+  current: TierModel | null;
+  // the request no helper has answered yet; seq is its event's
+  pending: (z.infer<typeof ModelRequestSchema> & Readonly<{ seq: number }>) | null;
+  // a switch that failed; it stands until next fails the stage at that node
+  failed: Readonly<{ node: string; reason: string }> | null;
+}>;
+
+const stepModelSwitch = (progress: ModelSwitch, event: Event): ModelSwitch => {
+  switch (event.type) {
+    case "workflow.model.requested": {
+      const parsed = ModelRequestedEvent.safeParse(event);
+      if (!parsed.success) return progress;
+      return { ...progress, pending: { ...parsed.data.payload, seq: event.seq } };
+    }
+    case "workflow.model.applied": {
+      const parsed = ModelAppliedEvent.safeParse(event);
+      // an answer to an earlier request than the open one is stale
+      if (!parsed.success || parsed.data.payload.requestSeq !== progress.pending?.seq) {
+        return progress;
+      }
+      const { payload } = parsed.data;
+      if (payload.applied) return { ...progress, current: pickTierModel(payload), pending: null };
+      return { ...progress, pending: null, failed: { node: payload.node, reason: payload.reason } };
+    }
+    case "workflow.node.failed": {
+      const parsed = nodeEndedEvents.failed.safeParse(event);
+      if (!parsed.success) return progress;
+      const { nodeId, payload } = parsed.data;
+      const path = nodePath(payload.parents ?? [], nodeId);
+      return path === progress.failed?.node ? { ...progress, failed: null } : progress;
+    }
+    default:
+      return progress;
+  }
+};
+
+// The session starts on the default tier's model.
+export const foldModelSwitch = (
+  events: readonly Event[],
+  tiers: ResolvedTiers | null,
+): ModelSwitch => {
+  const current = tiers === null ? null : (tiers.models[tiers.default] ?? null);
+  return events.reduce(stepModelSwitch, { current, pending: null, failed: null });
+};
+
+// The node runs inside the containers named by `parents`: the read side of updateNode.
+export const findNodeRuns = (nodeRuns: Nodes, parents: readonly string[]): Nodes =>
+  parents.reduce<Nodes>(
+    (runs, id) => (Object.hasOwn(runs, id) ? (runs[id]?.nodes ?? {}) : {}),
+    nodeRuns,
+  );
+
+// Rewrites the entry for `nodeId` inside the containers named by `parents`, rebuilding each
+// container on the way down. A container missing from state means an event came before the event
+// that started its container, which the engines never emit, so it is refused.
+const updateNode = (
+  nodes: Nodes,
+  parents: readonly string[],
+  nodeId: string,
+  update: (current: NodeRun | undefined) => NodeRun,
+): Nodes => {
+  const [container, ...rest] = parents;
+  if (container === undefined) return { ...nodes, [nodeId]: update(nodes[nodeId]) };
+  const holder = nodes[container];
+  if (holder === undefined) {
+    throw new Error(`${nodeId}: its container ${container} is not in the run's state`);
+  }
+  return {
+    ...nodes,
+    [container]: { ...holder, nodes: updateNode(holder.nodes ?? {}, rest, nodeId, update) },
+  };
+};
+
+const CONTAINER_TYPES = new Set<z.infer<typeof NodeTypeSchema>>(["loop", "switch", "include"]);
+
+// A node started again (a new loop pass, or a re-run) replaces its entry: state keeps the latest run.
+const onStarted: EventHandler = (state, event) => {
+  const parsed = NodeStartedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { nodeId, nodeRunId, payload } = parsed.data;
+  const run: NodeRun = {
+    nodeRunId,
+    nodeType: payload.nodeType,
+    status: "running",
+    startedAt: event.ts,
+    completedAt: null,
+    artifacts: [],
+    ...(payload.input === undefined ? {} : { input: payload.input }),
+    ...(payload.branch === undefined ? {} : { branch: payload.branch }),
+    ...(payload.notify === undefined ? {} : { notify: payload.notify }),
+    ...(payload.stage === undefined ? {} : { stage: payload.stage }),
+    ...(payload.agentState === undefined ? {} : { agentState: payload.agentState }),
+    ...(payload.mode === undefined ? {} : { mode: payload.mode }),
+    ...(payload.nodeType === "loop" ? { iteration: 1 } : {}),
+    ...(CONTAINER_TYPES.has(payload.nodeType) ? { nodes: {} } : {}),
+  };
+  return {
+    ...state,
+    nodeRuns: updateNode(state.nodeRuns, payload.parents ?? [], nodeId, () => run),
+  };
+};
+
+type EndStatus = keyof typeof nodeEndedEvents;
+type NodeEndedPayload = z.infer<(typeof nodeEndedEvents)[EndStatus]>["payload"];
+
+// A completed node's output is its value; a failed or cancelled node's is its error, without the
+// stack; a skipped node's is why.
+const endOutputOf = (payload: NodeEndedPayload): JsonValue | undefined => {
+  if ("skip" in payload) return payload.skip;
+  if ("error" in payload && payload.error !== undefined) {
+    return { kind: payload.error.kind, message: payload.error.message };
+  }
+  return "output" in payload ? payload.output : undefined;
+};
+
+// A node that did not complete drops what a loop's earlier pass left in its output.
+const withoutOutput = ({ output: _, ...run }: NodeRun): NodeRun => run;
+
+// A node can end without starting (skipped, cancelled, failed before it ran), so the end event
+// creates the entry when no entry holds this run. A skipped node never runs, so it starts and ends
+// at the skip.
+const onEnded = (status: EndStatus, state: State, event: Event): State => {
+  const parsed = nodeEndedEvents[status].safeParse(event);
+  if (!parsed.success) return state;
+  const { nodeId, nodeRunId, payload } = parsed.data;
+  const output = endOutputOf(payload);
+  // Only a completed node lists artifacts or a summary. Asked of the union, `in` sees neither field:
+  // an interrupted payload's type is a supertype of a completed one's, so the union drops the latter.
+  const completed =
+    status === "completed" ? nodeEndedEvents.completed.parse(event).payload : undefined;
+  const artifacts = completed?.artifacts;
+  const summary = completed?.summary;
+  const end = (current: NodeRun | undefined): NodeRun => {
+    const run: NodeRun =
+      current?.nodeRunId === nodeRunId
+        ? current
+        : {
+            nodeRunId,
+            nodeType: payload.nodeType,
+            status,
+            startedAt: status === "skipped" ? event.ts : null,
+            completedAt: null,
+            artifacts: [],
+          };
+    // An ended node waits on nobody.
+    const { awaitingApproval: _, ...kept } = status === "completed" ? run : withoutOutput(run);
+    return {
+      ...kept,
+      ...(output === undefined ? {} : { output }),
+      ...(summary === undefined ? {} : { summary }),
+      artifacts: artifacts ?? run.artifacts,
+      status,
+      completedAt: event.ts,
+    };
+  };
+  return { ...state, nodeRuns: updateNode(state.nodeRuns, payload.parents ?? [], nodeId, end) };
+};
+
+// The next pass of a loop starts empty: the last pass's children are history now (the event log).
+const onIterated: EventHandler = (state, event) => {
+  const parsed = NodeIteratedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { nodeId, payload } = parsed.data;
+  const nextPass = (current: NodeRun | undefined): NodeRun => {
+    if (current === undefined)
+      throw new Error(`${nodeId}: a loop that never started cannot iterate`);
+    return { ...current, iteration: payload.iteration, output: payload.output, nodes: {} };
+  };
+  return {
+    ...state,
+    nodeRuns: updateNode(state.nodeRuns, payload.parents ?? [], nodeId, nextPass),
+  };
+};
+
+// A retried leaf ends interrupted, so next starts it again as a new run. A retried container runs
+// again in place: its pass and its finished children stay, so only what failed inside it reruns.
+const onRetried: EventHandler = (state, event) => {
+  const parsed = NodeRetriedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { nodeId, nodeRunId, payload } = parsed.data;
+  const reopen = (current: NodeRun | undefined): NodeRun => {
+    if (current === undefined)
+      throw new Error(`${nodeId}: a node that never ran cannot be retried`);
+    if (current.nodeRunId !== nodeRunId) return current;
+    const cleared = withoutOutput(current);
+    if (!CONTAINER_TYPES.has(current.nodeType)) {
+      return { ...cleared, status: "interrupted", completedAt: event.ts };
+    }
+    const running: NodeRun = { ...cleared, status: "running", completedAt: null };
+    return payload.previous === undefined ? running : { ...running, output: payload.previous };
+  };
+  return {
+    ...state,
+    nodeRuns: updateNode(state.nodeRuns, payload.parents ?? [], nodeId, reopen),
+  };
+};
+
+const onWorkflowResumed: EventHandler = (state) => ({
+  ...state,
+  status: "running",
+  completedAt: null,
+});
+
+type WorkspaceRepository = z.infer<typeof WorkspaceRepositorySchema>;
+
+// The run's state keeps its own `path` names; only payloads use the worktreeDir naming.
+const toRepositoryState = (repo: WorkspaceRepository, branch: string) => ({
+  path: repo.worktreeDir,
+  git: { branch, baseBranch: repo.baseBranch, startSha: repo.startSha },
+});
+
+const onWorkspaceCreated: EventHandler = (state, event) => {
+  const parsed = WorkspaceCreatedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { workspaceDir, branch, layout, repositories } = parsed.data.payload;
+  const entries = Object.entries(repositories).map(
+    ([key, repo]) => [key, toRepositoryState(repo, branch)] as const,
+  );
+  const workspace = { type: layout, path: workspaceDir, repositories: Object.fromEntries(entries) };
+  return { ...state, workspace };
+};
+
+const onRepositoryAdded: EventHandler = (state, event) => {
+  const parsed = WorkspaceRepositoryAddedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { payload } = parsed.data;
+  const repositories = {
+    ...state.workspace.repositories,
+    [payload.repoId]: toRepositoryState(payload.repository, payload.branch),
+  };
+  return { ...state, workspace: { ...state.workspace, repositories } };
+};
+
+const onRepositoryRemoved: EventHandler = (state, event) => {
+  const parsed = WorkspaceRepositoryRemovedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const repositories = Object.fromEntries(
+    Object.entries(state.workspace.repositories).filter(
+      ([key]) => key !== parsed.data.payload.repoId,
+    ),
+  );
+  return { ...state, workspace: { ...state.workspace, repositories } };
+};
+
+const onWorkflowStarted: EventHandler = (state, event) => {
+  const parsed = WorkflowStartedEvent.safeParse(event);
+  if (!parsed.success) return { ...state, startedAt: event.ts };
+  const { inputs, activeSessions } = parsed.data.payload;
+  return {
+    ...state,
+    startedAt: event.ts,
+    input: inputs,
+    ...(activeSessions === undefined ? {} : { activeSessions }),
+  };
+};
+
+const onWorkflowEnded = (status: "completed" | "failed", state: State, event: Event): State => {
+  const { blocker: _, ...rest } = state;
+  return { ...rest, status, completedAt: event.ts };
+};
+
+const onStopCalled: EventHandler = (state, event) => {
+  const parsed = StopCalledEvent.safeParse(event);
+  if (!parsed.success) return state;
+  return { ...state, stopHook: { blockStreak: parsed.data.payload.blockStreak, seq: event.seq } };
+};
+
+const onSessionReplaced: EventHandler = (state, event) => {
+  const parsed = SessionReplacedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { agent, previousSessionId, sessionId } = parsed.data.payload;
+  const fresh = { agent, sessionId };
+  const known = state.activeSessions.some((s) => s.sessionId === previousSessionId);
+  const activeSessions = known
+    ? state.activeSessions.map((s) => (s.sessionId === previousSessionId ? fresh : s))
+    : [...state.activeSessions, fresh];
+  return { ...state, activeSessions };
+};
+
+const onThreadStarted: EventHandler = (state, event) => {
+  const parsed = NotificationThreadStartedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { provider, threadId, channel, user } = parsed.data.payload;
+  const thread = {
+    provider,
+    threadId,
+    ...(channel === undefined ? {} : { channel }),
+    ...(user === undefined ? {} : { user }),
+  };
+  return { ...state, notification: { ...state.notification, ...thread } };
+};
+
+const onCustomStateUpdated: EventHandler = (state, event) => {
+  const parsed = CustomStateUpdatedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  return { ...state, custom: { ...state.custom, ...parsed.data.payload } };
+};
+
+const onPolicyApplied: EventHandler = (state, event) => {
+  const parsed = PolicyAppliedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { effect, path } = parsed.data.payload;
+  const approved = state.autoApproved ?? [];
+  if (effect !== "auto-approved" || path === undefined || approved.includes(path)) return state;
+  return { ...state, autoApproved: [...approved, path] };
+};
+
+const onApprovalRequested: EventHandler = (state, event) => {
+  const parsed = ApprovalRequestedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { nodeId, nodeRunId, payload } = parsed.data;
+  const wait = (current: NodeRun | undefined): NodeRun => {
+    if (current?.nodeRunId !== nodeRunId) {
+      throw new Error(`${nodeId}: ${nodeRunId} is not its current run`);
+    }
+    return { ...current, awaitingApproval: payload.path };
+  };
+  return { ...state, nodeRuns: updateNode(state.nodeRuns, payload.parents ?? [], nodeId, wait) };
+};
+
+const withoutWaitOn = (nodes: Nodes, approved: ReadonlySet<string>): Nodes =>
+  Object.fromEntries(
+    Object.entries(nodes).map(([id, run]) => {
+      const { awaitingApproval, ...rest } = run;
+      const cleared =
+        run.status === "running" && awaitingApproval !== undefined && approved.has(awaitingApproval)
+          ? rest
+          : run;
+      return [
+        id,
+        run.nodes === undefined
+          ? cleared
+          : { ...cleared, nodes: withoutWaitOn(run.nodes, approved) },
+      ];
+    }),
+  );
+
+const onCommentAdded: EventHandler = (state, event) => {
+  const parsed = CommentAddedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const approved = new Set(
+    parsed.data.payload.comments.filter((c) => c.kind === "approve").map((c) => c.file),
+  );
+  if (approved.size === 0) return state;
+  return { ...state, nodeRuns: withoutWaitOn(state.nodeRuns, approved) };
+};
+
+type RunningEntry = Readonly<{ path: string; run: NodeRun }>;
+
+// Every running node with no running node inside it, under its dotted path such as "qa-loop.qa".
+const listRunningLeaves = (nodes: Nodes, parents: readonly string[]): readonly RunningEntry[] =>
+  Object.entries(nodes).flatMap(([id, run]) => {
+    if (run.status !== "running") return [];
+    const inside = listRunningLeaves(run.nodes ?? {}, [...parents, id]);
+    return inside.length > 0 ? inside : [{ path: nodePath(parents, id), run }];
+  });
+
+// The step the run is on now: the inline agent node the session works on itself, else an agent
+// node, which may ask a question, else the first running step, else a container waiting between
+// its children.
+export const findRunningLeaf = (
+  nodes: Nodes,
+  parents: readonly string[] = [],
+): RunningEntry | undefined => {
+  const leaves = listRunningLeaves(nodes, parents);
+  return (
+    leaves.find(({ run }) => run.nodeType === "agent" && run.mode === "inline") ??
+    leaves.find(({ run }) => run.nodeType === "agent") ??
+    leaves.find(({ run }) => !CONTAINER_TYPES.has(run.nodeType)) ??
+    leaves[0]
+  );
+};
+
+const blockerBase = (state: State, event: Event) => {
+  const leaf = findRunningLeaf(state.nodeRuns);
+  return { since: event.ts, ...(leaf === undefined ? {} : { node: leaf.path }) };
+};
+
+// An agent event after the run ended changes nothing; a newer blocker replaces an older one.
+const block = (state: State, blocker: Blocker): State =>
+  isRunLive(state.status) ? { ...state, status: "blocked", blocker } : state;
+
+const unblock = (state: State, reason: Blocker["reason"]): State => {
+  if (state.blocker?.reason !== reason) return state;
+  const { blocker: _, ...rest } = state;
+  return { ...rest, status: "running" };
+};
+
+const onQuestionAsked: EventHandler = (state, event) => {
+  const parsed = QuestionAskedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { questions } = parsed.data.payload;
+  return block(state, { ...blockerBase(state, event), reason: "question", details: { questions } });
+};
+
+const onLimitWaiting: EventHandler = (state, event) => {
+  const parsed = LimitWaitingEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { resumeAt } = parsed.data.payload;
+  return block(state, {
+    ...blockerBase(state, event),
+    reason: "usage-limit",
+    details: { resumeAt },
+  });
+};
+
+const onErrorWaiting: EventHandler = (state, event) => {
+  const parsed = ApiErrorWaitingEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { error, resumeAt } = parsed.data.payload;
+  return block(state, {
+    ...blockerBase(state, event),
+    reason: "api-error",
+    details: { error, resumeAt },
+  });
+};
+
+const onAgentStuck: EventHandler = (state, event) => {
+  const parsed = AgentStuckEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const message = parsed.data.payload.message ?? null;
+  return block(state, { ...blockerBase(state, event), reason: "stuck", details: { message } });
+};
+
+const onAgentStopped: EventHandler = (state, event) => {
+  const parsed = AgentStoppedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { error, message } = parsed.data.payload;
+  const details = { error, message: message ?? null };
+  return block(state, { ...blockerBase(state, event), reason: "agent-error", details });
+};
+
+const onAgentResumed: EventHandler = (state, event) => {
+  const parsed = AgentResumedEvent.safeParse(event);
+  return parsed.success ? unblock(state, parsed.data.payload.reason) : state;
+};
+
+export const builtInHandlers: EventHandlers = {
+  "workflow.started": onWorkflowStarted,
+  "workflow.completed": (state, event) => onWorkflowEnded("completed", state, event),
+  "workflow.failed": (state, event) => onWorkflowEnded("failed", state, event),
+  "workflow.resumed": onWorkflowResumed,
+  "workflow.node.started": onStarted,
+  "workflow.node.completed": (state, event) => onEnded("completed", state, event),
+  "workflow.node.failed": (state, event) => onEnded("failed", state, event),
+  "workflow.node.skipped": (state, event) => onEnded("skipped", state, event),
+  "workflow.node.cancelled": (state, event) => onEnded("cancelled", state, event),
+  "workflow.node.interrupted": (state, event) => onEnded("interrupted", state, event),
+  "workflow.node.retried": onRetried,
+  "workflow.node.iterated": onIterated,
+  "agent.question.asked": onQuestionAsked,
+  "agent.question.answered": (state) => unblock(state, "question"),
+  "agent.limit.waiting": onLimitWaiting,
+  "agent.limit.resumed": (state) => unblock(state, "usage-limit"),
+  "agent.error.waiting": onErrorWaiting,
+  "agent.error.resumed": (state) => unblock(state, "api-error"),
+  "agent.stuck": onAgentStuck,
+  "agent.stopped": onAgentStopped,
+  "agent.resumed": onAgentResumed,
+  "workspace.created": onWorkspaceCreated,
+  "workspace.repository.added": onRepositoryAdded,
+  "workspace.repository.removed": onRepositoryRemoved,
+  "hooks.stop.called": onStopCalled,
+  "workflow.session.replaced": onSessionReplaced,
+  "notification.thread.started": onThreadStarted,
+  "custom.state.updated": onCustomStateUpdated,
+  "artifact.comment.added": onCommentAdded,
+  "artifact.approval.requested": onApprovalRequested,
+  "policy.applied": onPolicyApplied,
+};

@@ -1,0 +1,2068 @@
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { DoctorJsonSchema } from "@bendit-flow/core";
+import { VERSION } from "@bendit-flow/sdk/internal";
+import { readPort } from "@bendit-flow/server";
+import { savedRun, savedRuns, savedState } from "./test-runs.ts";
+
+const TIMEOUT_MS = 40_000;
+// Bun would load the repo's .env into the CLI, and from there the server and tmux, by itself.
+const NO_DOTENV = "--env-file=/dev/null";
+
+const CLI = join(import.meta.dir, "index.ts");
+const FAKE_AGENT = join(
+  import.meta.dir,
+  "..",
+  "..",
+  "core",
+  "src",
+  "agents",
+  "fixtures",
+  "fake-agent.ts",
+);
+const ORCHESTRATE = [CLI, "orchestrate"] as const;
+
+const OK_WORKFLOW = [
+  "name: ok",
+  "inputs:",
+  "  prompt: { type: string }",
+  "nodes:",
+  "  - id: a",
+  "    type: exec",
+  "    runtime: sh",
+  '    script: "true"',
+  "    input: null",
+  "",
+].join("\n");
+
+// One exec node that exits 1, so the run fails on it.
+const FAIL_WORKFLOW = [
+  "name: fail",
+  "inputs:",
+  "  prompt: { type: string }",
+  "nodes:",
+  "  - id: two",
+  "    type: exec",
+  "    runtime: sh",
+  '    script: "exit 1"',
+  "    input: null",
+  "",
+].join("\n");
+
+const CYCLE_WORKFLOW = [
+  "name: bad",
+  "nodes:",
+  "  - id: a",
+  "    type: exec",
+  "    runtime: sh",
+  '    script: "true"',
+  "    input: null",
+  "    dependsOn: [b]",
+  "  - id: b",
+  "    type: exec",
+  "    runtime: sh",
+  '    script: "true"',
+  "    input: null",
+  "    dependsOn: [a]",
+  "",
+].join("\n");
+
+// The binary as packages/cli's build script makes it, written to a temp folder.
+const buildBinary = (): string => {
+  const cliDir = join(import.meta.dir, "..");
+  const { scripts } = JSON.parse(readFileSync(join(cliDir, "package.json"), "utf8")) as {
+    scripts: { build: string };
+  };
+  const binary = join(mkdtempSync(join(tmpdir(), "bendit-flow-bin-")), "bendit-flow");
+  const built = spawnSync("sh", ["-c", scripts.build.replace("dist/bendit-flow", binary)], {
+    cwd: cliDir,
+    encoding: "utf8",
+  });
+  if (built.status !== 0) throw new Error(built.stderr);
+  return binary;
+};
+
+const makeRepo = (): string => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "bendit-flow-run-e2e-repo-")));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(dir, ".gitignore"), ".bendit-flow/\n");
+  writeFileSync(join(dir, "orchestrate.config.json"), '{ "version": 2 }\n');
+  writeFileSync(join(dir, "ok.yaml"), OK_WORKFLOW);
+  writeFileSync(join(dir, "bad.yaml"), CYCLE_WORKFLOW);
+  writeFileSync(join(dir, "fail.yaml"), FAIL_WORKFLOW);
+  git("add", ".");
+  git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+  return dir;
+};
+
+// A server started by ensureServer runs with its cwd set to BENDIT_FLOW_HOME.
+const serverPids = (home: string): readonly number[] =>
+  spawnSync("lsof", ["-t", "-a", "-d", "cwd", "+d", home], { encoding: "utf8" })
+    .stdout.split("\n")
+    .filter((line) => line !== "")
+    .map(Number)
+    .filter((pid) =>
+      spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.includes(
+        "server start",
+      ),
+    );
+
+type TestEnv = Readonly<{ home: string; socket: string; fakeOut: string; env: NodeJS.ProcessEnv }>;
+
+const cleanups: Array<() => void> = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
+
+const makeEnv = (owner: Array<() => void> = cleanups): TestEnv => {
+  const home = mkdtempSync(join(tmpdir(), "bendit-flow-run-e2e-home-"));
+  const socket = `bendit-flow-e2e-${randomUUID()}`;
+  const fakeOut = join(mkdtempSync(join(tmpdir(), "bendit-flow-run-e2e-out-")), "out.jsonl");
+  owner.push(() => {
+    for (const pid of serverPids(home)) process.kill(pid, "SIGKILL");
+    spawnSync("tmux", ["-L", socket, "kill-server"]);
+    rmSync(home, { recursive: true, force: true });
+  });
+  return {
+    home,
+    socket,
+    fakeOut,
+    env: {
+      ...process.env,
+      BENDIT_FLOW_HOME: home,
+      BENDIT_FLOW_TMUX_SOCKET: socket,
+      BENDIT_FLOW_CLAUDE_BIN: FAKE_AGENT,
+      FAKE_AGENT_OUT: fakeOut,
+    },
+  };
+};
+
+const benditFlow = (
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  ...args: string[]
+): { code: number; stdout: string; stderr: string } => {
+  const run = spawnSync("bun", [NO_DOTENV, CLI, ...args], { cwd, env, encoding: "utf8" });
+  return { code: run.status ?? 1, stdout: run.stdout, stderr: run.stderr };
+};
+
+const spawnHarness = (
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  args: readonly string[],
+): Promise<{ code: number; stdout: string; stderr: string }> =>
+  new Promise((resolvePromise) => {
+    const child = spawn("bun", [NO_DOTENV, CLI, ...args], { cwd, env });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("close", (code) => resolvePromise({ code: code ?? 1, stdout, stderr }));
+  });
+
+const stopServer = (cwd: string, env: NodeJS.ProcessEnv): void => {
+  benditFlow(cwd, env, "server", "stop");
+};
+
+// A record still being written has no newline yet, so the text after the last one is left out.
+const readLines = (path: string): Array<Record<string, unknown>> =>
+  existsSync(path)
+    ? readFileSync(path, "utf8")
+        .split("\n")
+        .slice(0, -1)
+        .filter((line) => line !== "")
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+    : [];
+
+// The doctor runs the fake agent with --version; the launch is the call that carries the hooks.
+const isLaunch = (record: Record<string, unknown>): boolean =>
+  Array.isArray(record.argv) && record.argv.includes("--settings");
+
+const waitFor = (predicate: () => boolean, timeoutMs = 5000): void => {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > timeoutMs) throw new Error("timed out waiting for condition");
+    Bun.sleepSync(50);
+  }
+};
+
+describe("bendit-flow run", () => {
+  test(
+    "a bare name runs the project's workflow from the config's workflowPath",
+    () => {
+      const repo = makeRepo();
+      const { env, fakeOut } = makeEnv();
+      writeFileSync(
+        join(repo, "orchestrate.config.json"),
+        JSON.stringify({ version: 2, workflowPath: "flows" }),
+      );
+      mkdirSync(join(repo, "flows"));
+      writeFileSync(
+        join(repo, "flows", "nightly.yaml"),
+        OK_WORKFLOW.replace("name: ok", "name: nightly"),
+      );
+
+      expect(benditFlow(repo, env, "run", "nightly", "--no-open").code).toBe(0);
+      waitFor(() => readLines(fakeOut).some(isLaunch));
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test("a bare name neither shipped nor in workflowPath fails naming the files it looked for", () => {
+    const repo = makeRepo();
+    const { env } = makeEnv();
+
+    const result = benditFlow(repo, env, "run", "ghost", "--no-open");
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("no workflow ghost; looked for ");
+  });
+
+  test(
+    "a workflow that declares no required prompt runs without --prompt",
+    () => {
+      const repo = makeRepo();
+      const { env, fakeOut } = makeEnv();
+
+      const result = benditFlow(repo, env, "run", "ok.yaml", "--no-open");
+      expect(result.code).toBe(0);
+      waitFor(() => readLines(fakeOut).some(isLaunch));
+      const argv = readLines(fakeOut).find(isLaunch)?.argv;
+      const prompt = Array.isArray(argv) ? argv.at(-1) : undefined;
+      expect(prompt).toContain("--inputs {}");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a supplied --name reaches the launched agent without replacing the prompt input",
+    () => {
+      const repo = makeRepo();
+      const { env, fakeOut } = makeEnv();
+
+      const result = benditFlow(
+        repo,
+        env,
+        "run",
+        "ok.yaml",
+        "--prompt",
+        "different",
+        "--name",
+        "fix-login",
+      );
+      expect(result.code).toBe(0);
+      const isSession = (record: Record<string, unknown>) => isLaunch(record);
+      waitFor(() => readLines(fakeOut).some(isSession));
+      const launch = readLines(fakeOut).find(isSession);
+      const argv = launch?.argv;
+      const prompt = Array.isArray(argv) ? argv.at(-1) : undefined;
+      expect(prompt).toContain('--inputs {"prompt":"different"} --name fix-login');
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC24: bendit-flow run sends the workflow's tiers, so the default deep tier launches on the workflow's opus-y over the config's opus-x",
+    () => {
+      const repo = makeRepo();
+      const { env, fakeOut } = makeEnv();
+      writeFileSync(
+        join(repo, "orchestrate.config.json"),
+        JSON.stringify({
+          version: 2,
+          agents: { claude: { tiers: { models: { deep: { model: "opus-x" } } } } },
+        }),
+      );
+      writeFileSync(
+        join(repo, "deep.yaml"),
+        `tiers:\n  models:\n    deep: { model: opus-y }\n${OK_WORKFLOW}`,
+      );
+
+      expect(benditFlow(repo, env, "run", "deep.yaml", "--prompt", "hi", "--no-open").code).toBe(0);
+      waitFor(() => readLines(fakeOut).some(isLaunch));
+      const argv = readLines(fakeOut).find(isLaunch)?.argv;
+      const args = Array.isArray(argv) ? argv.map(String) : [];
+
+      expect(args[args.indexOf("--model") + 1]).toBe("opus-y");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "the agent session starts with the .env, config env and workflow env and envFile values",
+    () => {
+      const repo = makeRepo();
+      const { env, fakeOut } = makeEnv();
+      writeFileSync(join(repo, ".env"), "E2E_DOTENV=dotenv\nE2E_SHARED=dotenv\n");
+      writeFileSync(
+        join(repo, "orchestrate.config.json"),
+        JSON.stringify({ version: 2, env: { E2E_CONFIG: "config", E2E_SHARED: "config" } }),
+      );
+      writeFileSync(join(repo, "flow.env"), "E2E_FLOW_FILE=file\n");
+      writeFileSync(
+        join(repo, "env.yaml"),
+        `envFile: flow.env\nenv:\n  E2E_SHARED: workflow\n${OK_WORKFLOW}`,
+      );
+
+      expect(benditFlow(repo, env, "run", "env.yaml", "--prompt", "hi", "--no-open").code).toBe(0);
+      waitFor(() => readLines(fakeOut).some(isLaunch));
+      const launched = readLines(fakeOut).find(isLaunch)?.env as Record<string, string>;
+
+      expect(launched).toMatchObject({
+        E2E_DOTENV: "dotenv",
+        E2E_CONFIG: "config",
+        E2E_FLOW_FILE: "file",
+        E2E_SHARED: "workflow",
+      });
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "the built bendit-flow binary loads no .env, so a repo's agent variables never reach the pane",
+    () => {
+      const repo = makeRepo();
+      const { env, fakeOut } = makeEnv();
+      writeFileSync(join(repo, ".env"), "ANTHROPIC_BASE_URL=http://app-gateway\n");
+      const binary = buildBinary();
+
+      const result = spawnSync(binary, ["run", "ok.yaml", "--prompt", "hi", "--no-open"], {
+        cwd: repo,
+        env,
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(0);
+      waitFor(() => readLines(fakeOut).some(isLaunch));
+      const launched = readLines(fakeOut).find(isLaunch)?.env as Record<string, string>;
+
+      expect(launched.ANTHROPIC_BASE_URL).toBeUndefined();
+
+      spawnSync(binary, ["server", "stop"], { cwd: repo, env });
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a workflow whose required topic input is not given fails the run before any session starts",
+    () => {
+      const repo = makeRepo();
+      const { env, fakeOut } = makeEnv();
+      writeFileSync(
+        join(repo, "topic.yaml"),
+        OK_WORKFLOW.replace("nodes:", "  topic: { type: string, required: true }\nnodes:"),
+      );
+
+      const result = benditFlow(repo, env, "run", "topic.yaml", "--prompt", "hi", "--no-open");
+
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain("inputs.topic");
+      expect(readLines(fakeOut).some(isLaunch)).toBe(false);
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a workflow whose default tier no layer maps fails the run before any session starts",
+    () => {
+      const repo = makeRepo();
+      const { env, fakeOut } = makeEnv();
+      writeFileSync(join(repo, "turbo.yaml"), `tiers: { default: turbo }\n${OK_WORKFLOW}`);
+
+      const result = benditFlow(repo, env, "run", "turbo.yaml", "--prompt", "hi", "--no-open");
+
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain('default tier "turbo"');
+      expect(readLines(fakeOut).some(isLaunch)).toBe(false);
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC308: a run in a checkout whose config is invalid is refused with the config's error, though adding never loads the config, so the checkout stays a project",
+    () => {
+      const repo = makeRepo();
+      const { env, fakeOut } = makeEnv();
+      writeFileSync(
+        join(repo, "orchestrate.config.json"),
+        JSON.stringify({ version: 2, tiers: { deep: { agent: "claude", model: "opus" } } }),
+      );
+
+      const result = benditFlow(repo, env, "run", "ok.yaml", "--prompt", "hi", "--no-open");
+
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain('Unrecognized key: "tiers"');
+      expect(readLines(fakeOut).some(isLaunch)).toBe(false);
+      const listed = JSON.parse(benditFlow(repo, env, "project", "list", "--json").stdout);
+      expect(listed.projects).toEqual([expect.objectContaining({ path: repo, status: "ready" })]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC306: bendit-flow run in an unregistered checkout adds it under its folder's name and starts the run; a second run adds nothing",
+    () => {
+      const repo = makeRepo();
+      const { env } = makeEnv();
+      const start = () =>
+        benditFlow(repo, env, "run", "ok.yaml", "--prompt", "x", "--no-attach", "--no-open");
+
+      const first = start();
+      const second = start();
+
+      expect(first.code).toBe(0);
+      expect(first.stdout.split("\n")[0]).toMatch(/^r-[0-9a-f]+$/);
+      expect(second.code).toBe(0);
+      const listed = JSON.parse(benditFlow(repo, env, "project", "list", "--json").stdout);
+      expect(listed.projects).toEqual([
+        expect.objectContaining({ name: basename(repo).toLowerCase(), path: repo }),
+      ]);
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC307: a folder name another checkout already holds is refused with the way out, and no run starts",
+    async () => {
+      const inFolder = (): string => {
+        const parent = realpathSync(mkdtempSync(join(tmpdir(), "bendit-flow-run-e2e-clash-")));
+        const dir = join(parent, "repo");
+        mkdirSync(dir);
+        execFileSync("git", ["init", "-q"], { cwd: dir });
+        writeFileSync(join(dir, "ok.yaml"), OK_WORKFLOW);
+        return dir;
+      };
+      const [held, clashing] = [inFolder(), inFolder()];
+      const { env, home, fakeOut } = makeEnv();
+      expect(benditFlow(held, env, "project", "add").stdout).toContain("added repo");
+
+      const run = benditFlow(clashing, env, "run", "ok.yaml", "--prompt", "x", "--no-open");
+
+      expect(run.code).toBe(1);
+      expect(run.stderr).toContain("conflict: a project named repo already exists");
+      expect(run.stderr).toContain(
+        "add this checkout under another name with bendit-flow project add NAME, then pass --project NAME",
+      );
+      expect(readLines(fakeOut).some(isLaunch)).toBe(false);
+      expect(await savedRuns(home)).toEqual([]);
+
+      stopServer(held, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC106: a run in a repo whose .bendit-flow/types is from bendit-flow 0.0.0-0 starts and leaves the CLI's types there",
+    () => {
+      const repo = makeRepo();
+      const { env, fakeOut } = makeEnv();
+      const types = join(repo, ".bendit-flow", "types");
+      mkdirSync(types, { recursive: true });
+      writeFileSync(join(types, "VERSION"), "0.0.0-0\n");
+
+      expect(benditFlow(repo, env, "run", "ok.yaml", "--prompt", "hi", "--no-open").code).toBe(0);
+      waitFor(() => readLines(fakeOut).some(isLaunch));
+
+      expect(readFileSync(join(types, "VERSION"), "utf8").trim()).toBe(VERSION);
+      expect(existsSync(join(types, "index.d.ts"))).toBe(true);
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  describe("one default run", () => {
+    const sharedCleanups: Array<() => void> = [];
+    let repo = "";
+    let testEnv: TestEnv = { home: "", socket: "", fakeOut: "", env: {} };
+    let run = { code: 1, stdout: "", stderr: "" };
+    let launch: Record<string, unknown> | undefined;
+
+    beforeAll(() => {
+      repo = makeRepo();
+      testEnv = makeEnv(sharedCleanups);
+      run = benditFlow(repo, testEnv.env, "run", "ok.yaml", "--prompt", "hi");
+      waitFor(() => readLines(testEnv.fakeOut).some(isLaunch));
+      launch = readLines(testEnv.fakeOut).find(isLaunch);
+    }, TIMEOUT_MS);
+
+    afterAll(() => {
+      stopServer(repo, testEnv.env);
+      for (const cleanup of sharedCleanups.splice(0)) cleanup();
+    });
+
+    test("SC12: starts a server, launches the fake agent, and server status shows a pid", () => {
+      expect(run.code).toBe(0);
+      const [runId, attach] = run.stdout.trim().split("\n");
+      expect(runId).toMatch(/^r-[0-9a-f]{8}$/);
+      // From source the hint names bendit-flow-dev: a plain `bendit-flow` is the release binary, whose home has no such run.
+      expect(attach).toBe(`bendit-flow-dev attach --run-id ${runId}`);
+
+      const status = benditFlow(repo, testEnv.env, "server", "status");
+      expect(status.code).toBe(0);
+      expect(status.stdout).toMatch(/^pid \d+/);
+
+      const argv = launch?.argv as string[] | undefined;
+      expect(argv?.at(-1)).toContain(
+        `/bendit-flow:orchestrate --workflow ${join(repo, "ok.yaml")}`,
+      );
+      expect(launch?.runId).toBe(runId);
+    });
+
+    test(
+      "SC6: the run starts with no session, its terminal is the launched tmux name, and a SessionStart hook call links the session",
+      async () => {
+        const runId = run.stdout.trim().split("\n")[0] ?? "";
+        expect(launch?.argv).not.toContain("--session-id");
+
+        const saved = () => savedRun(testEnv.home, runId);
+        expect((await saved())?.sessions).toEqual([]);
+        const tmuxNames = spawnSync(
+          "tmux",
+          ["-L", testEnv.socket, "list-sessions", "-F", "#{session_name}"],
+          { encoding: "utf8" },
+        ).stdout.split("\n");
+        expect(tmuxNames).toContain((await saved())?.terminal ?? "");
+
+        const hook = spawnSync(
+          "bun",
+          [
+            ...ORCHESTRATE,
+            "hook",
+            "session-start",
+            "--agent",
+            "claude",
+            "--handler",
+            "link-session",
+          ],
+          {
+            cwd: String(launch?.cwd),
+            env: launch?.env as NodeJS.ProcessEnv,
+            input: JSON.stringify({
+              session_id: "claude-chose-this",
+              source: "startup",
+              cwd: repo,
+            }),
+            encoding: "utf8",
+          },
+        );
+        expect(hook.status).toBe(0);
+        expect((await saved())?.sessions).toEqual([
+          { agent: "claude", sessionId: "claude-chose-this" },
+        ]);
+      },
+      TIMEOUT_MS,
+    );
+  });
+
+  test(
+    "at LOG_LEVEL=debug, run logs its run id, and each request's reqId matches server.log",
+    () => {
+      const repo = makeRepo();
+      const { env, home } = makeEnv();
+
+      const run = benditFlow(
+        repo,
+        { ...env, LOG_LEVEL: "debug" },
+        "run",
+        "ok.yaml",
+        "--prompt",
+        "hi",
+      );
+      expect(run.code).toBe(0);
+      const runId = run.stdout.trim().split("\n")[0];
+      const cliLines = run.stderr
+        .split("\n")
+        .filter((line) => line.startsWith("{"))
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+      expect(cliLines).toContainEqual(
+        expect.objectContaining({ component: "cli", command: "run", msg: "run started", runId }),
+      );
+      const post = cliLines.find(
+        (line) => line.msg === "server request finished" && line.path === "/api/runs",
+      );
+      expect(typeof post?.reqId).toBe("string");
+      expect(readFileSync(join(home, "server.log"), "utf8")).toContain(`"reqId":"${post?.reqId}"`);
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC309: a workflow's env check for an unset key blocks the run before any agent launches",
+    async () => {
+      const repo = makeRepo();
+      const { env, home, fakeOut } = makeEnv();
+      const doctor = [
+        "doctor:",
+        "  - check: env",
+        "    key: BENDIT_FLOW_E2E_UNSET_KEY",
+        "    fix: Set BENDIT_FLOW_E2E_UNSET_KEY in .env",
+      ];
+      writeFileSync(join(repo, "needs-key.yaml"), [...doctor, OK_WORKFLOW].join("\n"));
+      const { BENDIT_FLOW_E2E_UNSET_KEY: _, ...withoutKey } = env;
+
+      const run = benditFlow(repo, withoutKey, "run", "needs-key.yaml", "--prompt", "x");
+      expect(run.code).toBe(1);
+      expect(run.stderr).toContain("BLOCKED env:BENDIT_FLOW_E2E_UNSET_KEY");
+      const launches = readLines(fakeOut).filter((record) => isLaunch(record));
+      expect(launches).toEqual([]);
+      expect(await savedRuns(home)).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a notifier without the Slack keys blocks the run; the same keys in the workflow's env let it start",
+    () => {
+      const repo = makeRepo();
+      const { env } = makeEnv();
+      const { SLACK_BOT_TOKEN: _token, SLACK_CHANNEL_ID: _channel, ...withoutKeys } = env;
+      const notifierWorkflow = `notifier: {}\n${OK_WORKFLOW}`;
+      writeFileSync(join(repo, "bare.yaml"), notifierWorkflow);
+      writeFileSync(
+        join(repo, "keyed.yaml"),
+        `env:\n  SLACK_BOT_TOKEN: xoxb-e2e\n  SLACK_CHANNEL_ID: C1\n${notifierWorkflow}`,
+      );
+
+      const blocked = benditFlow(repo, withoutKeys, "run", "bare.yaml", "--prompt", "x");
+      expect(blocked.code).toBe(1);
+      expect(blocked.stderr).toContain("BLOCKED notifier");
+
+      const started = benditFlow(
+        repo,
+        withoutKeys,
+        "run",
+        "keyed.yaml",
+        "--prompt",
+        "x",
+        "--no-open",
+      );
+      expect(started.stderr).not.toContain("BLOCKED");
+      expect(started.code).toBe(0);
+
+      stopServer(repo, withoutKeys);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "--config FILE, resolved against the current folder, is saved on the run and recorded by init, even with no config in the repo",
+    async () => {
+      const repo = makeRepo();
+      rmSync(join(repo, "orchestrate.config.json"));
+      mkdirSync(join(repo, "configs"));
+      const file = join(repo, "configs", "custom.json");
+      writeFileSync(file, '{ "version": 2 }\n');
+      const { env, home, fakeOut } = makeEnv();
+
+      const run = benditFlow(
+        join(repo, "configs"),
+        env,
+        "run",
+        "../ok.yaml",
+        "--prompt",
+        "hi",
+        "--config",
+        "custom.json",
+      );
+      expect(run.stderr).not.toContain("BLOCKED");
+      expect(run.code).toBe(0);
+      const runId = run.stdout.trim().split("\n")[0] ?? "";
+      expect((await savedRun(home, runId))?.config).toBe(file);
+      waitFor(() => readLines(fakeOut).some(isLaunch));
+      const launch = readLines(fakeOut).find(isLaunch);
+      const init = spawnSync("bun", [...ORCHESTRATE, "init", "fix-login"], {
+        cwd: String(launch?.cwd),
+        env: launch?.env as NodeJS.ProcessEnv,
+        encoding: "utf8",
+      });
+      expect(init.status).toBe(0);
+      const state = await savedState(home, runId);
+      expect(state?.config).toEqual({ path: file, root: join(repo, "configs") });
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test.each([
+    ["--interaction false", ["ok.yaml", "--interaction", "false"], "cli"],
+    ["a workflow file with interaction: false", ["unattended.yaml"], "workflow"],
+  ] as const)(
+    "SC510: %s is saved on the run as interaction false, with where it came from",
+    async (_case, args, source) => {
+      const repo = makeRepo();
+      writeFileSync(
+        join(repo, "unattended.yaml"),
+        OK_WORKFLOW.replace("name: ok", "name: ok\npolicies:\n  interaction: false"),
+      );
+      const { env, home } = makeEnv();
+
+      const run = benditFlow(repo, env, "run", ...args, "--prompt", "x");
+
+      expect(run.stderr).not.toContain("BLOCKED");
+      expect(run.code).toBe(0);
+      const runId = run.stdout.trim().split("\n")[0] ?? "";
+      expect((await savedRun(home, runId))?.policies).toEqual({
+        values: { interaction: false, learning: true },
+        sources: { interaction: source, learning: "default" },
+      });
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "--config naming a missing file stops bendit-flow run before any run or session starts",
+    async () => {
+      const repo = makeRepo();
+      const file = join(repo, "custom.json");
+      const { env, home, fakeOut } = makeEnv();
+
+      const run = benditFlow(
+        repo,
+        env,
+        "run",
+        "ok.yaml",
+        "--prompt",
+        "x",
+        "--config",
+        "custom.json",
+      );
+
+      expect(run.code).toBe(1);
+      expect(run.stderr).toContain(file);
+      expect(readLines(fakeOut).some(isLaunch)).toBe(false);
+      expect(await savedRuns(home)).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC13: a cyclic workflow fails to compile on the server and records no run",
+    async () => {
+      const repo = makeRepo();
+      const { env, home } = makeEnv();
+
+      const run = benditFlow(repo, { ...env, LOG_LEVEL: "" }, "run", "bad.yaml", "--prompt", "x");
+      expect(run.code).toBe(1);
+      expect(run.stderr).toContain("cycle: dependency cycle among");
+      expect(run.stderr).not.toContain("    at ");
+      expect(await savedRuns(home)).toEqual([]);
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC1012: in an empty home, bendit-flow run and bendit-flow view use the one port in server.port, with no viewer.port and no key, and stop stops the server",
+    async () => {
+      const repo = makeRepo();
+      const { env, home } = makeEnv();
+
+      const run = benditFlow(
+        repo,
+        env,
+        "run",
+        "ok.yaml",
+        "--prompt",
+        "x",
+        "--no-attach",
+        "--no-open",
+      );
+      expect(run.code).toBe(0);
+      const port = readPort(home);
+      const [runId = "", , view = ""] = run.stdout.trim().split("\n");
+      expect(view).toBe(`view: http://localhost:${port}/runs/${runId}`);
+      const page = await fetch(view.slice("view: ".length));
+      expect(page.status).toBe(200);
+      expect(page.headers.get("content-type")).toContain("text/html");
+
+      const printed = benditFlow(repo, env, "view", "--print");
+      expect([printed.code, printed.stdout.trim()]).toEqual([0, `http://localhost:${port}/`]);
+      expect(existsSync(join(home, "viewer.port"))).toBe(false);
+      expect(existsSync(join(home, ".env"))).toBe(false);
+
+      const pid = Number(readFileSync(join(home, "server.pid"), "utf8"));
+      expect(benditFlow(repo, env, "server", "stop").code).toBe(0);
+      expect(existsSync(join(home, "server.pid"))).toBe(false);
+      expect(() => process.kill(pid, 0)).toThrow();
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC15: two runs started together succeed with different ids and one server",
+    async () => {
+      const repo = makeRepo();
+      const { env, home } = makeEnv();
+
+      const [a, b] = await Promise.all([
+        spawnHarness(repo, env, ["run", "ok.yaml", "--prompt", "x"]),
+        spawnHarness(repo, env, ["run", "ok.yaml", "--prompt", "x"]),
+      ]);
+      expect(a.code).toBe(0);
+      expect(b.code).toBe(0);
+      const idA = a.stdout.trim().split("\n")[0];
+      const idB = b.stdout.trim().split("\n")[0];
+      expect(idA).not.toBe(idB);
+
+      expect((await savedRuns(home)).map((saved) => saved.id).sort()).toEqual(
+        [idA, idB].filter((id) => id !== undefined).sort(),
+      );
+      expect(serverPids(home)).toHaveLength(1);
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "from source, a run replaces the server an earlier command started, so it runs the new code",
+    () => {
+      const repo = makeRepo();
+      const { env, home } = makeEnv();
+      const pid = (): string =>
+        benditFlow(repo, env, "server", "status").stdout.split(",")[0] ?? "";
+
+      expect(benditFlow(repo, env, "run", "ok.yaml", "--prompt", "x").code).toBe(0);
+      const first = pid();
+      expect(benditFlow(repo, env, "run", "ok.yaml", "--prompt", "x").code).toBe(0);
+      const second = pid();
+
+      expect(first).toMatch(/^pid \d+$/);
+      expect(second).toMatch(/^pid \d+$/);
+      expect(second).not.toBe(first);
+      expect(serverPids(home)).toHaveLength(1);
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "server restart starts a stopped server, replaces a running one, and leaves the run's tmux session alive",
+    () => {
+      const repo = makeRepo();
+      const { env, home, socket } = makeEnv();
+      const status = () => benditFlow(repo, env, "server", "status").stdout.trim();
+
+      const started = benditFlow(repo, env, "server", "restart");
+      expect(started.code).toBe(0);
+      expect(started.stdout).toMatch(
+        /^restarted the bendit-flow server \(pid \d+, version .+\); its tmux sessions keep running\n$/,
+      );
+
+      expect(benditFlow(repo, env, "run", "ok.yaml", "--prompt", "x").code).toBe(0);
+      const before = status();
+      expect(benditFlow(repo, env, "server", "restart").code).toBe(0);
+      const after = status();
+
+      expect(before).toMatch(/^pid \d+, version /);
+      expect(after).toMatch(/^pid \d+, version /);
+      expect(after).not.toBe(before);
+      expect(serverPids(home)).toHaveLength(1);
+      const sessions = spawnSync("tmux", ["-L", socket, "list-sessions", "-F", "#{session_name}"], {
+        encoding: "utf8",
+      });
+      expect(sessions.stdout.trim().length).toBeGreaterThan(0);
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC16: server stop removes the pid file but the run's tmux session stays alive",
+    () => {
+      const repo = makeRepo();
+      const { env, home, socket } = makeEnv();
+
+      const run = benditFlow(repo, env, "run", "ok.yaml", "--prompt", "x");
+      expect(run.code).toBe(0);
+
+      const stop = benditFlow(repo, env, "server", "stop");
+      expect(stop.code).toBe(0);
+      expect(existsSync(join(home, "server.pid"))).toBe(false);
+
+      const sessions = spawnSync("tmux", ["-L", socket, "list-sessions", "-F", "#{session_name}"], {
+        encoding: "utf8",
+      });
+      expect(sessions.stdout.trim().length).toBeGreaterThan(0);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC17: doctor --json rows include tmux and claude",
+    () => {
+      const repo = makeRepo();
+      const { env } = makeEnv();
+
+      const result = benditFlow(repo, env, "doctor", "--json");
+      const json = DoctorJsonSchema.parse(JSON.parse(result.stdout));
+      const names = json.results.map((row) => row.name);
+      expect(names).toContain("tmux");
+      expect(names).toContain("claude");
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC72, SC108: a dev server in HOME/.bendit-flow-dev and a release-home server in BENDIT_FLOW_HOME answer on their own ports, list only their own run, and shim it under their own home",
+    async () => {
+      const repo = makeRepo();
+      const base = makeEnv();
+      const { BENDIT_FLOW_HOME: _home, ...withoutHome } = base.env;
+      const userHome = realpathSync(mkdtempSync(join(tmpdir(), "bendit-flow-user-home-")));
+      const devHome = join(userHome, ".bendit-flow-dev");
+      const releaseHome = join(userHome, ".bendit-flow");
+      const out = (name: string) => join(base.home, `${name}.jsonl`);
+      const sides = [
+        { home: devHome, fakeOut: out("dev"), env: { ...withoutHome, HOME: userHome } },
+        {
+          home: releaseHome,
+          fakeOut: out("release"),
+          env: {
+            ...base.env,
+            BENDIT_FLOW_HOME: releaseHome,
+            BENDIT_FLOW_TMUX_SOCKET: `${base.socket}-release`,
+          },
+        },
+      ].map((side) => ({ ...side, env: { ...side.env, FAKE_AGENT_OUT: side.fakeOut } }));
+      cleanups.push(() => {
+        for (const { home } of sides)
+          for (const pid of serverPids(home)) process.kill(pid, "SIGKILL");
+        spawnSync("tmux", ["-L", `${base.socket}-release`, "kill-server"]);
+      });
+      const ask = (home: string, path: string) =>
+        fetch(`http://127.0.0.1:${readPort(home)}${path}`);
+
+      const runIds = sides.map(({ env }) => {
+        const run = benditFlow(repo, env, "run", "ok.yaml", "--prompt", "x");
+        expect(run.code).toBe(0);
+        return run.stdout.trim().split("\n")[0] ?? "";
+      });
+
+      for (const [index, side] of sides.entries()) {
+        const other = sides[1 - index]?.home ?? "";
+        expect((await ask(side.home, "/api/health")).status).toBe(200);
+        expect((await savedRuns(side.home)).map((saved) => saved.id)).toEqual([
+          runIds[index] ?? "",
+        ]);
+        expect((await ask(other, `/api/runs/${runIds[index]}/view`)).status).toBe(404);
+        waitFor(() => readLines(side.fakeOut).some(isLaunch));
+        const launched = readLines(side.fakeOut).find(isLaunch)?.env as Record<string, string>;
+        const [shimDir = ""] = (launched.PATH ?? "").split(":");
+        expect(dirname(shimDir)).toBe(join(side.home, "shims"));
+      }
+      expect(readPort(devHome)).not.toBe(readPort(releaseHome));
+
+      for (const { env } of sides) stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC611: bendit-flow run --no-attach --no-open prints three lines: the run id, bendit-flow-dev attach --run-id ID, and view: URL",
+    () => {
+      const repo = makeRepo();
+      const { env } = makeEnv();
+
+      const run = benditFlow(
+        repo,
+        env,
+        "run",
+        "ok.yaml",
+        "--prompt",
+        "go",
+        "--no-attach",
+        "--no-open",
+      );
+
+      expect(run.code).toBe(0);
+      const [runId = "", ...rest] = run.stdout.trim().split("\n");
+      expect(runId).toMatch(/^r-[0-9a-f]{8}$/);
+      expect(rest).toEqual([
+        `bendit-flow-dev attach --run-id ${runId}`,
+        expect.stringMatching(/^view: http/),
+      ]);
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("bendit-flow resume", () => {
+  test(
+    "bendit-flow resume --run-id for a run that never ran orchestrate init tells the person to start it again with bendit-flow run",
+    () => {
+      const repo = makeRepo();
+      const { env } = makeEnv();
+      const started = benditFlow(
+        repo,
+        env,
+        "run",
+        "ok.yaml",
+        "--prompt",
+        "go",
+        "--no-attach",
+        "--no-open",
+      );
+      expect(started.code).toBe(0);
+      const runId = started.stdout.trim().split("\n")[0] ?? "";
+
+      const resumed = benditFlow(
+        repo,
+        env,
+        "resume",
+        "--run-id",
+        runId,
+        "--no-attach",
+        "--no-open",
+      );
+
+      expect(resumed.code).toBe(1);
+      expect(resumed.stderr).toContain(
+        `run ${runId} never started its agent session; start it again with bendit-flow run`,
+      );
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC610: after its tmux server is killed, bendit-flow resume other --run-id ID is refused as naming different runs, bendit-flow resume demo relaunches claude --resume s-1 with the resume prompt, and a second resume is told to attach",
+    () => {
+      const repo = makeRepo();
+      const { env, fakeOut, socket } = makeEnv();
+      const launches = () => readLines(fakeOut).filter(isLaunch);
+      const started = benditFlow(
+        repo,
+        env,
+        "run",
+        "ok.yaml",
+        "--name",
+        "demo",
+        "--prompt",
+        "go",
+        "--no-attach",
+        "--no-open",
+      );
+      expect(started.code).toBe(0);
+      const runId = started.stdout.trim().split("\n")[0] ?? "";
+      waitFor(() => launches().length === 1);
+      // what the agent would run inside its session: init names the run, the hook links s-1
+      const sessionEnv = launches()[0]?.env as NodeJS.ProcessEnv;
+      const orchestrate = (...args: string[]) =>
+        spawnSync("bun", [NO_DOTENV, ...ORCHESTRATE, ...args], {
+          cwd: repo,
+          env: sessionEnv,
+          encoding: "utf8",
+        });
+      expect(orchestrate("init", "demo").status).toBe(0);
+      expect(orchestrate("link-session", "--agent", "claude", "--session-id", "s-1").status).toBe(
+        0,
+      );
+      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      const args = ["--no-attach", "--no-open"];
+      const mismatched = benditFlow(repo, env, "resume", "other", "--run-id", runId, ...args);
+      expect(mismatched.code).toBe(1);
+      expect(mismatched.stderr).toContain("name different runs");
+      expect(launches()).toHaveLength(1);
+
+      const resumed = benditFlow(repo, env, "resume", "demo", "--no-attach", "--no-open");
+
+      expect(resumed.code).toBe(0);
+      expect(resumed.stdout.trim().split("\n")).toEqual([
+        runId,
+        `bendit-flow-dev attach --run-id ${runId}`,
+        expect.stringMatching(/^view: http/),
+      ]);
+      waitFor(() => launches().length === 2);
+      const argv = (launches()[1]?.argv ?? []) as string[];
+      expect(argv.slice(0, 2)).toEqual(["--resume", "s-1"]);
+      expect(argv.at(-1)).toBe("/bendit-flow:orchestrate --resume demo");
+
+      const again = benditFlow(repo, env, "resume", "demo", "--no-attach", "--no-open");
+      expect(again.code).toBe(1);
+      expect(again.stderr).toContain("use bendit-flow attach demo");
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("bendit-flow retry", () => {
+  // A demo run of fail.yaml whose agent ran init and linked session s-1, with its tmux server
+  // killed so the session is gone; orchestrate runs what the agent would inside that session.
+  const startGoneRun = () => {
+    const repo = makeRepo();
+    const { env, fakeOut, socket } = makeEnv();
+    const launches = () => readLines(fakeOut).filter(isLaunch);
+    const started = benditFlow(
+      repo,
+      env,
+      "run",
+      "fail.yaml",
+      "--name",
+      "demo",
+      "--prompt",
+      "go",
+      "--no-attach",
+      "--no-open",
+    );
+    expect(started.code).toBe(0);
+    const runId = started.stdout.trim().split("\n")[0] ?? "";
+    waitFor(() => launches().length === 1);
+    const sessionEnv = launches()[0]?.env as NodeJS.ProcessEnv;
+    const orchestrate = (...args: string[]) =>
+      spawnSync("bun", [NO_DOTENV, ...ORCHESTRATE, ...args], {
+        cwd: repo,
+        env: sessionEnv,
+        encoding: "utf8",
+      });
+    expect(orchestrate("init", "demo").status).toBe(0);
+    expect(orchestrate("link-session", "--agent", "claude", "--session-id", "s-1").status).toBe(0);
+    spawnSync("tmux", ["-L", socket, "kill-server"]);
+    return { repo, env, runId, launches, orchestrate };
+  };
+
+  test(
+    "SC17: bendit-flow retry demo on a run failed at two relaunches claude --resume s-1 with the resume prompt",
+    () => {
+      const { repo, env, runId, launches, orchestrate } = startGoneRun();
+      const two = JSON.parse(orchestrate("next", "--run", "demo").stdout);
+      orchestrate("exec", two.steps[0].nodeRunId, "--run", "demo");
+      expect(JSON.parse(orchestrate("next", "--run", "demo").stdout)).toEqual({
+        kind: "finished",
+        status: "failed",
+      });
+
+      const retried = benditFlow(repo, env, "retry", "demo", "--no-attach", "--no-open");
+
+      expect(retried.code).toBe(0);
+      expect(retried.stdout.trim().split("\n")).toEqual([
+        runId,
+        `bendit-flow-dev attach --run-id ${runId}`,
+        expect.stringMatching(/^view: http/),
+      ]);
+      waitFor(() => launches().length === 2);
+      const argv = (launches()[1]?.argv ?? []) as string[];
+      expect(argv.slice(0, 2)).toEqual(["--resume", "s-1"]);
+      expect(argv.at(-1)).toBe("/bendit-flow:orchestrate --resume demo");
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC18: bendit-flow retry demo on a run that never failed is refused, and bendit-flow resume demo still relaunches it",
+    () => {
+      const { repo, env, launches } = startGoneRun();
+
+      const refused = benditFlow(repo, env, "retry", "demo", "--no-attach", "--no-open");
+      expect(refused.code).toBe(1);
+      expect(refused.stderr).toContain("retry brings back only a failed run");
+      expect(launches()).toHaveLength(1);
+
+      const resumed = benditFlow(repo, env, "resume", "demo", "--no-attach", "--no-open");
+      expect(resumed.code).toBe(0);
+      waitFor(() => launches().length === 2);
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("server ownership", () => {
+  // Stands in for another local user's process on the port in server.port, while this home's
+  // server is down. It claims to be a current bendit-flow server with the given pid.
+  const squat = (home: string, pid: number) => {
+    const seen: Array<string | null> = [];
+    const squatter = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        seen.push(request.headers.get("authorization"));
+        return Response.json({ pid, version: VERSION, startedAt: Date.now() + 3_600_000 });
+      },
+    });
+    cleanups.push(() => void squatter.stop(true));
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, "server.port"), String(squatter.port));
+    return { seen, port: squatter.port };
+  };
+
+  test(
+    "a process on the saved port whose pid is not this home's server.pid gets no key, and this home starts its own server on another port",
+    async () => {
+      const repo = makeRepo();
+      const { env, home } = makeEnv();
+      const { seen, port } = squat(home, 1);
+
+      const listed = await spawnHarness(repo, env, ["project", "list"]);
+
+      expect(listed.code).toBe(0);
+      expect(listed.stdout).toBe("no projects; add one with bendit-flow project add\n");
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.filter((authorization) => authorization !== null)).toEqual([]);
+      expect(readPort(home)).not.toBe(port);
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a process on the saved port that replays a server.pid naming a dead process gets no key, and this home starts its own server",
+    async () => {
+      const repo = makeRepo();
+      const { env, home } = makeEnv();
+      const dead = spawnSync("true").pid;
+      const { seen, port } = squat(home, dead);
+      writeFileSync(join(home, "server.pid"), String(dead));
+
+      const listed = await spawnHarness(repo, env, ["project", "list"]);
+
+      expect(listed.code).toBe(0);
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.filter((authorization) => authorization !== null)).toEqual([]);
+      expect(readPort(home)).not.toBe(port);
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "server stop signals no pid that only a reply on the port vouches for",
+    async () => {
+      const repo = makeRepo();
+      const { env, home } = makeEnv();
+      const bystander = spawn("sleep", ["30"]);
+      cleanups.push(() => bystander.kill("SIGKILL"));
+      squat(home, bystander.pid ?? 0);
+
+      const stop = await spawnHarness(repo, env, ["server", "stop"]);
+
+      expect(stop.code).toBe(1);
+      expect(stop.stderr).toContain("not running");
+      expect(bystander.signalCode).toBeNull();
+      expect(bystander.exitCode).toBeNull();
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("bendit-flow project", () => {
+  test(
+    "SC209: bendit-flow project add in a checkout, list and remove round-trip from the CLI",
+    () => {
+      const parent = realpathSync(mkdtempSync(join(tmpdir(), "bendit-flow-project-e2e-")));
+      const checkout = join(parent, "Demo_Repo");
+      mkdirSync(checkout);
+      execFileSync("git", ["init", "-q"], { cwd: checkout });
+      const { env } = makeEnv();
+
+      const added = benditFlow(checkout, env, "project", "add");
+      expect(added.code).toBe(0);
+      expect(added.stdout).toBe(`added demo-repo  ${checkout}\n`);
+
+      const listed = benditFlow(checkout, env, "project", "list");
+      expect(listed.code).toBe(0);
+      expect(listed.stdout).toMatch(new RegExp(`^demo-repo +\\w+ +${checkout} +cli$`, "m"));
+
+      const removed = benditFlow(checkout, env, "project", "remove", "demo-repo");
+      expect(removed.code).toBe(0);
+      expect(removed.stdout).toBe("removed demo-repo\n");
+      expect(benditFlow(checkout, env, "project", "list").stdout).toBe(
+        "no projects; add one with bendit-flow project add\n",
+      );
+
+      stopServer(checkout, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "bendit-flow project list under umask 002 creates a missing BENDIT_FLOW_HOME as 700, not the 775 the start lock left",
+    () => {
+      const { env } = makeEnv();
+      const home = join(env.BENDIT_FLOW_HOME ?? "", "fresh");
+      const freshEnv = { ...env, BENDIT_FLOW_HOME: home };
+
+      const listed = spawnSync(
+        "sh",
+        ["-c", 'umask 002; exec bun "$@"', "sh", NO_DOTENV, CLI, "project", "list"],
+        {
+          cwd: tmpdir(),
+          env: freshEnv,
+          encoding: "utf8",
+        },
+      );
+
+      expect(listed.status).toBe(0);
+      expect(statSync(home).mode & 0o777).toBe(0o700);
+      stopServer(tmpdir(), freshEnv);
+    },
+    TIMEOUT_MS,
+  );
+
+  test.each([
+    [["Bad_Name"], '"Bad_Name" is not a valid project name'],
+    [[], 'cannot name the project from "1checkout"; pass a NAME'],
+  ])("bendit-flow project add %p in the checkout 1checkout refuses with %p", (args, message) => {
+    const checkout = join(
+      realpathSync(mkdtempSync(join(tmpdir(), "bendit-flow-project-e2e-"))),
+      "1checkout",
+    );
+    mkdirSync(checkout);
+    execFileSync("git", ["init", "-q"], { cwd: checkout });
+
+    const added = benditFlow(checkout, makeEnv().env, "project", "add", ...args);
+
+    expect(added.code).toBe(1);
+    expect(added.stderr).toContain(message);
+  });
+});
+
+describe("bendit-flow run flag checks", () => {
+  test(
+    "SC509, SC606: bendit-flow run --interaction maybe exits 1 naming the flag and the allowed values, and starts no server",
+    async () => {
+      const { env, home } = makeEnv();
+      const args = ["run", "task", "--project", "demo", "--prompt", "x", "--interaction", "maybe"];
+
+      const run = await spawnHarness(makeRepo(), env, args);
+
+      expect(run.code).toBe(1);
+      expect(run.stderr).toContain("--interaction maybe: must be true or false");
+      expect(existsSync(join(home, "server.pid"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("remote settings", () => {
+  test(
+    "SC1013: bendit-flow ignores BENDIT_FLOW_SERVER_URL and BENDIT_FLOW_API_KEY in the shell and in .env, and uses the server on this machine",
+    () => {
+      const repo = makeRepo();
+      const { env, home } = makeEnv();
+      const remote =
+        "BENDIT_FLOW_SERVER_URL=https://bendit-flow.example.com\nBENDIT_FLOW_API_KEY=k\n";
+      mkdirSync(home, { recursive: true });
+      writeFileSync(join(home, ".env"), remote);
+      const shell = {
+        ...env,
+        BENDIT_FLOW_SERVER_URL: "https://bendit-flow.example.com",
+        BENDIT_FLOW_API_KEY: "k",
+      };
+
+      const listed = benditFlow(repo, shell, "project", "list");
+      expect(listed.code).toBe(0);
+      expect(listed.stdout).not.toContain("bendit-flow.example.com");
+      const pid = readFileSync(join(home, "server.pid"), "utf8");
+      const status = benditFlow(repo, shell, "server", "status");
+      expect(status.stdout).toContain(`pid ${pid}`);
+      expect(status.stdout + status.stderr).not.toContain("bendit-flow.example.com");
+      const use = benditFlow(repo, shell, "server", "use");
+      expect(use.code).toBe(1);
+      expect(use.stderr).toContain("unknown command 'use'");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+const REMOTE_TOKEN = "bendit_flow_cmVtb3RlLXRva2Vu";
+const REMOTE_BEARER = `Bearer ${REMOTE_TOKEN}`;
+const STARTED_AT = Date.parse("2026-10-27T08:00:00.000Z");
+
+type SeenRequest = Readonly<{ request: string; body: unknown }>;
+
+// A gated bendit-flow server, as bendit-flow remote sees it: 401 without alex's token.
+const fakeRemote = (
+  answers: Readonly<Record<string, () => Response>> = {},
+  version: string = VERSION,
+): { url: string; seen: SeenRequest[] } => {
+  const seen: SeenRequest[] = [];
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (request) => {
+      const url = new URL(request.url);
+      const text = await request.text();
+      const body: unknown = text === "" ? null : JSON.parse(text);
+      seen.push({ request: `${request.method} ${url.pathname}${url.search}`, body });
+      if (request.headers.get("authorization") !== REMOTE_BEARER) {
+        return new Response("unauthorized", { status: 401 });
+      }
+      if (url.pathname === "/api/health") {
+        return Response.json({ pid: 4242, version, startedAt: STARTED_AT });
+      }
+      const answer = answers[`${request.method} ${url.pathname}`];
+      return answer === undefined ? new Response("no route", { status: 404 }) : answer();
+    },
+  });
+  cleanups.push(() => server.stop(true));
+  return { url: `http://127.0.0.1:${server.port}`, seen };
+};
+
+// `bendit-flow --remote ARGS` with the login in the shell and an empty BENDIT_FLOW_HOME of its own.
+const remoteBenditFlow = async (
+  url: string,
+  args: readonly string[],
+  token: string = REMOTE_TOKEN,
+): Promise<{ code: number; stdout: string; stderr: string; home: string }> => {
+  const home = mkdtempSync(join(tmpdir(), "bendit-flow-remote-e2e-home-"));
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  const env = {
+    ...process.env,
+    BENDIT_FLOW_HOME: home,
+    BENDIT_FLOW_SERVER_URL: url,
+    BENDIT_FLOW_SERVER_TOKEN: token,
+  };
+  return { ...(await spawnHarness(home, env, ["--remote", ...args])), home };
+};
+
+const hasNoServer = (home: string): boolean =>
+  !existsSync(join(home, "server.pid")) && !existsSync(join(home, "server.port"));
+
+const routeCalls = (seen: readonly SeenRequest[]): readonly SeenRequest[] =>
+  seen.filter((call) => call.request !== "GET /api/health");
+
+const LINEAR_REPORT = {
+  results: [
+    {
+      name: "LINEAR_API_KEY",
+      status: "fail",
+      optional: false,
+      detail: "not set",
+      fix: ["add LINEAR_API_KEY to .env"],
+    },
+  ],
+  failed: ["LINEAR_API_KEY"],
+  warned: [],
+};
+
+const DIGEST = {
+  name: "digest",
+  project: "web",
+  cron: "0 9 * * *",
+  timezone: "UTC",
+  nextFireAt: "2026-10-28T09:00:00.000Z",
+};
+
+const DIGEST_FIRE = {
+  triggerId: "t-1",
+  slot: "2026-10-27T09:00:00.000Z",
+  status: "started",
+  runId: "r-9",
+  runName: "digest-1",
+  at: "2026-10-27T09:00:01.000Z",
+};
+
+describe("bendit-flow --remote", () => {
+  test.each([
+    ["a closed port", true],
+    ["a proxy answering 502", false],
+  ] as const)(
+    "SC4006: with %s, a remote command stops with HOST is not answering and starts no local server",
+    async (_case, closed) => {
+      const proxy = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: () => new Response("bad gateway", { status: 502 }),
+      });
+      const host = `127.0.0.1:${proxy.port}`;
+      if (closed) proxy.stop(true);
+      else cleanups.push(() => proxy.stop(true));
+
+      const listed = await remoteBenditFlow(`http://${host}`, ["project", "list"]);
+
+      expect(listed.stderr).toContain(`${host} is not answering`);
+      expect(listed.code).toBe(1);
+      expect(hasNoServer(listed.home)).toBe(true);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC4007: a token the server rejects stops a remote command with the advice to log in again",
+    async () => {
+      const server = fakeRemote();
+
+      const listed = await remoteBenditFlow(server.url, ["project", "list"], "wrong");
+
+      expect(listed.stderr).toContain(`run bendit-flow login --server ${server.url}`);
+      expect(listed.code).toBe(1);
+      expect(server.seen.map((call) => call.request)).toEqual(["GET /api/health"]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test.each([
+    ["the same version", VERSION, ""],
+    ["another version", "9.9.9", `warning: this CLI is ${VERSION}, the server is 9.9.9`],
+  ])(
+    "SC4008: server status --remote against a server on %s prints both versions, the pid and the start time, and warns only on a mismatch",
+    async (_case, version, warning) => {
+      const server = fakeRemote({}, version);
+
+      const status = await remoteBenditFlow(server.url, ["server", "status"]);
+
+      expect(status.code).toBe(0);
+      expect(status.stdout).toBe(
+        [
+          `server   ${server.url}`,
+          `cli      ${VERSION}`,
+          `version  ${version}`,
+          "pid      4242",
+          "started  2026-10-27T08:00:00.000Z",
+          "",
+        ].join("\n"),
+      );
+      expect(status.stderr.trim()).toBe(warning);
+    },
+    TIMEOUT_MS,
+  );
+
+  test.each([
+    ["by default", false, []],
+    ["with --interaction true", true, ["--interaction", "true"]],
+  ] as const)(
+    "SC4009: a remote run %s sends interaction %p, sends the paths as typed, and prints the server's link",
+    async (_case, interaction, flags) => {
+      const server = fakeRemote({
+        "POST /api/runs": () =>
+          Response.json(
+            { run: { id: "r-1" }, view: "https://bendit-flow.example.com/runs/r-1", attach: [] },
+            { status: 201 },
+          ),
+      });
+      const args = [
+        ...["run", "task", "--project", "web", "--prompt", "fix login"],
+        ...["--input", "ticket=ENG-1", "--name", "fix-login", "--config", "cfg/ci.yaml"],
+        ...flags,
+      ];
+
+      const run = await remoteBenditFlow(server.url, args);
+
+      expect(run.stderr).toBe("");
+      expect(run.code).toBe(0);
+      expect(routeCalls(server.seen)).toEqual([
+        {
+          request: "POST /api/runs",
+          body: {
+            project: "web",
+            workflow: "task",
+            inputs: { prompt: "fix login", ticket: "ENG-1" },
+            policies: { interaction },
+            name: "fix-login",
+            config: "cfg/ci.yaml",
+          },
+        },
+      ]);
+      expect(run.stdout).toBe("r-1\nview: https://bendit-flow.example.com/runs/r-1\n");
+      expect(hasNoServer(run.home)).toBe(true);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC4010: a remote run without --project is refused before any request",
+    async () => {
+      const server = fakeRemote();
+
+      const run = await remoteBenditFlow(server.url, ["run", "task", "--prompt", "x"]);
+
+      expect(run.stderr).toContain("--project");
+      expect(run.code).not.toBe(0);
+      expect(server.seen).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC4011: a remote run the server's doctor refuses prints the failing checks and their fixes",
+    async () => {
+      const refused = { code: "bad-request", message: "BLOCKED: 1 check failed" };
+      const server = fakeRemote({
+        "POST /api/runs": () =>
+          Response.json({ error: { ...refused, details: LINEAR_REPORT } }, { status: 400 }),
+      });
+
+      const run = await remoteBenditFlow(server.url, [
+        "run",
+        "task",
+        "--project",
+        "web",
+        "--prompt",
+        "x",
+      ]);
+
+      expect(run.stderr).toContain("BLOCKED: 1 check failed");
+      expect(run.stderr).toContain("LINEAR_API_KEY: not set");
+      expect(run.stderr).toContain("  fix: add LINEAR_API_KEY to .env");
+      expect(run.code).toBe(1);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC7113: bendit-flow --remote retry demo --project web --answered sends one retry naming the run and prints its id and link",
+    async () => {
+      const server = fakeRemote({
+        "POST /api/runs/retry": () =>
+          Response.json({
+            run: { id: "r-1", terminal: null },
+            attach: [],
+            view: "https://bendit-flow.example.com/runs/r-1",
+          }),
+      });
+
+      const retried = await remoteBenditFlow(server.url, [
+        ...["retry", "demo", "--project", "web", "--answered"],
+      ]);
+
+      expect(retried.stderr).toBe("");
+      expect(retried.code).toBe(0);
+      expect(routeCalls(server.seen)).toEqual([
+        {
+          request: "POST /api/runs/retry",
+          body: { run: { project: "web", name: "demo" }, answered: true },
+        },
+      ]);
+      expect(retried.stdout).toBe("r-1\nview: https://bendit-flow.example.com/runs/r-1\n");
+      expect(hasNoServer(retried.home)).toBe(true);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC7114: a remote resume the server's doctor refuses prints the failing checks and their fixes",
+    async () => {
+      const refused = { code: "bad-request", message: "BLOCKED: 1 check failed" };
+      const server = fakeRemote({
+        "POST /api/runs/resume": () =>
+          Response.json({ error: { ...refused, details: LINEAR_REPORT } }, { status: 400 }),
+      });
+
+      const resumed = await remoteBenditFlow(server.url, ["resume", "--run-id", "r-1"]);
+
+      expect(routeCalls(server.seen)).toEqual([
+        { request: "POST /api/runs/resume", body: { run: { id: "r-1" } } },
+      ]);
+      expect(resumed.stderr).toContain("BLOCKED: 1 check failed");
+      expect(resumed.stderr).toContain("LINEAR_API_KEY: not set");
+      expect(resumed.stderr).toContain("  fix: add LINEAR_API_KEY to .env");
+      expect(resumed.code).toBe(1);
+    },
+    TIMEOUT_MS,
+  );
+
+  const WEB = { name: "web", status: "ready", path: "/srv/bendit-flow/projects/web" };
+  test.each([
+    {
+      args: ["project", "list"],
+      answers: {
+        "GET /api/projects": () =>
+          Response.json({ projects: [{ ...WEB, addedBy: { channel: "cli" } }] }),
+      },
+      request: { request: "GET /api/projects", body: null },
+      stdout:
+        /^NAME\s+STATUS\s+PATH\s+ADDED BY\nweb\s+ready\s+\/srv\/bendit-flow\/projects\/web\s+cli\n$/,
+    },
+    {
+      args: ["project", "add", "web", "--git", "git@github.com:acme/web.git"],
+      answers: { "POST /api/projects": () => Response.json({ project: WEB }, { status: 201 }) },
+      request: {
+        request: "POST /api/projects",
+        body: { name: "web", git: "git@github.com:acme/web.git", addedBy: { channel: "cli" } },
+      },
+      stdout: /^added web {2}\/srv\/bendit-flow\/projects\/web\n$/,
+    },
+    {
+      args: ["project", "add", "web", "--path", "repos/web"],
+      answers: { "POST /api/projects": () => Response.json({ project: WEB }, { status: 201 }) },
+      request: {
+        request: "POST /api/projects",
+        body: { name: "web", path: "repos/web", addedBy: { channel: "cli" } },
+      },
+      stdout: /^added web {2}\/srv\/bendit-flow\/projects\/web\n$/,
+    },
+    {
+      args: ["project", "remove", "web"],
+      answers: {
+        "DELETE /api/projects/web": () =>
+          Response.json({ removed: "web", runs: [], purged: false, note: null }),
+      },
+      request: { request: "DELETE /api/projects/web?force=false", body: null },
+      stdout: /^removed web\n$/,
+    },
+  ])(
+    "SC4012: bendit-flow --remote $args.0 $args.1 calls the project route and prints what the local command prints",
+    async ({ args, answers, request, stdout }) => {
+      const server = fakeRemote(answers);
+
+      const result = await remoteBenditFlow(server.url, args);
+
+      expect(result.stderr).toBe("");
+      expect(routeCalls(server.seen)).toEqual([request]);
+      expect(result.stdout).toMatch(stdout);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC619: bendit-flow --remote project rm web --force asks for the forced removal and prints removed web and its runs r-1, r-2",
+    async () => {
+      const server = fakeRemote({
+        "DELETE /api/projects/web": () =>
+          Response.json({ removed: "web", runs: ["r-1", "r-2"], purged: false, note: null }),
+      });
+
+      const result = await remoteBenditFlow(server.url, ["project", "rm", "web", "--force"]);
+
+      expect(result.stderr).toBe("");
+      expect(routeCalls(server.seen)).toEqual([
+        { request: "DELETE /api/projects/web?force=true", body: null },
+      ]);
+      expect(result.stdout).toBe("removed web and its runs r-1, r-2\n");
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC4013: remote doctor sends the project and workflow, prints the report, and exits 1 on a failed check",
+    async () => {
+      const server = fakeRemote({
+        "POST /api/doctor": () => Response.json({ report: LINEAR_REPORT }),
+      });
+
+      const doctor = await remoteBenditFlow(server.url, [
+        ...["doctor", "--project", "web", "--workflow", "task"],
+      ]);
+
+      expect(routeCalls(server.seen)).toEqual([
+        { request: "POST /api/doctor", body: { project: "web", workflow: "task" } },
+      ]);
+      expect(doctor.stdout).toContain("ENVIRONMENT");
+      expect(doctor.stdout).toContain("VERDICT");
+      expect(doctor.code).toBe(1);
+    },
+    TIMEOUT_MS,
+  );
+
+  test.each([
+    {
+      args: ["trigger", "add", "digest.yaml", "--project", "web", "--config", "cfg/ci.yaml"],
+      answers: { "POST /api/triggers": () => Response.json({ trigger: DIGEST }, { status: 201 }) },
+      request: {
+        request: "POST /api/triggers",
+        body: { project: "web", workflow: "digest.yaml", config: "cfg/ci.yaml" },
+      },
+      stdout: "digest in web: 0 9 * * * (UTC), next fire 2026-10-28T09:00:00.000Z\n",
+    },
+    {
+      args: ["trigger", "list"],
+      answers: {
+        "GET /api/triggers": () => Response.json({ triggers: [{ ...DIGEST, lastFire: null }] }),
+      },
+      request: { request: "GET /api/triggers", body: null },
+      stdout: "digest  web  0 9 * * * (UTC)  next 2026-10-28T09:00:00.000Z  never fired\n",
+    },
+    {
+      args: ["trigger", "fire", "digest", "--project", "web"],
+      answers: { "POST /api/triggers/fire": () => Response.json({ fire: DIGEST_FIRE }) },
+      request: { request: "POST /api/triggers/fire", body: { project: "web", name: "digest" } },
+      stdout:
+        "2026-10-27T09:00:01.000Z  started  slot 2026-10-27T09:00:00.000Z  run r-9 (digest-1)\n",
+    },
+    {
+      args: ["trigger", "log", "digest", "--project", "web"],
+      answers: { "GET /api/triggers/log": () => Response.json({ fires: [DIGEST_FIRE] }) },
+      request: { request: "GET /api/triggers/log?project=web&name=digest", body: null },
+      stdout:
+        "2026-10-27T09:00:01.000Z  started  slot 2026-10-27T09:00:00.000Z  run r-9 (digest-1)\n",
+    },
+    {
+      args: ["trigger", "rm", "digest", "--project", "web"],
+      answers: { "DELETE /api/triggers": () => Response.json({ trigger: DIGEST }) },
+      request: { request: "DELETE /api/triggers?project=web&name=digest", body: null },
+      stdout: "removed digest from web\n",
+    },
+  ])(
+    "SC4014: bendit-flow --remote trigger $args.1 names the project on its route",
+    async ({ args, answers, request, stdout }) => {
+      const server = fakeRemote(answers);
+
+      const result = await remoteBenditFlow(server.url, args);
+
+      expect(result.stderr).toBe("");
+      expect(routeCalls(server.seen)).toEqual([request]);
+      expect(result.stdout).toBe(stdout);
+    },
+    TIMEOUT_MS,
+  );
+
+  test.each([
+    [
+      ["attach"],
+      "bendit-flow attach works only on this machine: run it as bendit-flow attach, without --remote",
+    ],
+    [
+      ["server", "start"],
+      "bendit-flow server start works only on the server's machine: run it there, without --remote",
+    ],
+    [["trigger", "fire", "digest"], "--project NAME is required with --remote"],
+    [["trigger", "log", "digest"], "--project NAME is required with --remote"],
+    [["trigger", "rm", "digest"], "--project NAME is required with --remote"],
+    [["doctor"], "--project NAME is required with --remote"],
+  ])(
+    "SC4021: --remote %j is refused with the command's own line, before any request",
+    async (args, message) => {
+      const server = fakeRemote();
+
+      const refused = await remoteBenditFlow(server.url, args);
+
+      expect(refused.stderr.trim()).toBe(message);
+      expect(refused.code).toBe(1);
+      expect(server.seen).toEqual([]);
+      expect(hasNoServer(refused.home)).toBe(true);
+    },
+    TIMEOUT_MS,
+  );
+
+  test.each([
+    [
+      ["attach", "--remote"],
+      "bendit-flow attach works only on this machine: run it as bendit-flow attach, without --remote",
+    ],
+    [["run", "task", "--prompt", "x", "--remote"], "--project NAME is required with --remote"],
+    [["server", "status", "--remote"], `server   `],
+  ])(
+    "SC4027: --remote anywhere on the line, %j, answers as the flag-first form does",
+    async (args, expected) => {
+      const server = fakeRemote();
+      const home = mkdtempSync(join(tmpdir(), "bendit-flow-remote-e2e-home-"));
+      cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+      const env = {
+        ...process.env,
+        BENDIT_FLOW_HOME: home,
+        BENDIT_FLOW_SERVER_URL: server.url,
+        BENDIT_FLOW_SERVER_TOKEN: REMOTE_TOKEN,
+      };
+
+      const later = await spawnHarness(home, env, args);
+
+      expect(`${later.stdout}${later.stderr}`).toContain(expected);
+      expect(later.stderr).not.toContain("unknown option");
+      expect(hasNoServer(home)).toBe(true);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC4028: doctor --project without --remote is refused, since the local doctor checks this checkout",
+    async () => {
+      const home = mkdtempSync(join(tmpdir(), "bendit-flow-remote-e2e-home-"));
+      cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+
+      const refused = await spawnHarness(home, { ...process.env, BENDIT_FLOW_HOME: home }, [
+        ...["doctor", "--project", "web"],
+      ]);
+
+      expect(refused.stderr.trim()).toBe(
+        "--project needs --remote: bendit-flow doctor checks this checkout",
+      );
+      expect(refused.code).toBe(1);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC4023: without --remote, a saved login in HOME/.env is never read: server status answers for this machine",
+    async () => {
+      const server = fakeRemote();
+      const home = mkdtempSync(join(tmpdir(), "bendit-flow-remote-e2e-home-"));
+      cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+      writeFileSync(
+        join(home, ".env"),
+        `BENDIT_FLOW_SERVER_URL=${server.url}\nBENDIT_FLOW_SERVER_TOKEN=${REMOTE_TOKEN}\n`,
+      );
+
+      const status = await spawnHarness(home, { ...process.env, BENDIT_FLOW_HOME: home }, [
+        ...["server", "status"],
+      ]);
+
+      expect(status.stdout.trim()).toBe("not running");
+      expect(server.seen).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+// A proxy in front of a gated server: 401 without alex's token, else the request goes to the
+// bendit-flow server at 127.0.0.1:PORT, with that address as its Host, as Caddy's upstream would get it.
+const bearerProxy = (port: number): string => {
+  const proxy = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (request) => {
+      if (request.headers.get("authorization") !== REMOTE_BEARER) {
+        return new Response("unauthorized", { status: 401 });
+      }
+      const { pathname, search } = new URL(request.url);
+      const body = request.method === "GET" ? null : await request.text();
+      const contentType = request.headers.get("content-type");
+      return fetch(`http://127.0.0.1:${port}${pathname}${search}`, {
+        method: request.method,
+        headers: contentType === null ? {} : { "content-type": contentType },
+        body,
+      });
+    },
+  });
+  cleanups.push(() => proxy.stop(true));
+  return `http://127.0.0.1:${proxy.port}`;
+};
+
+// What the process was started with, from ps: `ps eww` appends the environment to the command.
+const processEnvironment = (pid: number): string =>
+  spawnSync("ps", ["eww", "-p", String(pid), "-o", "command="], { encoding: "utf8" }).stdout;
+
+describe("bendit-flow --remote beside a local server", () => {
+  test(
+    "SC4019: a run started through a token-checking proxy saves interaction false from cli, and the laptop side starts no server",
+    async () => {
+      const repo = makeRepo();
+      const server = makeEnv();
+      expect(benditFlow(repo, server.env, "project", "add", "web", "--path", repo).code).toBe(0);
+      const proxy = bearerProxy(readPort(server.home) ?? 0);
+
+      const remote = await remoteBenditFlow(proxy, [
+        "run",
+        "ok.yaml",
+        "--project",
+        "web",
+        "--prompt",
+        "x",
+      ]);
+
+      expect(remote.stderr).toBe("");
+      expect(remote.code).toBe(0);
+      const [runId = "", view = ""] = remote.stdout.trim().split("\n");
+      expect(view).toStartWith("view: http://localhost:");
+      expect((await savedRun(server.home, runId))?.policies).toEqual({
+        values: { interaction: false, learning: true },
+        sources: { interaction: "cli", learning: "default" },
+      });
+      expect(hasNoServer(remote.home)).toBe(true);
+
+      stopServer(repo, server.env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a server bendit-flow starts holds neither the shell's remote login token, its URL, nor the old shared password in its own process environment",
+    () => {
+      const repo = makeRepo();
+      const { home, env } = makeEnv();
+      const shell = {
+        ...env,
+        BENDIT_FLOW_SERVER_URL: "https://bendit-flow.example.com",
+        BENDIT_FLOW_SERVER_TOKEN: "bendit_flow_secret_in_shell",
+        BENDIT_FLOW_SERVER_USER: "team",
+        BENDIT_FLOW_SERVER_PASSWORD: "shared_password_in_shell",
+      };
+
+      expect(benditFlow(repo, shell, "project", "add", "web", "--path", repo).code).toBe(0);
+
+      const [pid = 0] = serverPids(home);
+      const serverEnv = processEnvironment(pid);
+      expect(serverEnv).toContain(`BENDIT_FLOW_HOME=${home}`);
+      expect(serverEnv).not.toContain("bendit_flow_secret_in_shell");
+      expect(serverEnv).not.toContain("BENDIT_FLOW_SERVER_URL");
+      expect(serverEnv).not.toContain("shared_password_in_shell");
+      expect(serverEnv).not.toContain("BENDIT_FLOW_SERVER_USER");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC33, SC4020: a server bendit-flow starts gives no remote login URL and an empty token to a run's agent session",
+    () => {
+      const repo = makeRepo();
+      const { env, fakeOut } = makeEnv();
+      const shell = {
+        ...env,
+        BENDIT_FLOW_SERVER_URL: "https://bendit-flow.example.com",
+        BENDIT_FLOW_SERVER_TOKEN: "bendit_flow_secret",
+      };
+
+      const run = benditFlow(
+        repo,
+        shell,
+        "run",
+        "ok.yaml",
+        "--prompt",
+        "x",
+        "--no-attach",
+        "--no-open",
+      );
+
+      expect(run.code).toBe(0);
+      waitFor(() => readLines(fakeOut).some(isLaunch));
+      const launched = readLines(fakeOut).find(isLaunch)?.env as Record<string, string>;
+      expect(Object.keys(launched)).not.toContain("BENDIT_FLOW_SERVER_URL");
+      expect(launched.BENDIT_FLOW_SERVER_TOKEN).toBe("");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+});

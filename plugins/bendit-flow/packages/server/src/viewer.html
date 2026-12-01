@@ -1,0 +1,2577 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bendit-flow Artifact Viewer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
+<style>
+/* Layout: three working panes (files | rendered artifact | comment threads) over a live tmux strip. */
+/* {{DOC_STYLES}} */
+
+/* The app fills the window exactly, so the terminal's last row is not pushed below it. */
+body { margin: 0; }
+
+.app {
+  height: 100%;
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr) 360px;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: "bar bar bar" "files doc threads";
+}
+
+/* top bar */
+.bar { grid-area: bar; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: .01em; color: inherit; text-decoration: none; }
+.brand-mark { width: 18px; height: 18px; border-radius: 4px; background: var(--accent); position: relative; }
+.brand-mark::after { content: ""; position: absolute; inset: 5px 4px; border-top: 2px solid var(--accent-fg); border-bottom: 2px solid var(--accent-fg); }
+.run { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+.run b { color: var(--fg); font-weight: 500; }
+.spacer { flex: 1; }
+.tabs { display: flex; gap: 2px; align-self: stretch; align-items: stretch; margin: -10px 0; }
+.tab { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; font-size: 13px; font-weight: 500; color: var(--muted); border: 0; border-bottom: 2px solid transparent; background: none; cursor: pointer; }
+.tab[aria-current="page"] { color: var(--fg); border-bottom-color: var(--accent); }
+.tab small { font-size: 10px; font-weight: 500; text-transform: uppercase; letter-spacing: .06em; padding: 0 5px; border-radius: 999px; background: var(--panel-2); }
+.tab small:empty { display: none; }
+@keyframes pulse { 50% { opacity: .25; } }
+.pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 500; background: var(--ok-soft); color: var(--ok); }
+.pill[data-state="waiting"] { background: var(--warn-soft); color: var(--warn); }
+.pill[data-state="stopped"], .pill[data-state="starting"] { background: var(--panel-2); color: var(--muted); }
+.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pill[hidden] { display: none; }
+/* the buttons wrap with the pill, never apart from it */
+.run-actions { display: flex; align-items: center; gap: 16px; }
+.relaunch-error { flex-basis: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; border-radius: 8px; background: var(--warn-soft); font-size: 13px; }
+.relaunch-error[hidden] { display: none; }
+.relaunch-error pre { flex: 1; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+
+/* files */
+.files { grid-area: files; border-right: 1px solid var(--line); background: var(--panel); overflow: hidden; padding: 14px 10px; display: flex; flex-direction: column; gap: 6px; }
+.side-label { font-family: var(--mono); font-size: 11.5px; color: var(--muted); padding: 0 8px 4px; }
+.file-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+#fileList { flex: 0 1 auto; min-height: 0; overflow: auto; }
+.files:has(.outline:not([hidden])) #fileList { max-height: 45%; }
+.outline { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.outline[hidden] { display: none; }
+.outline-list { list-style: none; margin: 0; padding: 0; }
+.outline-btn { width: 100%; text-align: left; border: 0; background: transparent; padding: 4px 8px; border-radius: 6px; font-size: 12.5px; line-height: 1.35; color: var(--muted); }
+.outline-btn.d1 { color: var(--fg); font-weight: 600; }
+.outline-btn.d3 { padding-left: 20px; font-size: 12px; }
+.outline-btn:hover { background: var(--panel-2); color: var(--fg); }
+.outline-btn[aria-current="true"] { background: var(--accent-soft); color: var(--accent); }
+.file-btn { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; text-align: left; padding: 6px 8px; border-radius: 6px; font-family: var(--mono); font-size: 12.5px; color: var(--fg); }
+.file-btn:hover { background: var(--panel-2); }
+.file-btn[aria-current="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+.file-btn .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-btn .dir { color: var(--muted); }
+.count { font-family: var(--ui); font-size: 11px; min-width: 18px; text-align: center; padding: 0 5px; border-radius: 999px; background: var(--panel-2); color: var(--muted); }
+.file-btn[aria-current="true"] .count { background: var(--panel); color: var(--accent); }
+.stage, .folder { font-family: var(--mono); font-size: 11.5px; color: var(--muted); padding: 8px 8px 2px; }
+.file-list .nested .file-btn, .file-list .nested .folder { padding-left: 20px; }
+.file-list .nested .nested .file-btn { padding-left: 32px; }
+.divider { border-top: 1px solid var(--line); margin: 8px 8px 4px; }
+.file-btn.view-only .name { color: var(--muted); }
+.ftype { font-family: var(--ui); font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.side-empty { font-size: 12.5px; color: var(--muted); padding: 4px 8px; }
+.badge { font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 6px; }
+.badge.draft { background: var(--warn-soft); color: var(--warn); }
+.badge.final { background: var(--ok-soft); color: var(--ok); }
+.badge.readonly { background: var(--panel-2); color: var(--muted); }
+.mode-btn { display: inline-flex; align-items: center; gap: 8px; }
+.mode-btn .knob { width: 26px; height: 15px; border-radius: 999px; background: var(--line); position: relative; transition: background .15s; }
+.mode-btn .knob::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--panel); transition: left .15s; }
+.mode-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.mode-btn[aria-pressed="true"] .knob { background: var(--accent); }
+.mode-btn[aria-pressed="true"] .knob::after { left: 13px; }
+.mode-btn:disabled { opacity: .45; cursor: default; }
+.mode-btn[hidden] { display: none; }
+kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
+.code-view { margin: 28px 24px 80px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow-x: auto; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; counter-reset: ln; padding: 10px 0; }
+.code-view span { display: block; white-space: pre; padding-right: 16px; }
+.code-view span::before { counter-increment: ln; content: counter(ln); display: inline-block; width: 3.2em; margin-right: 14px; text-align: right; color: var(--muted); opacity: .6; }
+.img-view { margin: 28px 24px 80px; display: grid; gap: 8px; justify-items: start; }
+.img-view img { border: 1px solid var(--line); border-radius: 10px; max-width: 100%; }
+.empty-state { max-width: 520px; margin: 12vh auto 0; padding: 0 24px; display: flex; flex-direction: column; gap: 14px; }
+.empty-state h2 { font-size: 20px; margin: 0; text-wrap: balance; }
+.empty-state p { margin: 0; color: var(--muted); }
+.empty-state .watch { display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12.5px; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; align-self: flex-start; }
+.empty-state .watch .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: pulse 1.4s ease-in-out infinite; }
+.empty-state ol { margin: 0; padding-left: 20px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+.side-note { margin-top: auto; padding: 10px 8px 0; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.side-note code { font-family: var(--mono); font-size: 11.5px; }
+
+/* document */
+.doc-pane { grid-area: doc; overflow: auto; position: relative; }
+.doc-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 24px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
+.doc-head[hidden] { display: none; }
+.doc-path { font-family: var(--mono); font-size: 13px; }
+.btn { border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 5px 11px; font-size: 13px; }
+.btn:hover { border-color: var(--muted); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 500; }
+.btn.primary:disabled { opacity: .45; cursor: default; }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+.btn.ghost:hover { color: var(--fg); background: var(--panel-2); }
+.hint { font-size: 12.5px; color: var(--muted); }
+
+.doc.flash > [data-lines].changed { animation: changed 2.2s ease-out; }
+@keyframes changed { 0% { background: var(--accent-soft); } 100% { background: transparent; } }
+
+
+/* html artifact frame */
+.html-frame { margin: 28px 24px 80px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); }
+.html-chrome { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.html-chrome i { width: 9px; height: 9px; border-radius: 50%; background: var(--line); display: inline-block; }
+.html-chrome span { margin-left: 8px; }
+
+/* threads */
+.threads { grid-area: threads; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; display: flex; flex-direction: column; }
+.threads-head { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 12px 16px 10px; border-bottom: 1px solid var(--line); display: flex; align-items: baseline; gap: 8px; }
+.threads-head h2 { font-size: 14px; margin: 0; font-weight: 600; }
+.threads-body { padding: 12px 12px 24px; display: flex; flex-direction: column; gap: 12px; }
+.group-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 4px 4px 0; display: flex; align-items: center; gap: 8px; }
+.batch { border: 1px dashed var(--accent); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; background: var(--accent-soft); }
+.batch-foot { display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
+.card { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; }
+.card.focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.card.orphan { background: var(--panel-2); }
+.card-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cid { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.chip { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 999px; background: var(--panel-2); color: var(--muted); }
+.chip.k-delete { background: var(--del-soft); color: var(--del); }
+.chip.k-replace { background: var(--rep-soft); color: var(--rep); }
+.chip.k-global { background: var(--info-soft); color: var(--info); }
+.status { margin-left: auto; font-size: 11.5px; font-weight: 500; display: inline-flex; align-items: center; gap: 5px; }
+.status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.s-draft { color: var(--muted); }
+.s-sent { color: var(--info); }
+.s-waiting { color: var(--warn); }
+.s-waiting::before { animation: pulse 1s infinite; }
+.s-delivered { color: var(--info); }
+.s-answered { color: var(--accent); }
+.s-changed { color: var(--ok); }
+.s-declined { color: var(--del); }
+.loc { font-family: var(--mono); font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.quote { margin: 0; padding: 2px 0 2px 9px; border-left: 2px solid var(--mark-line); font-family: var(--read); font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; }
+.quote.k-delete { border-left-color: var(--del); text-decoration: line-through; }
+.quote.k-replace { border-left-color: var(--rep); }
+.quote .arrow { text-decoration: none; display: block; color: var(--fg); }
+.orphan .quote { text-decoration: line-through; opacity: .7; }
+.msg { display: flex; flex-direction: column; gap: 1px; font-size: 13.5px; overflow-wrap: anywhere; }
+.msg .who { font-size: 11px; font-weight: 600; color: var(--muted); }
+.msg.agent .who { color: var(--accent); }
+.msg.agent { padding-left: 9px; border-left: 2px solid var(--accent-soft); }
+.reply-row { display: flex; gap: 6px; }
+.reply-row input { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 5px 8px; font-size: 13px; }
+.x { margin-left: auto; border: 0; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; padding: 0 4px; }
+.live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.live .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.live.off .dot { background: var(--muted); }
+.send-error { margin: 0; font-size: 12.5px; color: var(--del); }
+.doc-pane.commenting #docRoot { cursor: text; }
+.doc-pane.commenting .doc [data-lines]:hover:not(:has([data-lines]:hover)) { background: color-mix(in srgb, var(--mark) 22%, transparent); border-radius: 3px; }
+mark.hl { color: inherit; background: var(--mark); border-bottom: 2px solid var(--mark-line); border-radius: 2px; cursor: pointer; padding: 0 1px; }
+mark.hl.k-delete { background: var(--del-soft); border-bottom-color: var(--del); text-decoration: line-through; text-decoration-color: var(--del); }
+mark.hl.k-replace { background: var(--rep-soft); border-bottom-color: var(--rep); }
+mark.hl.is-draft { background: transparent; border-bottom-style: dashed; }
+mark.hl.is-done { background: transparent; border-bottom-width: 1px; }
+mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
+@keyframes pulseMark { 0%, 40% { box-shadow: 0 0 0 4px var(--mark-line); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.selbar { position: fixed; z-index: 20; display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--fg); box-shadow: var(--shadow); transform: translate(-50%, -100%); }
+.selbar[hidden], .composer[hidden], .toast[hidden] { display: none; }
+.selbar button { border: 0; background: transparent; color: var(--bg); font-size: 12.5px; font-weight: 500; padding: 5px 10px; border-radius: 6px; }
+.selbar button:hover { background: rgba(127, 127, 127, .3); }
+.composer { position: fixed; z-index: 21; width: min(360px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.composer h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.composer textarea { width: 100%; min-height: 76px; resize: vertical; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 7px 9px; font-size: 13.5px; }
+.composer .row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+.composer .row .hint { margin-right: auto; }
+.toast { position: fixed; z-index: 30; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 9px; font-size: 13px; box-shadow: var(--shadow); max-width: calc(100vw - 32px); }
+.empty { font-size: 13px; color: var(--muted); padding: 14px 6px; }
+
+/* workflow: the run's steps in the order the engine runs them */
+.workflow-pane { grid-column: 1 / -1; grid-row: 2; overflow: auto; padding: 16px 24px; }
+.app[data-view="workflow"] .files { display: none; }
+.app[data-view="workflow"] .doc-pane { display: none; }
+.app[data-view="workflow"] .threads { display: none; }
+
+/* terminal: the run's tmux session, attached over /api/runs/RUN_ID/terminal */
+.app[data-view="terminal"] :is(.files, .doc-pane, .threads) { display: none; }
+.terminal-pane { grid-column: 1 / -1; grid-row: 2; display: flex; flex-direction: column; min-height: 0; background: #0b0d10; }
+.terminal-pane[hidden], .tab[hidden] { display: none; }
+.term-state { display: flex; align-items: center; gap: 10px; padding: 8px 16px; font-size: 13px; color: var(--muted); background: var(--panel); border-bottom: 1px solid var(--line); }
+.term-state[hidden] { display: none; }
+/* content-box: the fit addon sizes the terminal from this box's height and width, so they must exclude the padding. */
+.term-host { flex: 1; min-height: 0; padding: 6px 8px; box-sizing: content-box; }
+.run-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px 16px; padding: 4px 6px 14px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
+.run-summary .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.run-summary .v { font-family: var(--mono); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-summary a { color: var(--accent); }
+.steps { list-style: none; margin: 0; padding: 0; }
+.step { display: grid; grid-template-columns: 22px minmax(0, 1.2fr) minmax(0, .6fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px; align-items: center; padding: 8px 6px; border-bottom: 1px solid var(--line); font-size: 13px; cursor: pointer; }
+.step:hover { background: var(--panel-2); }
+.step-name { border: 0; background: none; padding: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step.running .step-name, .step.open .step-name { font-weight: 600; }
+.step .meta { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step.pending { color: var(--muted); }
+.step.open { background: var(--accent-soft); border-radius: 6px 6px 0 0; border-bottom: 0; }
+.glyph { font-family: var(--mono); text-align: center; }
+.glyph.completed { color: var(--ok); }
+.glyph.failed { color: var(--del); }
+.glyph.running { color: var(--info); animation: pulse 1.4s ease-in-out infinite; }
+.glyph.skipped, .glyph.pending, .glyph.cancelled, .glyph.interrupted { color: var(--muted); }
+.file-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.file-chip { font-family: var(--mono); font-size: 11.5px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); padding: 1px 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-chip:hover { border-color: var(--accent); color: var(--accent); }
+.step-detail { background: var(--accent-soft); border-radius: 0 0 6px 6px; padding: 4px 34px 12px; margin-bottom: 6px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.step-detail .reason.failed, .step-detail .reason.cancelled { color: var(--del); }
+.step-detail .reason.skipped { color: var(--muted); }
+.step-detail pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 0; font: 12px/1.5 var(--mono); overflow-x: auto; white-space: pre-wrap; max-height: 360px; }
+.step-detail .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+
+/* sessions: the agent sessions of the run, read from /api/runs/RUN_ID/sessions. Every class is
+   prefixed ses- because the artifact view already owns .status, .stage and .divider. */
+.app[data-view="sessions"] :is(.files, .doc-pane, .threads) { display: none; }
+.sessions-pane { grid-column: 1 / -1; grid-row: 2; overflow: auto; }
+.sessions-pane[hidden] { display: none; }
+.ses-page { max-width: 1280px; margin: 0 auto; padding: 0 24px 80px; display: grid; grid-template-columns: 244px minmax(0, 1fr); gap: 28px; }
+.ses-label { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); }
+.ses-mono { font-family: var(--mono); }
+.ses-rail { position: sticky; top: 0; align-self: start; padding: 20px 2px 20px 0; max-height: calc(100vh - 52px); overflow-y: auto; }
+.ses-agent { width: 100%; display: block; text-align: left; margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.ses-agent:hover { border-color: var(--muted); }
+.ses-agent[aria-current="true"] { border-color: var(--fg); box-shadow: inset 3px 0 0 var(--lane); }
+.ses-agent .ses-name { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; font-weight: 600; line-height: 1.35; }
+.ses-agent .ses-sw { width: 10px; height: 10px; border-radius: 2px; background: var(--lane); margin-top: 3px; flex: none; }
+.ses-agent .ses-kind { display: block; font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--muted); }
+.ses-agent .ses-nums { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.ses-agent .ses-fresh { display: block; font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+.ses-subs { margin: -2px 0 12px 12px; padding-left: 10px; border-left: 1px solid var(--line); }
+.ses-subs .ses-label { margin: 0 0 6px; font-size: 9.5px; }
+.ses-agent.ses-sub { padding: 7px 10px; margin-bottom: 6px; }
+.ses-agent.ses-sub .ses-name { font-size: 12px; font-weight: 500; }
+.ses-rail-note { margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 11.5px; color: var(--muted); }
+.ses-tgl { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; font-size: 12.5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.ses-tgl input { accent-color: var(--accent); margin: 0; }
+.ses-content { min-width: 0; }
+.ses-head { position: sticky; top: 0; z-index: 3; background: var(--bg); padding-top: 18px; }
+.ses-crumb { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.ses-crumb span { color: var(--line); padding: 0 6px; }
+.ses-h1 { margin: 2px 0 0; font-size: 21px; font-weight: 600; line-height: 1.25; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ses-status { font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px; background: var(--panel-2); color: var(--muted); }
+.ses-status.live { background: var(--ok-soft); color: var(--ok); }
+.ses-status.ses-sub { background: color-mix(in srgb, var(--lane) 14%, transparent); color: var(--lane); }
+.ses-facts { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 26px; margin: 14px 0 0; padding: 12px 0 14px; border-top: 1px solid var(--line); border-bottom: 2px solid var(--fg); }
+.ses-fact { display: grid; gap: 2px; }
+.ses-fact dd { margin: 0; font-family: var(--mono); font-size: 14px; font-variant-numeric: tabular-nums; }
+.ses-fact dd small { font-size: 11.5px; color: var(--muted); }
+.ses-fact dd .ses-bad { color: var(--del); }
+.ses-fact.ses-money dd { font-weight: 600; }
+.ses-usage-toggle { margin-left: auto; white-space: nowrap; border: 0; background: none; padding: 0; font-size: 12px; color: var(--accent); }
+.ses-usage { margin: 0; padding: 10px 0 12px; border-bottom: 1px solid var(--line); display: none; gap: 8px 48px; flex-wrap: wrap; }
+.ses-usage.open { display: flex; }
+.ses-usage table { border-collapse: collapse; font-family: var(--mono); font-size: 12px; align-self: start; }
+.ses-usage th { text-align: left; font: 600 10.5px/1 var(--ui); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); padding: 4px 22px 6px 0; }
+.ses-usage td { padding: 3px 22px 3px 0; font-variant-numeric: tabular-nums; }
+.ses-usage .ses-r { text-align: right; }
+.ses-usage p { flex-basis: 100%; margin: 0; font-size: 11.5px; color: var(--muted); }
+.ses-stabs { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.ses-stab { border: 0; background: none; padding: 9px 12px; font-size: 13px; font-weight: 500; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.ses-stab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+.ses-stab .ses-n { font-family: var(--mono); font-size: 11px; margin-left: 4px; color: var(--muted); }
+.ses-stab.ses-bad .ses-n { color: var(--del); }
+.ses-search { margin-left: 12px; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 4px 10px; font: inherit; font-size: 12.5px; color: var(--fg); width: 220px; }
+.ses-stream { display: grid; grid-template-columns: minmax(0, 1fr); }
+.ses-rec { min-width: 0; padding: 12px 0 12px 14px; border-left: 3px solid var(--lane); }
+.ses-rec + .ses-rec { border-top: 1px solid var(--line); }
+.ses-rec.ses-compact { padding-top: 4px; padding-bottom: 4px; }
+.ses-rec.ses-compact + .ses-rec.ses-compact { border-top: 0; }
+.ses-rec.ses-compact .ses-tool { margin-top: 0; }
+.ses-rec.ses-marker { padding-top: 6px; padding-bottom: 6px; }
+.ses-actor { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.ses-actor b { font-size: 12px; font-weight: 600; }
+.ses-actor b.ses-person { color: var(--info); }
+.ses-actor b.ses-agentname { color: var(--lane); }
+.ses-actor .ses-m { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.ses-actor .ses-t { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.ses-body { margin-top: 4px; max-width: 100ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ses-body code { font-family: var(--mono); background: var(--code-bg); padding: 0 4px; border-radius: 3px; font-size: 12.5px; }
+.ses-body pre { font-family: var(--mono); background: var(--code-bg); padding: 8px 10px; border-radius: 4px; overflow: auto; white-space: pre; font-size: 12.5px; margin: 6px 0; }
+.ses-cmdbox { margin-top: 6px; max-width: 100ch; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; padding: 8px 10px; font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.ses-tool { margin-top: 6px; max-width: 104ch; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; overflow: hidden; }
+.ses-tool.failure { border-color: color-mix(in srgb, var(--del) 50%, var(--line)); }
+.ses-tool > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 10px; }
+.ses-tool > summary::-webkit-details-marker { display: none; }
+.ses-tool > summary:hover { background: var(--panel-2); }
+.ses-tool > summary::before { content: "▸"; font-family: var(--mono); color: var(--muted); font-size: 11px; }
+.ses-tool[open] > summary::before { content: "▾"; }
+.ses-tname { font-family: var(--mono); font-size: 12px; font-weight: 600; flex: none; }
+.ses-tsum { flex: 1; min-width: 0; font-family: var(--mono); font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ses-dur { font-family: var(--mono); font-size: 11px; color: var(--muted); flex: none; }
+.ses-st { flex: none; font-size: 10.5px; font-weight: 600; padding: 0 7px; border-radius: 999px; color: var(--muted); background: var(--panel-2); }
+.ses-st.success { color: var(--ok); background: var(--ok-soft); }
+.ses-st.failure { color: var(--del); background: var(--del-soft); }
+.ses-st.pending { color: var(--warn); background: var(--warn-soft); }
+.ses-tool .ses-part { border-top: 1px solid var(--line); padding: 8px 10px; }
+.ses-tool pre { margin: 4px 0 0; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow: auto; }
+.ses-open-sub { margin: 8px 10px; border: 1px solid var(--lane); color: var(--lane); background: none; border-radius: 4px; padding: 3px 10px; font-size: 12px; }
+.ses-sysline { font-size: 12px; color: var(--muted); }
+.ses-divider { display: flex; align-items: center; gap: 10px; color: var(--warn); font-size: 12px; font-weight: 600; padding: 10px 0; }
+.ses-divider::before, .ses-divider::after { content: ""; flex: 1; border-top: 1px dashed currentColor; }
+.ses-empty { color: var(--muted); padding: 30px 0; text-align: center; }
+.ses-more { margin: 14px auto 0; display: block; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 14px; color: var(--muted); }
+.ses-fold > summary { display: inline-flex; max-width: 100%; list-style: none; cursor: pointer; gap: 8px; align-items: center; border: 1px dashed var(--line); border-radius: 999px; padding: 2px 12px; font-size: 12.5px; color: var(--muted); }
+.ses-fold > summary::-webkit-details-marker { display: none; }
+/* the label wraps between words before the excerpt beside it gives way; the time keeps its width */
+.ses-fold > summary b { font-weight: 600; color: var(--fg); flex: 0 1 auto; }
+.ses-fold > summary .ses-mono { flex-shrink: 0; white-space: nowrap; }
+.ses-fold > summary i { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ses-fold pre { margin: 8px 0 0; max-width: 104ch; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; background: var(--code-bg); padding: 8px 10px; border-radius: 4px; }
+.ses-annex { margin-top: 6px; max-width: 104ch; border: 1px solid var(--line); border-top: 2px solid var(--lane); border-radius: 4px; background: var(--panel); }
+.ses-annex-head { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; background: color-mix(in srgb, var(--lane) 6%, transparent); border-bottom: 1px solid var(--line); }
+.ses-ini { width: 24px; height: 24px; flex: none; display: grid; place-items: center; border: 1px solid var(--lane); color: var(--lane); border-radius: 999px; font: 700 10px var(--mono); }
+.ses-aname { margin: 0; font-size: 13px; font-weight: 600; }
+.ses-adesc { margin: 1px 0 0; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.ses-anums { margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 2px 12px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.ses-annex-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; }
+.ses-abtn { border: 1px solid var(--line); background: var(--panel-2); border-radius: 4px; padding: 5px 12px; font-size: 12px; font-weight: 600; color: var(--lane); }
+.ses-abtn:hover { border-color: var(--lane); }
+.ses-alink { border: 0; background: none; font-size: 12px; color: var(--muted); padding: 0; }
+.ses-alink:hover { color: var(--lane); text-decoration: underline; }
+.ses-annex .ses-task { padding: 8px 12px 0; }
+.ses-stage { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 0; }
+.ses-stage .ses-tag { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em; color: var(--accent); }
+.ses-stage b { font-family: var(--mono); font-size: 13px; }
+.ses-stage .ses-how { font-size: 12px; color: var(--muted); }
+.ses-stage-done { font-size: 12px; color: var(--ok); font-family: var(--mono); }
+.ses-stage-model { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+.ses-calls { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
+.ses-calls th { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.ses-calls td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+.ses-calls td.ses-sum { font-family: var(--mono); font-size: 11.5px; color: var(--muted); max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.ses-calls tr[data-jump] { cursor: pointer; }
+.ses-calls tr[data-jump]:hover td { background: var(--panel); }
+
+
+
+@media (max-width: 1100px) {
+  .app { grid-template-columns: 190px minmax(0, 1fr) 320px; }
+}
+@media (max-width: 860px) {
+  .app { display: flex; flex-direction: column; height: auto; }
+  .workflow-pane { padding: 12px 16px; }
+  .terminal-pane { height: 75vh; }
+  .sessions-pane { height: auto; }
+  .ses-page { grid-template-columns: 1fr; gap: 0; padding: 0 16px 60px; }
+  .ses-rail { position: static; display: flex; gap: 8px; overflow-x: auto; padding: 14px 0 0; max-height: none; }
+  .ses-rail > .ses-label, .ses-rail-note { display: none; }
+  #sesAgents { display: flex; gap: 8px; margin: 0 !important; }
+  .ses-agent { min-width: 200px; margin: 0; }
+  .ses-head { position: static; }
+  .ses-search { width: 100%; margin: 6px 0; }
+  .ses-stabs { flex-wrap: wrap; }
+  .step { grid-template-columns: 18px minmax(0, 1fr) minmax(0, .6fr); }
+  .step > :nth-child(n+4) { display: none; }
+  .files { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 16px; }
+  .file-list { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+  .file-btn { width: auto; border: 1px solid var(--line); }
+  .side-note, .outline { display: none; }
+  .doc-head { padding: 10px 16px; position: static; }
+  .mode-btn, .file-btn, #sendBtn, .composer .btn { min-height: 44px; }
+  .doc { padding: 20px 16px 32px; }
+  .html-frame { margin: 20px 16px 32px; }
+  .threads { border-left: 0; border-top: 1px solid var(--line); }
+  .threads-head { position: static; }
+  .composer { left: 16px !important; right: 16px; top: auto !important; bottom: 16px; width: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .empty-state .watch .dot, .glyph.running { animation: none; }
+}
+</style>
+
+<div class="app">
+  <header class="bar">
+    <a class="brand" href="/" title="All runs"><span class="brand-mark" aria-hidden="true"></span>bendit-flow view</a>
+    <div class="run">run <b id="runName"></b> · <span id="runId"></span></div>
+    <nav class="tabs" aria-label="Run views">
+      <button class="tab" type="button" id="tabArtifacts" aria-current="page">Artifacts</button>
+      <button class="tab" type="button" id="tabWorkflow">Workflow <small id="stepCount"></small></button>
+      <button class="tab" type="button" id="tabSessions" title="Read the agent sessions of this run">Sessions</button>
+      <button class="tab" type="button" id="tabTerminal" title="Open the agent's terminal" hidden>Terminal</button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="run-actions">
+      <button class="btn" type="button" id="resumeBtn" title="Start a new agent session where the run stopped" hidden>Resume</button>
+      <button class="btn primary" type="button" id="retryBtn" title="Run the failed step again in a new agent session" hidden>Retry</button>
+      <span class="pill" id="agentPill" data-state="starting" role="status" hidden><span class="dot"></span><span id="pillText">Agent starting</span></span>
+    </div>
+    <div class="relaunch-error" id="relaunchError" role="alert" hidden>
+      <pre id="relaunchErrorText"></pre>
+      <button class="btn" type="button" id="answeredBtn" hidden>Retry as answered</button>
+      <button class="btn ghost" type="button" id="relaunchDismiss" aria-label="Dismiss">×</button>
+    </div>
+  </header>
+
+  <nav class="files" aria-label="Artifacts">
+    <div class="side-label" id="sideLabel">artifacts/</div>
+    <ul class="file-list" id="fileList"></ul>
+    <section class="outline" id="outline" aria-label="On this page" hidden>
+      <div class="side-label">On this page</div>
+      <ul class="outline-list" id="outlineList"></ul>
+    </section>
+    <p class="side-note">Every file under the run's <code>artifacts/</code>. New files and edits appear on their own.</p>
+  </nav>
+
+  <main class="doc-pane" id="docPane">
+    <div class="doc-head" id="docHead" hidden>
+      <span class="doc-path" id="docPath"></span>
+      <span class="badge" id="docBadge"></span>
+      <span class="live" id="live" title="Edits and replies stream in from the server"><span class="dot"></span>Live</span>
+      <span class="spacer"></span>
+      <button class="btn mode-btn" type="button" id="modeBtn" aria-pressed="false"><span class="knob" aria-hidden="true"></span>Comment mode <kbd>C</kbd></button>
+      <button class="btn" type="button" id="globalBtn" hidden>Comment on whole file</button>
+      <button class="btn" type="button" id="editBtn" title="Open this file in your editor">Open in editor</button>
+      <button class="btn primary" type="button" id="approveBtn" title="Tell the agent this page is approved" hidden>Approve</button>
+    </div>
+    <div id="docHost"></div>
+  </main>
+
+  <main class="workflow-pane" id="workflowPane" hidden>
+    <div class="run-summary" id="runSummary"></div>
+    <ol class="steps" id="stepList"></ol>
+  </main>
+
+  <main class="terminal-pane" id="terminalPane" hidden>
+    <div class="term-state" id="termState" role="status" hidden>
+      <span id="termStateText"></span>
+      <button class="btn" type="button" id="reattachBtn" hidden>Reattach</button>
+    </div>
+    <div class="term-host" id="termHost"></div>
+  </main>
+
+  <main class="sessions-pane" id="sessionsPane" hidden>
+    <div class="ses-page">
+      <aside class="ses-rail" aria-label="Sessions in this run">
+        <div class="ses-label" id="sesRailLabel"></div>
+        <div id="sesAgents" style="margin-top:8px"></div>
+        <p class="ses-rail-note" id="sesRailNote"></p>
+      </aside>
+      <section class="ses-content">
+        <div class="ses-head" id="sesHead"></div>
+        <div id="sesPanel"></div>
+      </section>
+    </div>
+  </main>
+
+  <aside class="threads" aria-label="Comments">
+    <div class="threads-head"><h2>Comments</h2><span class="hint" id="threadCount"></span></div>
+    <div class="threads-body" id="threads"></div>
+  </aside>
+</div>
+
+<div class="selbar" id="selbar" hidden>
+  <button type="button" data-kind="comment">Comment</button>
+  <button type="button" data-kind="delete">Delete</button>
+  <button type="button" data-kind="replace">Replace</button>
+</div>
+
+<form class="composer" id="composer" hidden>
+  <h3 id="composerTitle">Comment</h3>
+  <blockquote class="quote" id="composerQuote"></blockquote>
+  <label class="hint" for="composerText" id="composerLabel">Your comment</label>
+  <textarea id="composerText"></textarea>
+  <div class="row">
+    <span class="hint">⌘↵ to send</span>
+    <button class="btn ghost" type="button" id="composerCancel">Cancel</button>
+    <button class="btn" type="submit" id="batchBtn">Add to batch</button>
+    <button class="btn primary" type="submit" id="sendNowBtn">Send</button>
+  </div>
+</form>
+
+<div class="toast" id="toast" hidden></div>
+
+<script type="module">
+import { findQuote, quoteContext } from "/assets/anchor.js";
+import { checkSignedIn, fetchSignedIn, formatDuration, RUN_STATUS_WORDS } from "/assets/shared.js";
+
+const runId = location.pathname.split("/")[2] ?? "";
+const $ = (selector) => document.querySelector(selector);
+const el = (tag, className, text) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const short = (text, n) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
+
+const MODE_KEY = "bendit-flow-viewer:comment-mode";
+const readMode = () => {
+  try { return localStorage.getItem(MODE_KEY) === "on"; } catch { return false; }
+};
+const writeMode = (on) => {
+  try { localStorage.setItem(MODE_KEY, on ? "on" : "off"); } catch {}
+};
+
+let runName = null;
+let files = [];
+let filesJson = "";
+let current = null;
+let currentReply = null;
+let comments = [];
+let delivery = null;
+let drafts = [];
+let nextDraft = 1;
+let commentMode = readMode();
+let focusId = null;
+let sendError = "";
+let blockKeys = new Set();
+// true when the run's interaction policy is off: no one reviews, so the page takes no comments
+let readOnly = false;
+
+const base = (path) => path.split("/").pop();
+const rel = (path) => path.replace(/^artifacts\//, "");
+const canComment = (type) => !readOnly && (type === "md" || type === "html");
+const currentFile = () => files.find((f) => f.path === current);
+const forFile = (path) => [...comments, ...drafts].filter((c) => c.file === path);
+
+/* ---------- file tree ---------- */
+
+function fileButton(file, folder = "") {
+  const li = el("li");
+  const btn = el("button", "file-btn");
+  btn.type = "button";
+  btn.setAttribute("aria-current", String(file.path === current));
+  if (!canComment(file.type)) btn.classList.add("view-only");
+  const name = el("span", "name");
+  const dir = rel(file.path).slice(folder.length).split("/").slice(0, -1).join("/");
+  if (dir !== "") name.append(el("span", "dir", `${dir}/`));
+  name.append(base(file.path));
+  btn.append(name);
+  if (!canComment(file.type)) btn.append(el("span", "ftype", file.path.split(".").pop()));
+  const count = forFile(file.path).length;
+  if (count) btn.append(el("span", "count", String(count)));
+  btn.addEventListener("click", () => select(file.path));
+  li.append(btn);
+  return li;
+}
+
+function renderFiles() {
+  const list = $("#fileList");
+  list.replaceChildren();
+  if (files.length === 0) {
+    list.append(el("li", "side-empty", "No files yet."));
+    return;
+  }
+  // The server sends files in stage order, with the ones no stage delivered last.
+  const stages = [...new Set(files.flatMap((f) => (f.stage === null ? [] : [f.stage])))];
+  for (const stage of stages) list.append(nested("stage", stage, treeItems(files.filter((f) => f.stage === stage))));
+  const rest = files.filter((f) => f.stage === null);
+  if (stages.length > 0 && rest.length > 0) list.append(el("li", "divider"));
+  list.append(...treeItems(rest));
+}
+
+function nested(kind, label, items) {
+  const li = el("li", "nested");
+  li.append(el("div", kind, label));
+  const sub = el("ul", "file-list");
+  sub.append(...items);
+  li.append(sub);
+  return li;
+}
+
+// Files at the top of the tree come first, then one folder per first path segment.
+function treeItems(list) {
+  const items = list.filter((f) => !rel(f.path).includes("/")).map((f) => fileButton(f));
+  const folders = [...new Set(list.map((f) => rel(f.path)).filter((p) => p.includes("/")).map((p) => p.split("/")[0]))];
+  for (const folder of folders) {
+    const inside = list.filter((f) => rel(f.path).startsWith(`${folder}/`));
+    items.push(nested("folder", `${folder}/`, inside.map((f) => fileButton(f, `${folder}/`))));
+  }
+  return items;
+}
+
+function renderHead() {
+  const file = currentFile();
+  $("#docHead").hidden = !file;
+  if (!file) return;
+  $("#docPath").textContent = file.path;
+  const badge = $("#docBadge");
+  if (file.autoApproved) {
+    badge.className = "badge final";
+    badge.textContent = "Auto-approved";
+  } else if (!canComment(file.type)) {
+    badge.className = "badge readonly";
+    badge.textContent = "View only";
+  } else if (file.awaitingApproval) {
+    badge.className = "badge final";
+    badge.textContent = "Waiting for your approval";
+  } else if (file.draft) {
+    badge.className = "badge draft";
+    badge.textContent = "Draft · the agent is writing it";
+  } else {
+    badge.className = "badge final";
+    badge.textContent = "Final";
+  }
+  const ok = canComment(file.type);
+  const modeBtn = $("#modeBtn");
+  modeBtn.disabled = !ok;
+  modeBtn.hidden = readOnly;
+  modeBtn.title = ok ? "Turn on to select text and comment" : "Comments work on Markdown and HTML files";
+  modeBtn.setAttribute("aria-pressed", String(commentMode && ok));
+  $("#globalBtn").hidden = !(commentMode && ok);
+  $("#docPane").classList.toggle("commenting", commentMode && ok);
+  $("#approveBtn").hidden = readOnly || !file.awaitingApproval;
+}
+
+function emptyState(starting) {
+  const box = el("div", "empty-state");
+  const watch = el("div", "watch");
+  watch.append(el("span", "dot"));
+  if (starting) {
+    box.append(
+      el("h2", "", "The run is starting"),
+      el("p", "", "bendit-flow run opened this page right away. The agent is reading the task and will name the run in a moment; its files appear here after that."),
+    );
+    watch.append("waiting for orchestrate init");
+    box.append(watch);
+    return box;
+  }
+  box.append(
+    el("h2", "", "No artifacts in this run yet"),
+    el("p", "", "Files show up here as soon as the agent writes them."),
+  );
+  watch.append(`watching .bendit-flow/${runName}/artifacts/`);
+  box.append(watch);
+  const steps = el("ol");
+  for (const text of [
+    "The design stage writes design.md here first.",
+    "Open it and read it, even while it is still a draft.",
+    "Turn on Comment mode to select text and comment on it.",
+  ]) steps.append(el("li", "", text));
+  box.append(steps);
+  return box;
+}
+
+/* ---------- document ---------- */
+
+function withLineLabels(article) {
+  for (const table of article.querySelectorAll(":scope > table")) {
+    const wrap = el("div", "table-wrap");
+    wrap.dataset.lines = table.dataset.lines;
+    table.replaceWith(wrap);
+    wrap.append(table);
+  }
+}
+
+let mermaidLoading = null;
+function loadMermaid() {
+  mermaidLoading ??= new Promise((resolve) => {
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js";
+    script.onload = () => resolve(window.mermaid);
+    script.onerror = () => resolve(null);
+    document.head.append(script);
+  });
+  return mermaidLoading;
+}
+
+async function drawMermaid(root) {
+  const blocks = root.querySelectorAll("pre.mermaid");
+  if (blocks.length === 0) return;
+  const mermaid = await loadMermaid();
+  if (!mermaid) return;
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "default" });
+  await mermaid.run({ nodes: blocks }).catch(() => {});
+}
+
+const MARK_CSS = "mark.hl{color:inherit;background:#fde7a4;border-bottom:2px solid #c99400;border-radius:2px;cursor:pointer;padding:0 1px}mark.hl.k-delete{background:#fbe2df;border-bottom-color:#b2362d;text-decoration:line-through}mark.hl.k-replace{background:#ebe5fa;border-bottom-color:#6449b0}mark.hl.is-draft{background:transparent;border-bottom-style:dashed}mark.hl.is-done{background:transparent;border-bottom-width:1px}mark.hl.pulse{animation:pulseMark 1.2s ease-out}@keyframes pulseMark{0%,40%{box-shadow:0 0 0 4px #c99400}100%{box-shadow:0 0 0 0 transparent}}";
+
+function iframeLoaded(iframe) {
+  const doc = iframe.contentDocument;
+  if (!doc) return;
+  const style = doc.createElement("style");
+  style.textContent = MARK_CSS;
+  doc.head.append(style);
+  doc.addEventListener("selectionchange", scheduleSelection);
+  doc.addEventListener("click", onMarkClick);
+  refresh();
+}
+
+/* ---------- sections and code tools ---------- */
+
+// Every control added inside the article takes its label from CSS, so the page's text, which
+// comments are anchored to, stays exactly the rendered markdown.
+const FOLD_OVER = 40;
+const FOLD_KEEP = 30;
+
+const slug = (text) => text.toLowerCase().trim().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-");
+
+// A # inside a file's name travels as %23, so the address is split on its first raw # before
+// either part is decoded.
+const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
+const parseHash = () => {
+  const [path = "", section = ""] = location.hash.slice(1).split(/#(.*)/s);
+  return { path: decodeURIComponent(path), section: decodeURIComponent(section) };
+};
+
+function goToSection(name) {
+  const target = docRoot()?.querySelector(`[data-anchor="${CSS.escape(name)}"]`);
+  if (!target || !current) return;
+  history.replaceState(null, "", `#${encodePath(current)}#${encodeURIComponent(name)}`);
+  const pane = $("#docPane");
+  const top = Math.max(pane.getBoundingClientRect().top, $("#docHead").getBoundingClientRect().bottom);
+  pane.scrollTop += target.getBoundingClientRect().top - top - 8;
+}
+
+function sectionLink(path, name) {
+  const link = el("a", "anchor");
+  link.href = `#${encodePath(path)}#${encodeURIComponent(name)}`;
+  link.setAttribute("aria-label", "Link to this section");
+  link.addEventListener("click", (event) => {
+    event.preventDefault();
+    goToSection(name);
+    navigator.clipboard?.writeText(link.href).then(() => toast("Link copied"), () => {});
+  });
+  return link;
+}
+
+function addSectionLinks(article, path) {
+  const seen = new Map();
+  for (const heading of article.querySelectorAll("h1, h2, h3, h4")) {
+    const name = slug(heading.textContent) || "section";
+    const n = (seen.get(name) ?? 0) + 1;
+    seen.set(name, n);
+    heading.dataset.anchor = n === 1 ? name : `${name}-${n}`;
+    heading.append(sectionLink(path, heading.dataset.anchor));
+  }
+}
+
+function copyButton(pre) {
+  const btn = el("button", "copy-btn");
+  btn.type = "button";
+  btn.setAttribute("aria-label", "Copy code");
+  btn.addEventListener("click", async () => {
+    const text = pre.querySelector("code")?.textContent ?? "";
+    const copied = await navigator.clipboard.writeText(text).then(() => true, () => false);
+    btn.dataset.state = copied ? "copied" : "failed";
+    setTimeout(() => btn.removeAttribute("data-state"), 1500);
+  });
+  return btn;
+}
+
+function foldButton(pre, lines) {
+  pre.classList.add("folded");
+  const btn = el("button", "fold-btn");
+  btn.type = "button";
+  btn.dataset.more = String(lines - FOLD_KEEP);
+  btn.setAttribute("aria-expanded", "false");
+  btn.setAttribute("aria-label", "Show all lines");
+  btn.addEventListener("click", () => {
+    const folded = pre.classList.toggle("folded");
+    btn.setAttribute("aria-expanded", String(!folded));
+    btn.setAttribute("aria-label", folded ? "Show all lines" : "Show fewer lines");
+  });
+  return btn;
+}
+
+async function openInEditor(path, line) {
+  const res = await fetchSignedIn(`/runs/${runId}/open`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(line ? { path, line } : { path }),
+  });
+  toast(res.ok ? `Opened ${base(path)} in your editor` : await res.text());
+}
+
+function openButton(pre) {
+  const btn = el("button", "open-btn");
+  btn.type = "button";
+  btn.setAttribute("aria-label", `Open ${pre.dataset.file} in your editor`);
+  const line = Number(pre.querySelector(".hunk[data-from]")?.dataset.from) || null;
+  btn.addEventListener("click", () => openInEditor(pre.dataset.file, line));
+  return btn;
+}
+
+const EXPAND_STEP = 10;
+
+function hunkLimits(pre, hunk) {
+  const hunks = [...pre.querySelectorAll(".hunk[data-from]")];
+  const at = hunks.indexOf(hunk);
+  return {
+    floor: at > 0 ? Number(hunks[at - 1].dataset.to) + 1 : 1,
+    ceiling: at < hunks.length - 1 ? Number(hunks[at + 1].dataset.from) - 1 : Number(pre.dataset.total),
+  };
+}
+
+function updateExpanders(pre) {
+  for (const hunk of pre.querySelectorAll(".hunk[data-from]")) {
+    const { floor, ceiling } = hunkLimits(pre, hunk);
+    const above = Number(hunk.dataset.from) - floor;
+    const below = ceiling - Number(hunk.dataset.to);
+    const [up, down] = [...hunk.querySelectorAll(":scope > .expand-btn")];
+    up.hidden = above <= 0;
+    up.dataset.count = String(Math.min(EXPAND_STEP, above));
+    down.hidden = below <= 0;
+    down.dataset.count = String(Math.min(EXPAND_STEP, below));
+  }
+}
+
+async function expandHunk(pre, hunk, dir) {
+  const { floor, ceiling } = hunkLimits(pre, hunk);
+  const [from, to] = [Number(hunk.dataset.from), Number(hunk.dataset.to)];
+  const [first, last] = dir === "up"
+    ? [Math.max(floor, from - EXPAND_STEP), from - 1]
+    : [to + 1, Math.min(ceiling, to + EXPAND_STEP)];
+  if (first > last) return;
+  const res = await fetchSignedIn(`/runs/${runId}/source?path=${encodeURIComponent(pre.dataset.file)}&from=${first}&to=${last}`);
+  if (!res.ok) {
+    toast(`Could not read ${pre.dataset.file}`);
+    return;
+  }
+  const rows = (await res.json()).lines.map((html) => `<span class="diff-line"> ${html}</span>`).join("\n");
+  const [up, down] = hunk.querySelectorAll(":scope > .expand-btn");
+  if (dir === "up") {
+    up.insertAdjacentHTML("afterend", `${rows}\n`);
+    hunk.dataset.from = String(first);
+  } else {
+    down.insertAdjacentHTML("beforebegin", `\n${rows}`);
+    hunk.dataset.to = String(last);
+  }
+  updateExpanders(pre);
+}
+
+function expandButton(pre, hunk, dir) {
+  const btn = el("button", "expand-btn");
+  btn.type = "button";
+  btn.dataset.dir = dir;
+  btn.setAttribute("aria-label", dir === "up" ? "Show more lines above" : "Show more lines below");
+  btn.addEventListener("click", () => expandHunk(pre, hunk, dir));
+  return btn;
+}
+
+function addCodeTools(article) {
+  for (const pre of article.querySelectorAll("pre[data-total]")) {
+    for (const hunk of pre.querySelectorAll(".hunk[data-from]")) {
+      hunk.prepend(expandButton(pre, hunk, "up"));
+      hunk.append(expandButton(pre, hunk, "down"));
+    }
+    updateExpanders(pre);
+  }
+  article.addEventListener("click", (event) => {
+    const chip = event.target.closest?.("code[data-path]");
+    if (!chip || String(getSelection()).length > 0) return;
+    openInEditor(chip.dataset.path, Number(chip.dataset.line) || null);
+  });
+  for (const pre of article.querySelectorAll("pre:not(.mermaid)")) {
+    if (pre.dataset.file) pre.append(openButton(pre));
+    pre.append(copyButton(pre));
+    const lines = (pre.querySelector("code")?.textContent ?? "").replace(/\n$/, "").split("\n").length;
+    if (lines > FOLD_OVER) pre.append(foldButton(pre, lines));
+  }
+}
+
+function docView(reply) {
+  if (reply.type === "md") {
+    const article = el("article", "doc");
+    article.id = "docRoot";
+    article.innerHTML = reply.html;
+    withLineLabels(article);
+    addSectionLinks(article, reply.path);
+    addCodeTools(article);
+    drawMermaid(article);
+    return article;
+  }
+  if (reply.type === "html") {
+    const frame = el("div", "html-frame");
+    const chrome = el("div", "html-chrome");
+    chrome.append(el("i"), el("i"), el("i"), el("span", "", reply.path));
+    // Same-origin and unsandboxed on purpose: the agent that writes artifacts already runs as this
+    // user with a shell and bendit-flow, and a sandbox breaks sibling module scripts, fetch() and comments
+    // on text a script writes after load.
+    const iframe = el("iframe");
+    iframe.id = "htmlFrame";
+    iframe.src = `${reply.raw}?v=${Date.now()}`;
+    iframe.title = reply.path;
+    iframe.style.cssText = "width:100%;height:70vh;border:0;background:#fff";
+    iframe.addEventListener("load", () => iframeLoaded(iframe));
+    frame.append(chrome, iframe);
+    return frame;
+  }
+  if (reply.type === "image") {
+    const box = el("div", "img-view");
+    const img = el("img");
+    img.src = reply.raw;
+    img.alt = base(reply.path);
+    box.append(img);
+    return box;
+  }
+  if (reply.type === "text") {
+    const pre = el("pre", "code-view");
+    for (const line of reply.text.replace(/\n$/, "").split("\n")) pre.append(el("span", "", line || " "));
+    return pre;
+  }
+  return el("p", "empty", "No preview for this file type.");
+}
+
+/* ---------- outline ---------- */
+
+let outlineHeadings = [];
+let outlineFrame = 0;
+
+function outlineItem(heading) {
+  const li = el("li");
+  const btn = el("button", `outline-btn d${heading.tagName[1]}`, heading.textContent);
+  btn.type = "button";
+  btn.addEventListener("click", () => goToSection(heading.dataset.anchor));
+  li.append(btn);
+  return li;
+}
+
+function renderOutline(view) {
+  outlineHeadings = view?.id === "docRoot" ? [...view.querySelectorAll("h1, h2, h3")] : [];
+  $("#outlineList").replaceChildren(...outlineHeadings.map(outlineItem));
+  $("#outline").hidden = outlineHeadings.length === 0;
+  markOutline();
+}
+
+function markOutline() {
+  const top = Math.max($("#docPane").getBoundingClientRect().top, $("#docHead").getBoundingClientRect().bottom);
+  const line = top + 24;
+  const at = Math.max(outlineHeadings.filter((h) => h.getBoundingClientRect().top <= line).length - 1, 0);
+  $("#outlineList").querySelectorAll("button").forEach((btn, i) => {
+    const now = i === at;
+    if (now && btn.getAttribute("aria-current") !== "true") btn.scrollIntoView({ block: "nearest" });
+    btn.setAttribute("aria-current", String(now));
+  });
+}
+
+$("#docPane").addEventListener("scroll", () => {
+  cancelAnimationFrame(outlineFrame);
+  outlineFrame = requestAnimationFrame(markOutline);
+}, { passive: true });
+
+const docRoot = () => {
+  const article = $("#docRoot");
+  if (article) return article;
+  return $("#htmlFrame")?.contentDocument?.body ?? null;
+};
+
+const blockKey = (block) => `${block.dataset.lines}|${block.textContent}`;
+
+function flashChanged(root, before) {
+  if (before.size === 0) return;
+  root.classList.add("flash");
+  for (const block of root.querySelectorAll(":scope > [data-lines]")) {
+    if (!before.has(blockKey(block))) block.classList.add("changed");
+  }
+}
+
+async function showFile(path, { keepScroll }) {
+  const res = await fetchSignedIn(`/runs/${runId}/file?path=${encodeURIComponent(path)}`);
+  if (current !== path) return;
+  if (!res.ok) {
+    $("#docHost").replaceChildren(el("p", "empty", "This file could not be read."));
+    renderOutline(null);
+    return;
+  }
+  currentReply = await res.json();
+  const pane = $("#docPane");
+  const top = pane.scrollTop;
+  const before = blockKeys;
+  const view = docView(currentReply);
+  $("#docHost").replaceChildren(view);
+  blockKeys = new Set();
+  if (currentReply.type === "md") {
+    for (const block of view.querySelectorAll(":scope > [data-lines]")) blockKeys.add(blockKey(block));
+    if (keepScroll) flashChanged(view, before);
+  }
+  pane.scrollTop = keepScroll ? top : 0;
+  renderOutline(view);
+  refresh();
+}
+
+async function select(path) {
+  current = path;
+  focusId = null;
+  currentReply = null;
+  blockKeys = new Set();
+  history.replaceState(null, "", `#${encodePath(path)}`);
+  hideSelbar();
+  renderFiles();
+  renderHead();
+  await showFile(path, { keepScroll: false });
+}
+
+/* ---------- highlights ---------- */
+
+function clearMarks(root) {
+  for (const mark of root.querySelectorAll("mark.hl")) {
+    const parent = mark.parentNode;
+    mark.replaceWith(...mark.childNodes);
+    parent.normalize();
+  }
+}
+
+function wrapRange(root, [start, end], comment) {
+  const doc = root.ownerDocument;
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const hits = [];
+  let pos = 0;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const stop = pos + n.data.length;
+    if (stop > start && pos < end) hits.push([n, Math.max(start, pos) - pos, Math.min(end, stop) - pos]);
+    pos = stop;
+    if (pos >= end) break;
+  }
+  for (const [node, a, b] of hits) {
+    let text = node;
+    if (a > 0) text = text.splitText(a);
+    if (b - a < text.data.length) text.splitText(b - a);
+    const mark = doc.createElement("mark");
+    mark.className = `hl k-${comment.kind}`;
+    if (comment.draft) mark.classList.add("is-draft");
+    if (["answered", "declined", "changed"].includes(comment.status)) mark.classList.add("is-done");
+    mark.dataset.cid = comment.id;
+    text.parentNode.insertBefore(mark, text);
+    mark.appendChild(text);
+  }
+}
+
+function applyHighlights() {
+  const root = docRoot();
+  for (const c of forFile(current ?? "")) {
+    c.orphan = false;
+    c.pos = Number.POSITIVE_INFINITY;
+  }
+  if (!root || !currentReply) return;
+  clearMarks(root);
+  const full = root.textContent;
+  for (const c of forFile(current)) {
+    if (!c.anchor) continue;
+    const range = findQuote(full, c.anchor);
+    if (!range) {
+      c.orphan = true;
+      continue;
+    }
+    c.pos = range[0];
+  }
+  const placed = forFile(current).filter((c) => c.anchor && !c.orphan).sort((a, b) => b.pos - a.pos);
+  for (const c of placed) wrapRange(root, [c.pos, c.pos + c.anchor.quote.length], c);
+}
+
+function onMarkClick(e) {
+  const mark = e.target.closest?.("mark[data-cid]");
+  if (!mark) return;
+  const sel = (mark.ownerDocument.defaultView ?? window).getSelection();
+  if (sel?.isCollapsed) focusComment(mark.dataset.cid, "card");
+}
+
+function pulse(mark) {
+  mark.classList.remove("pulse");
+  void mark.offsetWidth;
+  mark.classList.add("pulse");
+}
+
+function focusComment(id, target) {
+  focusId = id;
+  renderThreads();
+  if (target === "doc") {
+    const mark = docRoot()?.querySelector(`mark[data-cid="${id}"]`);
+    if (!mark) return;
+    mark.closest("pre.folded")?.classList.remove("folded");
+    mark.scrollIntoView({ block: "center", behavior: "smooth" });
+    pulse(mark);
+    return;
+  }
+  document.querySelector(`#threads .card[data-cid="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+/* ---------- threads ---------- */
+
+function statusLabel(c) {
+  if (c.draft) return ["s-draft", "Not sent"];
+  if (c.status === "sent" && delivery?.kind === "waiting") return ["s-waiting", `Waiting: ${delivery.reason}`];
+  return {
+    sent: ["s-sent", "Sending"],
+    delivered: ["s-delivered", "With the agent"],
+    answered: ["s-answered", "Answered"],
+    changed: ["s-changed", "Changed"],
+    declined: ["s-declined", "Declined"],
+  }[c.status] ?? ["s-sent", c.status];
+}
+
+function locationText(c) {
+  const name = base(c.file);
+  if (!c.anchor) return `${name} · whole file`;
+  if (c.anchor.selector) return `${name} · ${c.anchor.selector}`;
+  return c.anchor.heading ? `${name} · ${c.anchor.heading}` : name;
+}
+
+function draftThread(c) {
+  if (c.kind === "delete") return c.text ? [{ by: "user", text: c.text }] : [];
+  if (c.kind === "replace") return [];
+  return [{ by: "user", text: c.text }];
+}
+
+async function sendReply(c, input) {
+  const text = input.value.trim();
+  if (!text) return;
+  const res = await fetchSignedIn(`/runs/${runId}/comments/${c.id}/reply`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) return;
+  input.value = "";
+  await refreshComments();
+}
+
+function card(c) {
+  const node = el("div", "card");
+  node.dataset.cid = c.id;
+  if (c.orphan) node.classList.add("orphan");
+  if (focusId === c.id) node.classList.add("focus");
+  const top = el("div", "card-top");
+  top.append(el("span", "cid", c.draft ? "draft" : c.id));
+  if (c.kind !== "comment") top.append(el("span", `chip k-${c.kind}`, { delete: "Delete", replace: "Replace", global: "Whole file", approve: "Approved" }[c.kind]));
+  const [cls, label] = statusLabel(c);
+  top.append(el("span", `status ${cls}`, label));
+  if (c.draft) {
+    const x = el("button", "x", "×");
+    x.type = "button";
+    x.setAttribute("aria-label", "Remove draft");
+    x.addEventListener("click", (e) => {
+      e.stopPropagation();
+      drafts = drafts.filter((d) => d !== c);
+      refresh();
+    });
+    top.append(x);
+  }
+  node.append(top, el("div", "loc", locationText(c)));
+  if (c.anchor) {
+    const q = el("blockquote", `quote k-${c.kind}`, short(c.anchor.quote, 140));
+    if (c.kind === "replace" && c.draft) q.append(el("span", "arrow", `→ ${short(c.text, 140)}`));
+    node.append(q);
+  }
+  for (const m of c.draft ? draftThread(c) : c.thread) {
+    const msg = el("div", `msg ${m.by}`);
+    msg.append(el("span", "who", m.by === "agent" ? "Agent" : "You"), el("span", "", m.text));
+    node.append(msg);
+  }
+  if (!c.draft) {
+    const row = el("form", "reply-row");
+    const input = el("input");
+    input.id = `reply-${c.id}`;
+    input.placeholder = "Reply…";
+    input.setAttribute("aria-label", `Reply to ${c.id}`);
+    const go = el("button", "btn", "Reply");
+    go.type = "submit";
+    row.append(input, go);
+    row.addEventListener("submit", (e) => {
+      e.preventDefault();
+      sendReply(c, input);
+    });
+    node.append(row);
+  }
+  node.addEventListener("click", (e) => {
+    if (e.target.closest("form, button")) return;
+    focusComment(c.id, "doc");
+  });
+  return node;
+}
+
+function threadsEmptyText(file) {
+  if (readOnly) return "This run takes no comments: its interaction policy is off.";
+  if (file && !canComment(file.type)) return "This file is view only. Comments work on Markdown and HTML files.";
+  if (!commentMode) return "No comments on this file yet. Turn on Comment mode (press C), then select text to add one.";
+  return "No comments on this file yet. Select text in the page to add one, or comment on the whole file.";
+}
+
+function byPlace(a, b) {
+  if (a.file !== b.file) return a.file < b.file ? -1 : 1;
+  return (a.anchor?.lines?.[0] ?? 0) - (b.anchor?.lines?.[0] ?? 0);
+}
+
+function renderThreads() {
+  const body = $("#threads");
+  const typed = [...body.querySelectorAll("input")].map((i) => [i.id, i.value]);
+  const activeId = body.contains(document.activeElement) ? document.activeElement.id : null;
+  body.replaceChildren();
+  if (drafts.length) {
+    const batch = el("div", "batch");
+    batch.append(el("div", "group-label", `Not sent yet · ${drafts.length}`));
+    for (const d of [...drafts].sort(byPlace)) batch.append(card(d));
+    const foot = el("div", "batch-foot");
+    foot.append(el("span", "hint", "Sent together as one message"));
+    const send = el("button", "btn primary", `Send ${drafts.length} to the agent`);
+    send.type = "button";
+    send.id = "sendBtn";
+    send.addEventListener("click", sendDrafts);
+    foot.append(send);
+    batch.append(foot);
+    if (sendError) batch.append(el("p", "send-error", sendError));
+    body.append(batch);
+  }
+  const mine = comments.filter((c) => c.file === current);
+  const live = mine.filter((c) => !c.orphan).sort((a, b) => a.pos - b.pos);
+  const gone = mine.filter((c) => c.orphan);
+  $("#threadCount").textContent = current ? `${mine.length} on ${base(current)}` : "";
+  if (!mine.length && !drafts.length) body.append(el("p", "empty", threadsEmptyText(currentFile())));
+  for (const c of live) body.append(card(c));
+  if (gone.length) {
+    body.append(el("div", "group-label", "Text no longer in the file"));
+    for (const c of gone) body.append(card(c));
+  }
+  for (const [id, value] of typed) {
+    const input = document.getElementById(id);
+    if (input) input.value = value;
+  }
+  if (activeId) document.getElementById(activeId)?.focus();
+}
+
+function refresh() {
+  applyTasks();
+  applyHighlights();
+  $("#approveBtn").textContent = drafts.length ? `Send ${drafts.length} and approve` : "Approve";
+  renderFiles();
+  renderThreads();
+}
+
+async function postComments(list) {
+  const batch = list.map((d) => ({
+    file: d.file,
+    kind: d.kind,
+    text: d.text,
+    ...(d.anchor ? { anchor: d.anchor } : {}),
+  }));
+  const res = await fetchSignedIn(`/runs/${runId}/comments`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ comments: batch }),
+  }).catch(() => null);
+  if (res?.status === 201) return "";
+  return res ? `Could not send: ${(await res.text()) || res.status}` : "Could not send: the server is not reachable.";
+}
+
+async function sendDrafts() {
+  sendError = await postComments(drafts);
+  if (sendError) return renderThreads();
+  drafts = [];
+  await refreshComments();
+}
+
+async function refreshFiles() {
+  const res = await fetchSignedIn(`/runs/${runId}/files`).catch(() => null);
+  if (res?.ok) await applyFiles(await res.json());
+}
+
+async function refreshComments() {
+  const res = await fetchSignedIn(`/runs/${runId}/comments`).catch(() => null);
+  if (!res?.ok) return;
+  applyComments(await res.json());
+}
+
+function applyComments(body) {
+  comments = body.comments;
+  delivery = body.delivery;
+  refresh();
+  renderHead();
+}
+
+/* ---------- selection and composer ---------- */
+
+const textOffset = (root, container, offset) => {
+  const range = root.ownerDocument.createRange();
+  range.selectNodeContents(root);
+  range.setEnd(container, offset);
+  return range.toString().length;
+};
+
+const elementOf = (node) => (node.nodeType === 1 ? node : node.parentElement);
+
+function headingFor(root, node) {
+  let h2 = null;
+  let h3 = null;
+  for (const h of root.querySelectorAll("h2, h3")) {
+    const pos = h.compareDocumentPosition(node);
+    if (!(pos & Node.DOCUMENT_POSITION_FOLLOWING) && !(pos & Node.DOCUMENT_POSITION_CONTAINED_BY)) continue;
+    if (h.tagName === "H2") { h2 = h; h3 = null; } else { h3 = h; }
+  }
+  return [h2, h3].filter(Boolean).map((h) => h.textContent.trim()).join(" > ");
+}
+
+function linesOf(node) {
+  const block = elementOf(node)?.closest("[data-lines]");
+  return block ? block.dataset.lines.split("-").map(Number) : null;
+}
+
+function mergedLines(a, b) {
+  const found = [linesOf(a), linesOf(b)].filter(Boolean);
+  if (found.length === 0) return null;
+  return [Math.min(...found.map((l) => l[0])), Math.max(...found.map((l) => l[1]))];
+}
+
+function cssPath(node, root) {
+  let cur = elementOf(node);
+  const parts = [];
+  while (cur && cur !== root) {
+    if (cur.tagName !== "MARK") {
+      const same = [...cur.parentElement.children].filter((c) => c.tagName === cur.tagName);
+      const nth = same.length > 1 ? `:nth-of-type(${same.indexOf(cur) + 1})` : "";
+      parts.unshift(cur.tagName.toLowerCase() + (cur.classList[0] ? `.${cur.classList[0]}` : "") + nth);
+    }
+    cur = cur.parentElement;
+  }
+  return parts.join(" > ");
+}
+
+function frameOffset() {
+  const frame = $("#htmlFrame");
+  if (!frame?.contentDocument?.body) return { x: 0, y: 0 };
+  const box = frame.getBoundingClientRect();
+  return { x: box.left, y: box.top };
+}
+
+function captureSelection() {
+  const file = currentFile();
+  if (!commentMode || !file || !canComment(file.type)) return null;
+  const root = docRoot();
+  if (!root) return null;
+  const sel = root.ownerDocument.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return null;
+  const raw = range.toString();
+  const quote = raw.trim();
+  if (!quote) return null;
+  const start = textOffset(root, range.startContainer, range.startOffset) + (raw.length - raw.trimStart().length);
+  const anchor = { quote, ...quoteContext(root.textContent, start, quote) };
+  if (file.type === "html") {
+    anchor.selector = cssPath(range.startContainer, root);
+  } else {
+    const lines = mergedLines(range.startContainer, range.endContainer);
+    if (lines) anchor.lines = lines;
+    const heading = headingFor(root, range.startContainer);
+    if (heading) anchor.heading = heading;
+  }
+  const box = range.getBoundingClientRect();
+  const off = frameOffset();
+  const rect = { left: box.left + off.x, top: box.top + off.y, width: box.width, bottom: box.bottom + off.y };
+  return { rect, anchor };
+}
+
+let pending = null;
+/* ---------- checklists ---------- */
+
+// A checkbox item's comment quotes the item's own text: its first block, after the box.
+function taskAnchor(root, box) {
+  const block = box.parentElement;
+  const range = root.ownerDocument.createRange();
+  range.setStartAfter(box);
+  const nested = block.querySelector(":scope > ul, :scope > ol");
+  if (nested) range.setEndBefore(nested);
+  else range.setEndAfter(block.lastChild);
+  const raw = range.toString();
+  const quote = raw.trim();
+  if (!quote) return null;
+  const start = textOffset(root, range.startContainer, range.startOffset) + (raw.length - raw.trimStart().length);
+  const anchor = { quote, ...quoteContext(root.textContent, start, quote) };
+  const lines = linesOf(box.closest("li"));
+  if (lines) anchor.lines = lines;
+  const heading = headingFor(root, box);
+  if (heading) anchor.heading = heading;
+  return anchor;
+}
+
+const taskDraft = (anchor) => drafts.find((d) => d.task !== undefined && d.file === current && d.anchor.quote === anchor.quote);
+
+// The file holds each box's state; a draft flips it until sent, and is dropped once the file agrees.
+function applyTasks() {
+  const root = $("#docRoot");
+  if (!root) return;
+  const open = Boolean(currentFile()?.awaitingApproval);
+  for (const box of root.querySelectorAll(".task-box")) {
+    const anchor = taskAnchor(root, box);
+    const draft = anchor && taskDraft(anchor);
+    if (draft && draft.task === box.defaultChecked) drafts = drafts.filter((d) => d !== draft);
+    box.disabled = !open || !anchor;
+    box.checked = draft && draft.task !== box.defaultChecked ? draft.task : box.defaultChecked;
+  }
+}
+
+$("#docHost").addEventListener("change", (e) => {
+  const box = e.target.closest?.(".task-box");
+  const root = $("#docRoot");
+  const anchor = box && root ? taskAnchor(root, box) : null;
+  if (!anchor) return;
+  const draft = taskDraft(anchor);
+  if (draft) drafts = drafts.filter((d) => d !== draft);
+  else {
+    const text = box.checked ? "Tick this" : "Untick this";
+    drafts.push({ id: `d${nextDraft++}`, draft: true, task: box.checked, file: current, kind: "comment", text, anchor, thread: [] });
+  }
+  refresh();
+});
+
+const hideSelbar = () => { $("#selbar").hidden = true; };
+
+function showSelbar() {
+  const captured = captureSelection();
+  if (!captured) {
+    if (!$("#composer").contains(document.activeElement)) hideSelbar();
+    return;
+  }
+  pending = captured;
+  const bar = $("#selbar");
+  const r = captured.rect;
+  bar.style.left = `${Math.min(Math.max(r.left + r.width / 2, 120), window.innerWidth - 120)}px`;
+  bar.style.top = `${Math.max(r.top - 8, 52)}px`;
+  bar.hidden = false;
+}
+
+let selTimer = null;
+function scheduleSelection() {
+  clearTimeout(selTimer);
+  selTimer = setTimeout(showSelbar, 220);
+}
+document.addEventListener("selectionchange", scheduleSelection);
+
+$("#selbar").addEventListener("mousedown", (e) => e.preventDefault());
+$("#selbar").addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  if (!btn || !pending) return;
+  openComposer(btn.dataset.kind, pending.anchor, pending.rect);
+});
+
+let composing = null;
+
+function openComposer(kind, anchor, rect) {
+  hideSelbar();
+  composing = { kind, anchor };
+  const titles = { comment: "Comment", delete: "Ask to delete this", replace: "Suggest a replacement", global: `Comment on ${base(current)}` };
+  const labels = { comment: "Your comment", delete: "Why? (optional)", replace: "Replace with", global: "Your comment" };
+  $("#composerTitle").textContent = titles[kind];
+  $("#composerLabel").textContent = labels[kind];
+  const q = $("#composerQuote");
+  q.className = `quote k-${kind}`;
+  q.hidden = !anchor;
+  q.textContent = anchor ? short(anchor.quote, 160) : "";
+  const ta = $("#composerText");
+  ta.value = kind === "replace" ? anchor.quote : "";
+  const box = $("#composer");
+  box.hidden = false;
+  const top = rect ? rect.bottom + 10 : 120;
+  const left = rect ? rect.left : window.innerWidth / 2 - 180;
+  box.style.top = `${Math.min(top, window.innerHeight - box.offsetHeight - 16)}px`;
+  box.style.left = `${Math.min(Math.max(left, 16), window.innerWidth - box.offsetWidth - 16)}px`;
+  ta.focus();
+  if (kind === "replace") ta.select();
+}
+
+function closeComposer() {
+  $("#composer").hidden = true;
+  composing = null;
+  window.getSelection()?.removeAllRanges();
+  $("#htmlFrame")?.contentDocument?.getSelection()?.removeAllRanges();
+}
+
+$("#composerCancel").addEventListener("click", closeComposer);
+$("#composerText").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    $("#composer").requestSubmit();
+  }
+});
+const inTextField = () => {
+  const a = document.activeElement;
+  return a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable);
+};
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeComposer();
+    hideSelbar();
+    return;
+  }
+  if (e.key.toLowerCase() === "c" && !e.metaKey && !e.ctrlKey && !e.altKey && !inTextField()) toggleMode();
+});
+
+$("#composer").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!composing) return;
+  const text = $("#composerText").value.trim();
+  const { kind, anchor } = composing;
+  if (kind !== "delete" && !text) return;
+  const draft = { id: `d${nextDraft++}`, draft: true, file: current, kind, text, anchor: anchor ?? null, thread: [] };
+  closeComposer();
+  const batching = e.submitter?.id === "batchBtn";
+  if (!batching) {
+    sendError = await postComments([draft]);
+    if (!sendError) return refreshComments();
+  }
+  drafts.push(draft);
+  refresh();
+});
+
+$("#globalBtn").addEventListener("click", (e) => openComposer("global", null, e.currentTarget.getBoundingClientRect()));
+$("#editBtn").addEventListener("click", () => current && openInEditor(current, null));
+// Approve sends the drafts not sent yet with it; the agent reads the approval last.
+$("#approveBtn").addEventListener("click", async () => {
+  $("#approveBtn").hidden = true;
+  const sending = drafts;
+  const error = await postComments([...sending, { file: current, kind: "approve", text: "Approved" }]);
+  // Files first: the approval clears the file's wait, and the comments render reads it.
+  if (!error) {
+    drafts = drafts.filter((d) => !sending.includes(d));
+    return refreshFiles().then(refreshComments);
+  }
+  toast(error);
+  renderHead();
+});
+
+function toggleMode() {
+  const file = currentFile();
+  if (!file || !canComment(file.type)) return;
+  commentMode = !commentMode;
+  writeMode(commentMode);
+  if (!commentMode) hideSelbar();
+  renderHead();
+  renderThreads();
+}
+$("#modeBtn").addEventListener("click", toggleMode);
+
+$("#docHost").addEventListener("click", onMarkClick);
+
+/* ---------- live stream ---------- */
+
+let toastTimer = null;
+function toast(text) {
+  const t = $("#toast");
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
+}
+
+function showRun(body) {
+  runName = body.run.name;
+  $("#runName").textContent = runName ?? "starting";
+  if (runName) $("#sideLabel").textContent = `.bendit-flow/${runName}/artifacts/`;
+}
+
+async function applyFiles(body) {
+  const json = JSON.stringify(body);
+  if (json === filesJson) return;
+  filesJson = json;
+  showRun(body);
+  files = body.files;
+  renderFiles();
+  renderHead();
+  applyTasks();
+  if (body.state === "starting" || files.length === 0) {
+    if (!current) $("#docHost").replaceChildren(emptyState(body.state === "starting"));
+    return;
+  }
+  const wanted = parseHash();
+  if (!current || !files.some((f) => f.path === current)) {
+    const found = files.some((f) => f.path === wanted.path);
+    await select(found ? wanted.path : files[0].path);
+    if (found && wanted.section) goToSection(wanted.section);
+  }
+}
+
+function onFile(info) {
+  if (info.path !== current) return;
+  toast(`${base(info.path)} changed`);
+  showFile(current, { keepScroll: true });
+}
+
+const AGENT_LABELS = { starting: "Agent starting", running: "Agent running", stopped: "Agent not running" };
+let agentState = "starting";
+
+function applyAgent({ state, reason }) {
+  const pill = $("#agentPill");
+  pill.dataset.state = state;
+  $("#pillText").textContent = state === "waiting" ? `Waiting: ${reason}` : AGENT_LABELS[state];
+  pill.hidden = false;
+  agentLive = state === "running" || state === "waiting";
+  $("#tabTerminal").hidden = !agentLive;
+  agentState = state;
+  renderRelaunch();
+}
+
+/* ---------- resume and retry ---------- */
+
+// The server refuses a run whose session is still up, so both wait for the agent to stop.
+function renderRelaunch() {
+  const stopped = agentState === "stopped" && runStatus !== null;
+  $("#resumeBtn").hidden = !(stopped && runStatus !== "completed");
+  $("#retryBtn").hidden = !(stopped && runStatus === "failed");
+}
+
+// The message, then each failed doctor check and its fixes, as bendit-flow run prints a blocked start.
+function relaunchErrorText(error) {
+  const failed = (error.details?.results ?? []).filter((row) => row.status === "fail");
+  const rows = failed.flatMap((row) => [`${row.name}: ${row.detail}`, ...row.fix.map((step) => `  fix: ${step}`)]);
+  return [error.message, ...rows].join("\n");
+}
+
+function showRelaunchError(error, answerable) {
+  $("#relaunchError").hidden = error === null;
+  $("#relaunchErrorText").textContent = error === null ? "" : relaunchErrorText(error);
+  $("#answeredBtn").hidden = !answerable;
+}
+
+async function relaunch(action, answered) {
+  const btn = action === "retry" ? $("#retryBtn") : $("#resumeBtn");
+  showRelaunchError(null, false);
+  $("#resumeBtn").disabled = true;
+  $("#retryBtn").disabled = true;
+  btn.textContent = action === "retry" ? "Retrying…" : "Resuming…";
+  const res = await fetchSignedIn(`/api/runs/${action}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ run: { id: runId }, ...(answered ? { answered: true } : {}) }),
+  }).catch(() => null);
+  btn.textContent = action === "retry" ? "Retry" : "Resume";
+  $("#resumeBtn").disabled = false;
+  $("#retryBtn").disabled = false;
+  if (res?.ok) return toast(action === "retry" ? "Run retried; the agent is starting" : "Run resumed; the agent is starting");
+  const body = res === null ? null : await res.json().catch(() => null);
+  const error = body?.error ?? { message: res === null ? "The server is not reachable." : `The server answered ${res.status}` };
+  // A step that failed waiting on a person is refused until retried as answered; the refusal says so.
+  showRelaunchError(error, action === "retry" && !answered && error.message.includes("--answered"));
+}
+
+$("#resumeBtn").addEventListener("click", () => relaunch("resume", false));
+$("#retryBtn").addEventListener("click", () => relaunch("retry", false));
+$("#answeredBtn").addEventListener("click", () => relaunch("retry", true));
+$("#relaunchDismiss").addEventListener("click", () => showRelaunchError(null, false));
+
+/* ---------- terminal ---------- */
+
+const XTERM = "https://cdn.jsdelivr.net/npm/@xterm";
+// Each file is pinned by its hash: this page opens a shell, so a changed CDN file must not run.
+const XTERM_CSS = ["xterm@6.0.0/css/xterm.css", "sha384-n2n7twoohnW+d3myBKaUgl7DSiwidw6MkQy9oesGzkPpMjejKRR3XlnD+5yCdtBD"];
+// Loaded all at once: an addon reads xterm.js only when it is loaded into a terminal.
+const XTERM_SCRIPTS = [
+  ["xterm@6.0.0/lib/xterm.js", "sha384-f/1U6Z9wM4D71a5eRXEZnyOTMOvjqxr2XLwh+Go1OvIl3L3tOcvUrzudnhbECwl4"],
+  ["addon-fit@0.11.0/lib/addon-fit.js", "sha384-txoiwu4RR2GD3qySbaj+BbzibkLbSJRcfqGYMu6z1EqHil4A2dyBiBW5dlacG6OR"],
+  ["addon-web-links@0.12.0/lib/addon-web-links.js", "sha384-0IIwkXq0LAkIxEVKxlOxWbje2g/VT+5CzVTZiEukyiZ02pOl/O+M0fkpEKAYqto9"],
+  ["addon-clipboard@0.2.0/lib/addon-clipboard.js", "sha384-w58/aoMoWyj3vL47sXkN/bnchsdCAHHUQslw59i9Ei276OIuUCZgAO5y07Db60Bg"],
+  ["addon-unicode11@0.9.0/lib/addon-unicode11.js", "sha384-s7G1tpQVHxwemnFdH7ZEOPEAMxRSbFGsvrhaHpxYuMssFdike2DQuIBzg43+p5/3"],
+  ["addon-webgl@0.19.0/lib/addon-webgl.js", "sha384-8/2DNT7OeuMQVc7wBPoMHAQ+NmEoYSx27k7IdbsItiomGC5D9+LTrbo8jtY6YZv8"],
+];
+// Close codes from the server (terminal.ts): Ctrl-\ detached, or the run has no session.
+const DETACHED = 4000;
+const REFUSED = 4001;
+// Under Cloudflare's 100 s idle limit, so a quiet socket is not closed on the way.
+const PING_MS = 30000;
+
+let agentLive = false;
+let term = null;
+let fitAddon = null;
+let socket = null;
+let detached = false;
+let retryMs = 1000;
+let retryTimer = null;
+let xtermLoading = null;
+
+const loadScript = ([file, integrity]) => new Promise((resolve, reject) => {
+  const src = `${XTERM}/${file}`;
+  const script = document.createElement("script");
+  script.src = src;
+  script.integrity = integrity;
+  script.crossOrigin = "anonymous";
+  script.onload = resolve;
+  script.onerror = () => reject(new Error(`could not load ${src}`));
+  document.head.append(script);
+});
+
+const loadStylesheet = ([file, integrity]) => new Promise((resolve, reject) => {
+  const href = `${XTERM}/${file}`;
+  const css = document.createElement("link");
+  css.rel = "stylesheet";
+  css.href = href;
+  css.integrity = integrity;
+  css.crossOrigin = "anonymous";
+  css.onload = resolve;
+  css.onerror = () => reject(new Error(`could not load ${href}`));
+  document.head.append(css);
+});
+
+function loadXterm() {
+  xtermLoading ??= Promise.all([loadStylesheet(XTERM_CSS), ...XTERM_SCRIPTS.map(loadScript)]);
+  return xtermLoading;
+}
+
+const openInTab = (uri) => window.open(uri, "_blank", "noopener");
+
+// An OSC 8 link's text can differ from where it goes, so show the address before opening it.
+const confirmAndOpen = (uri) => {
+  if (confirm(`Open this link?\n\n${uri}`)) openInTab(uri);
+};
+
+function showTermState(text, reattach = false) {
+  $("#termState").hidden = text === null;
+  $("#termStateText").textContent = text ?? "";
+  $("#reattachBtn").hidden = !reattach;
+}
+
+function sendTerm(message) {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+}
+
+function createTerminal() {
+  const t = new window.Terminal({
+    allowProposedApi: true,
+    scrollback: 0,
+    macOptionIsMeta: true,
+    fontFamily: 'Menlo, "JetBrains Mono", monospace',
+    fontSize: 13,
+    cursorBlink: true,
+    linkHandler: { activate: (_event, uri) => confirmAndOpen(uri) },
+  });
+  fitAddon = new window.FitAddon.FitAddon();
+  t.loadAddon(fitAddon);
+  t.loadAddon(new window.WebLinksAddon.WebLinksAddon((_event, uri) => openInTab(uri)));
+  // Write-only: the default provider answers an OSC 52 read with the clipboard, typed into the pane.
+  const clipboard = {
+    readText: async () => "",
+    writeText: async (selection, text) => {
+      // tmux sends an empty selection; it means the clipboard too.
+      if (selection === "c" || selection === "") await navigator.clipboard.writeText(text);
+    },
+  };
+  t.loadAddon(new window.ClipboardAddon.ClipboardAddon(undefined, clipboard));
+  t.loadAddon(new window.Unicode11Addon.Unicode11Addon());
+  t.unicode.activeVersion = "11";
+  t.open($("#termHost"));
+  try {
+    const webgl = new window.WebglAddon.WebglAddon();
+    webgl.onContextLoss(() => webgl.dispose());
+    t.loadAddon(webgl);
+  } catch {
+    // No WebGL here: xterm keeps its default DOM renderer.
+  }
+  t.onData((data) => sendTerm({ type: "input", data }));
+  t.onResize(({ cols, rows }) => sendTerm({ type: "resize", cols, rows }));
+  new ResizeObserver(() => {
+    if (!$("#terminalPane").hidden) fitAddon.fit();
+  }).observe($("#termHost"));
+  setInterval(() => sendTerm({ type: "ping" }), PING_MS);
+  // The e2e test reads the screen through this: a WebGL canvas has no text in the DOM.
+  window.benditFlowTerminal = t;
+  return t;
+}
+
+function attach() {
+  clearTimeout(retryTimer);
+  detached = false;
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${scheme}://${location.host}/api/runs/${runId}/terminal?cols=${term.cols}&rows=${term.rows}`);
+  ws.binaryType = "arraybuffer";
+  socket = ws;
+  showTermState("Attaching…");
+  ws.onopen = () => {
+    retryMs = 1000;
+    showTermState(null);
+    term.focus();
+  };
+  ws.onmessage = (e) => {
+    if (typeof e.data !== "string") {
+      term.write(new Uint8Array(e.data));
+      return;
+    }
+    const message = JSON.parse(e.data);
+    if (message.type === "refused") showTermState(message.message);
+  };
+  ws.onclose = (e) => {
+    if (socket !== ws) return;
+    socket = null;
+    if (e.code === REFUSED) return;
+    checkSignedIn();
+    if (e.code === DETACHED) {
+      detached = true;
+      showTermState("Detached from the run's session.", true);
+      return;
+    }
+    if (!agentLive) {
+      showTermState("The agent is not running.");
+      return;
+    }
+    showTermState(`Connection lost. Reconnecting in ${retryMs / 1000}s…`);
+    retryTimer = setTimeout(attach, retryMs);
+    retryMs = Math.min(retryMs * 2, 10000);
+  };
+}
+
+async function openTerminal() {
+  showView("terminal");
+  if (term === null) {
+    showTermState("Loading the terminal…");
+    try {
+      await loadXterm();
+    } catch {
+      xtermLoading = null;
+      showTermState("Could not load the terminal from cdn.jsdelivr.net. Open the tab again to retry.");
+      return;
+    }
+    // A second click during the load waits on the same load; only the first one builds the terminal.
+    term ??= createTerminal();
+    if ($("#terminalPane").hidden) return;
+  }
+  fitAddon.fit();
+  if (socket === null && !detached) attach();
+}
+
+/* ---------- workflow ---------- */
+
+let steps = [];
+let runStatus = null;
+const openSteps = new Set();
+
+function showView(name) {
+  $(".app").dataset.view = name;
+  for (const [tab, view] of [["#tabArtifacts", "artifacts"], ["#tabWorkflow", "workflow"], ["#tabSessions", "sessions"], ["#tabTerminal", "terminal"]]) {
+    if (view === name) $(tab).setAttribute("aria-current", "page");
+    else $(tab).removeAttribute("aria-current");
+  }
+  $("#workflowPane").hidden = name !== "workflow";
+  $("#terminalPane").hidden = name !== "terminal";
+  $("#sessionsPane").hidden = name !== "sessions";
+}
+
+const GLYPHS = { completed: "✓", failed: "✗", running: "●", skipped: "–", pending: "○", cancelled: "■", interrupted: "■" };
+
+const durationCell = (step) => {
+  const cell = el("span", "meta");
+  if (step.startedAt === null) return cell;
+  const start = Date.parse(step.startedAt);
+  if (step.completedAt !== null) cell.textContent = formatDuration(Date.parse(step.completedAt) - start);
+  else if (step.status === "running") {
+    cell.dataset.since = String(start);
+    cell.textContent = formatDuration(Date.now() - start);
+  }
+  return cell;
+};
+
+function openArtifact(path) {
+  showView("artifacts");
+  if (files.some((f) => f.path === path)) select(path);
+  else toast(`${base(path)} is not in artifacts/`);
+}
+
+const fileChips = (step) => {
+  const chips = el("span", "file-chips");
+  for (const path of step.artifacts) {
+    const chip = el("button", "file-chip", base(path));
+    chip.type = "button";
+    chip.title = `Open ${path} in Artifacts`;
+    chip.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openArtifact(path);
+    });
+    chips.append(chip);
+  }
+  return chips;
+};
+
+const stepDetail = (step) => {
+  const detail = el("div", "step-detail");
+  if (step.reason !== null) detail.append(el("div", `reason ${step.status}`, step.reason));
+  if (step.output !== null) detail.append(el("div", "label", "gave back"), el("pre", "", step.output));
+  if (step.artifacts.length > 0) detail.append(fileChips(step));
+  if (detail.childElementCount === 0) detail.append(el("div", "label", step.status === "pending" ? "not started" : "no output"));
+  return detail;
+};
+
+function stepItem(step, depth) {
+  const open = openSteps.has(step.path);
+  const row = el("div", `step ${step.status}${open ? " open" : ""}`);
+  row.style.paddingLeft = `${6 + depth * 28}px`;
+  const name = el("button", "step-name", step.iteration === null ? step.id : `${step.id} #${step.iteration}`);
+  name.type = "button";
+  name.setAttribute("aria-expanded", String(open));
+  const model = [step.model, step.tier].filter((part) => part !== null).join(" · ") || (step.agent ?? "");
+  row.append(el("span", `glyph ${step.status}`, GLYPHS[step.status]), name, durationCell(step), el("span", "meta", model), fileChips(step));
+  row.addEventListener("click", () => {
+    if (open) openSteps.delete(step.path);
+    else openSteps.add(step.path);
+    renderSteps();
+  });
+  const item = el("li");
+  item.append(row);
+  if (open) item.append(stepDetail(step));
+  if (step.children.length > 0) {
+    const children = el("ol", "steps");
+    children.append(...step.children.map((child) => stepItem(child, depth + 1)));
+    item.append(children);
+  }
+  return item;
+}
+
+const NO_STEPS_BECAUSE = {
+  unreadable: "No steps: the run's state could not be read.",
+  missing: "No steps: the run's folder is gone.",
+};
+
+function renderSteps() {
+  const list = $("#stepList");
+  if (steps.length === 0) {
+    const why = NO_STEPS_BECAUSE[runStatus] ?? "No steps yet: the run has not written its workflow and state.";
+    list.replaceChildren(el("li", "empty", why));
+    return;
+  }
+  list.replaceChildren(...steps.map((step) => stepItem(step, 0)));
+}
+
+setInterval(() => {
+  for (const cell of document.querySelectorAll("#workflowPane [data-since]")) {
+    cell.textContent = formatDuration(Date.now() - Number(cell.dataset.since));
+  }
+}, 1000);
+
+const summaryCell = (key, value) => {
+  const cell = el("div");
+  const shown = typeof value === "string" ? el("div", "v", value) : value;
+  cell.append(el("div", "k", key), shown);
+  return cell;
+};
+
+const prCell = (pr) => {
+  if (pr === null || !pr.startsWith("https://")) return el("div", "v", "not yet");
+  const link = el("a", "", pr.replace(/^https:\/\/github\.com\//, ""));
+  link.href = pr;
+  link.target = "_blank";
+  link.rel = "noopener";
+  const cell = el("div", "v");
+  cell.append(link);
+  return cell;
+};
+
+function applySummary(run) {
+  const started = new Date(run.startedAt);
+  const time = started.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const asked = el("div", "v", run.prompt === null ? "—" : `"${short(run.prompt, 120)}"`);
+  if (run.prompt !== null) asked.title = run.prompt;
+  const ago = el("span", "", formatDuration(Date.now() - started.getTime()));
+  ago.dataset.since = String(started.getTime());
+  const startedValue = el("div", "v", `${time} · `);
+  startedValue.append(ago, " ago");
+  const wasReadOnly = readOnly;
+  readOnly = run.policies.values.interaction === false;
+  const policies = Object.entries(run.policies.values)
+    .map(([name, value]) => `${name}: ${value} (${run.policies.sources[name] ?? "default"})`)
+    .join(" · ");
+  $("#runSummary").replaceChildren(
+    summaryCell("asked", asked),
+    summaryCell("started", startedValue),
+    summaryCell("status", RUN_STATUS_WORDS[run.status] ?? run.status),
+    summaryCell("pr", prCell(run.pr)),
+    summaryCell("policies", policies),
+  );
+  // The summary can arrive after the files, which then still show their comment controls.
+  if (readOnly !== wasReadOnly) {
+    renderHead();
+    refresh();
+  }
+  runStatus = run.status;
+  renderRelaunch();
+  if (steps.length === 0) renderSteps();
+}
+
+function applySteps(body) {
+  steps = body.steps;
+  const finished = steps.filter((step) => step.status !== "pending" && step.status !== "running");
+  $("#stepCount").textContent = steps.length === 0 ? "" : `${finished.length}/${steps.length}`;
+  renderSteps();
+}
+
+/* ---------- sessions ---------- */
+
+{
+  const POLL_MS = 3000;
+  const PAGE = 150;
+  const CLIP = 12000;
+  const LANES = ["var(--rep)", "var(--info)", "var(--warn)", "var(--ok)", "var(--del)"];
+  const EMPTY_TOKENS = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const num = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
+  const usd = (n) => `$${n.toFixed(2)}`;
+  const time = (ts) => (ts ? new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
+  const dur = (ms) => {
+    if (ms == null || Number.isNaN(ms)) return "";
+    if (ms < 1000) return `${ms} ms`;
+    if (ms < 60000) return `${(ms / 1000).toFixed(1)} s`;
+    return `${Math.round(ms / 60000)} min`;
+  };
+  const shortModel = (m) => String(m ?? "").replace(/^claude-/, "");
+  // Fenced code, inline code and bold; everything else is escaped text.
+  const md = (text) =>
+    String(text)
+      .split(/```[a-zA-Z0-9_-]*\n?/)
+      .map((part, i) =>
+        i % 2
+          ? `<pre>${esc(part.replace(/\n$/, ""))}</pre>`
+          : esc(part).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>"),
+      )
+      .join("");
+  const clip = (s) => (s.length > CLIP ? `${s.slice(0, CLIP)}\n… (${(s.length - CLIP).toLocaleString()} more characters)` : s);
+  // A tool result is a string or Claude's content blocks; images are counted, not shown.
+  const textOf = (c) => {
+    if (typeof c === "string") return c;
+    if (Array.isArray(c)) return c.map((b) => (b?.type === "text" ? b.text : b?.type === "image" ? "[image]" : "")).join("\n");
+    return c == null ? "" : JSON.stringify(c, null, 2);
+  };
+  const imagesIn = (c) => (Array.isArray(c) ? c.filter((b) => b?.type === "image").length : 0);
+  const listText = (v) => [v].flat().map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("\n");
+  const fileName = (path) => String(path).split("/").filter(Boolean).at(-1) ?? "";
+
+  const fold = (base, label, text) => ({ ...base, kind: "fold", label, text: clip(text) });
+
+  // The fold label for a message the agent was handed, or null for a prompt the person typed.
+  function contextFold(entry, text) {
+    const t = text.trim();
+    if (entry.subType === "toolInjection") return "Hook · added context";
+    if (t.startsWith("<environment_context>")) return "Context · environment";
+    if (t.startsWith("# AGENTS.md instructions for")) return "Instructions · AGENTS.md";
+    const skill = /^Base directory for this skill: (\S+)/.exec(t);
+    if (skill) return `Skill loaded · ${fileName(skill[1])}`;
+    if (entry.subType === "taskNotification" || t.startsWith("<task-notification>")) {
+      return `Background task finished · ${/<summary>([^<]*)/.exec(text)?.[1] ?? ""}`;
+    }
+    if (t.startsWith("Another Claude session sent a message") || t.startsWith("<agent-message ")) {
+      return "Subagent report";
+    }
+    if (t.startsWith("<system-reminder>")) return "Reminder added by Claude Code";
+    return null;
+  }
+
+  // A user line is often context the agent was handed, not something the person typed.
+  const userItem = (base, entry, text) => {
+    const t = text.trim();
+    if (entry.subType === "compactSummary") return { ...base, kind: "summary", text: clip(text) };
+    // what the parent agent asked a subagent; shown as the session asking it
+    if (entry.subType === "agentPrompt") return { ...base, kind: "user", text: clip(text) };
+    if (t.startsWith("Stop hook feedback:")) return { ...base, kind: "hook", text: clip(text) };
+    const label = contextFold(entry, text);
+    if (label !== null) return fold(base, label, text);
+    if (entry.details?.promptSource === "queued") return { ...base, kind: "queued", text: clip(text) };
+    if (entry.subType) return { ...base, kind: "meta", tag: /^<([a-z-]+)/.exec(t)?.[1] ?? "context", text: clip(text) };
+    return { ...base, kind: "user", text: clip(text) };
+  };
+
+  const messageItem = (base, entry, usage) => {
+    const content = entry.content ?? {};
+    if (content.type === "image") return { ...base, kind: "user", text: "[image]" };
+    if (content.type === "reasoning") {
+      return content.value?.trim() ? { ...base, kind: "thinking", text: clip(content.value), model: entry.model, usage } : null;
+    }
+    const text = content.value ?? "";
+    // a person's prompt, or text the agent's program handed it (role "harness")
+    if (entry.role !== "agent") return userItem(base, entry, text);
+    if (!text.trim()) return null;
+    if (entry.model === "<synthetic>") return { ...base, kind: "note", text: `Claude Code: ${text.slice(0, 200)}` };
+    return { ...base, kind: "assistant", text: clip(text), model: entry.model, usage };
+  };
+
+  // custom entries keep the source object in details: the attachment, or the whole record.
+  const customItem = (base, entry) => {
+    const d = entry.details ?? {};
+    switch (entry.subType) {
+      case "instructions": {
+        const files = d.files ?? [];
+        return fold(base, `Instructions · ${files.map((f) => fileName(f.path)).join(", ")}`, files.map((f) => `── ${f.path}\n${f.content}`).join("\n\n"));
+      }
+      case "invoked_skills": {
+        const skills = d.skills ?? [];
+        return fold(base, `Skills restored after compaction · ${skills.map((k) => k.name).join(", ")}`, skills.map((k) => k.content).join("\n\n"));
+      }
+      default:
+        return null;
+    }
+  };
+
+  const toolItem = (base, entry, call, usage) => ({
+    ...base,
+    kind: "tool",
+    id: call?.toolId ?? entry.details?.callId,
+    name: call?.toolName ?? entry.details?.name ?? "tool",
+    input: call?.toolInput ?? entry.details?.input,
+    status: call?.status ?? "pending",
+    // the store sends null for a call whose result has not arrived
+    result: call?.result == null ? undefined : clip(textOf(call.result)),
+    images: imagesIn(call?.result),
+    ms: call?.resultAt && entry.timestamp ? Date.parse(call.resultAt) - Date.parse(entry.timestamp) : undefined,
+    model: entry.model,
+    usage,
+  });
+
+  // a terminal colour code, built from its escape character so the source holds no control byte
+  const ANSI_COLOR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+  const localCommandItem = (base, d = {}) => {
+    if (d.command) return { ...base, kind: "command", text: `${d.command} ${d.args ?? ""}`.trim() };
+    const out = String(d.stdout ?? "").replaceAll(ANSI_COLOR, "").trim();
+    return out ? { ...base, kind: "note", text: out } : null;
+  };
+
+  // One entry → one record, or null for what the reader never sees (toolResult entries are
+  // shown inside their call).
+  const itemOf = (entry, calls, usageOf) => {
+    const base = { key: entry.id, ts: entry.timestamp };
+    const usage = usageOf(entry);
+    switch (entry.msgType) {
+      case "message":
+        return messageItem(base, entry, usage);
+      case "toolCall":
+        return toolItem(base, entry, calls.get(entry.id), usage);
+      case "hookCall":
+        if (entry.details?.phase === "context") {
+          return fold(base, `Hook · ${entry.details.hookEvent ?? entry.details.hookName ?? "hook"} added context`, listText(entry.details.additionalContext));
+        }
+        // a blocking hook's reason went back to the agent
+        return entry.details?.type === "hook_blocking_error" ? { ...base, kind: "hook", text: clip(entry.details.reason ?? "") } : null;
+      case "localCommand":
+        return localCommandItem(base, entry.details);
+      case "compaction":
+        return { ...base, kind: "compaction" };
+      case "custom":
+        return customItem(base, entry);
+      default:
+        return null;
+    }
+  };
+
+  const sumTokens = (rows) =>
+    rows.reduce(
+      (t, u) => ({ input: t.input + u.input, output: t.output + u.output, cacheRead: t.cacheRead + u.cacheRead, cacheWrite: t.cacheWrite + u.cacheWrite }),
+      EMPTY_TOKENS,
+    );
+
+  // One agent: the main session, or one subagent. Entries arrive in line order within an agent.
+  // A model call's tokens show once, on the first reply text it wrote; the totals add up every
+  // call, those with no text or no block of their own included.
+  const isReplyText = (e) => e.msgType === "message" && e.content?.type === "text" && e.content.value?.trim();
+  const trackOf = (entries, calls, responses) => {
+    const stamps = entries.map((e) => e.timestamp).filter(Boolean).sort();
+    const byId = new Map(responses.map((r) => [r.id, r]));
+    const first = new Map();
+    for (const e of entries) if (e.responseId && isReplyText(e) && !first.has(e.responseId)) first.set(e.responseId, e.id);
+    const usageOf = (e) => (e.responseId && first.get(e.responseId) === e.id ? byId.get(e.responseId)?.tokens ?? undefined : undefined);
+    const models = responses.map((r) => r.model).filter((m) => m && m !== "<synthetic>");
+    return {
+      items: entries.map((e) => itemOf(e, calls, usageOf)).filter((it) => it !== null),
+      tokens: sumTokens(responses.map((r) => r.tokens).filter(Boolean)),
+      models: [...new Set(models)],
+      first: stamps[0],
+      last: stamps.at(-1),
+    };
+  };
+
+  // A session's detail → its main log plus one log per subagent, each ready to render.
+  const logsOf = (summary, detail, index) => {
+    const calls = new Map(detail.toolCalls.map((c) => [c.entryId, c]));
+    const group = (rows) => {
+      const by = new Map();
+      for (const r of rows) by.set(r.agentId, [...(by.get(r.agentId) ?? []), r]);
+      return by;
+    };
+    const byAgent = group(detail.entries);
+    const responsesOf = group(detail.responses);
+    const mainEntries = byAgent.get("main") ?? [];
+    const sessionName = `Session ${index + 1}`;
+    const key = `s:${summary.id}`;
+    const main = {
+      ...trackOf(mainEntries, calls, responsesOf.get("main") ?? []),
+      tokensUnavailable: detail.session.tokensUnavailable ?? undefined,
+      key, sessionKey: key, sessionName, name: sessionName, isSub: false, lane: "var(--accent)",
+      status: detail.session.status, agent: detail.session.agent, kind: `${detail.session.agent} · main`,
+      // Both are on the session row; the store sends null when the agent recorded none.
+      title: detail.session.title ?? undefined,
+      cost: detail.session.cost ?? undefined,
+      subagents: detail.subagents,
+      fresh: index ? `Started fresh after Session ${index}` : "",
+    };
+    const subs = detail.subagents.map((s, i) => ({
+      ...trackOf(byAgent.get(s.agentId) ?? [], calls, responsesOf.get(s.agentId) ?? []),
+      key: `${key}/${s.agentId}`, sessionKey: key, sessionName, isSub: true, lane: LANES[i % LANES.length], status: "ended",
+      name: s.description ?? s.agentId, kind: s.agentType ?? "subagent", toolUseId: s.spawnToolUseId,
+    }));
+    return [main, ...subs];
+  };
+
+  let logs = [];
+  let summaries = [];
+  const details = new Map();
+  const state = { key: "", tab: "conversation", q: "", limit: PAGE, usage: false, showTools: false };
+  // Each log keeps its own place: tab, search, how much is loaded, and scroll position.
+  const views = new Map();
+  let pollTimer = null;
+  let polling = false;
+  // polls in a row that found no session or failed; QUIET_POLLS of them and the tab stops asking
+  const QUIET_POLLS = 20;
+  let quietPolls = 0;
+  let listFailed = false;
+
+  const pane = () => $("#sessionsPane");
+  const current = () => logs.find((a) => a.key === state.key);
+  const subOf = (key) => logs.find((a) => a.key === key);
+  const byToolUse = () => new Map(logs.filter((a) => a.isSub && a.toolUseId).map((a) => [a.toolUseId, a.key]));
+  const spanOf = (a) => (a.first && a.last ? Date.parse(a.last) - Date.parse(a.first) : null);
+  const tools = (a) => a.items.filter((i) => i.kind === "tool");
+  const msgs = (a) => a.items.filter((i) => i.kind === "user" || i.kind === "assistant");
+  const inTok = (t) => t.input + t.cacheRead + t.cacheWrite;
+  const SUBAGENT_TOOLS = ["Agent", "Task", "spawnAgent"];
+  const summaryOf = (t) => {
+    const i = t.input ?? {};
+    // Claude names a file file_path; a Codex fileChange carries its files as changes[].path.
+    return i.command ?? i.file_path ?? i.changes?.map((c) => c.path).join(", ") ?? i.description ?? i.pattern ?? i.url ?? i.query ?? JSON.stringify(i).slice(0, 160);
+  };
+
+  const card = (a) => `
+    <button class="ses-agent ${a.isSub ? "ses-sub" : ""}" data-key="${esc(a.key)}" aria-current="${a.key === state.key}" style="--lane:${a.lane}">
+      <span class="ses-name"><span class="ses-sw"></span><span>${esc(a.name)}<span class="ses-kind">${esc(a.kind)} · ${esc(a.models.map(shortModel).join(", "))}</span>${a.fresh ? `<span class="ses-fresh">${esc(a.fresh)}</span>` : ""}</span></span>
+      <span class="ses-nums"><span>${msgs(a).length} msg</span><span>${tools(a).length} tools</span><span>${dur(spanOf(a))}</span></span>
+    </button>`;
+
+  const renderRail = () => {
+    const mains = logs.filter((a) => !a.isSub);
+    $("#sesRailLabel").textContent = `Sessions · ${mains.length}`;
+    $("#sesAgents").innerHTML = mains
+      .map((m) => {
+        const subs = logs.filter((a) => a.isSub && a.sessionKey === m.key);
+        return card(m) + (subs.length ? `<div class="ses-subs"><div class="ses-label">Subagents · ${subs.length}</div>${subs.map(card).join("")}</div>` : "");
+      })
+      .join("");
+    $("#sesRailNote").textContent = "Each session lists the subagents it started. Every log keeps its own place when you come back to it.";
+  };
+
+  const usageTable = (a) => {
+    const rows = a.cost ? Object.entries(a.cost.byModel).sort((x, y) => y[1] - x[1]) : [];
+    return `<table>
+        <tr><th>Tokens</th><th class="ses-r">Count</th></tr>
+        <tr><td>Input, new</td><td class="ses-r">${a.tokens.input.toLocaleString()}</td></tr>
+        <tr><td>Input, read from cache</td><td class="ses-r">${a.tokens.cacheRead.toLocaleString()}</td></tr>
+        <tr><td>Input, written to cache</td><td class="ses-r">${a.tokens.cacheWrite.toLocaleString()}</td></tr>
+        <tr><td>Output</td><td class="ses-r">${a.tokens.output.toLocaleString()}</td></tr>
+      </table>
+      ${rows.length ? `<table><tr><th>Cost by model</th><th class="ses-r">USD</th></tr>${rows.map(([m, c]) => `<tr><td>${esc(shortModel(m))}</td><td class="ses-r">${usd(c)}</td></tr>`).join("")}</table>
+        <p>Cost is what Claude Code recorded for the whole session, subagents and background calls included.</p>` : ""}`;
+  };
+
+  const renderHead = () => {
+    const a = current();
+    const failed = tools(a).filter((t) => t.status === "failure").length;
+    const facts = [
+      ["Started", a.first ? new Date(a.first).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "—"],
+      ["Duration", dur(spanOf(a)) || "—"],
+      ...(a.cost ? [["Cost", usd(a.cost.totalUsd), "ses-money"]] : []),
+      ...(a.tokensUnavailable
+        ? [["Tokens", `not available <small>${esc(a.tokensUnavailable)}</small>`]]
+        : [
+            ["Tokens in", `${num(inTok(a.tokens))} <small>${num(a.tokens.cacheRead)} cached</small>`],
+            ["Tokens out", num(a.tokens.output)],
+          ]),
+      ["Tool calls", `${tools(a).length}${failed ? ` <small class="ses-bad">· ${failed} failed</small>` : ""}`],
+      ["Messages", msgs(a).length],
+      ...(a.isSub ? [] : [["Subagents", a.subagents.length]]),
+    ];
+    $("#sesHead").innerHTML = `
+      <div class="ses-crumb">sessions<span>/</span>${esc(a.sessionName)}${a.isSub ? "<span>/</span>subagent" : ""}${a.fresh ? `<span>·</span>${esc(a.fresh.toLowerCase())}` : ""}</div>
+      <h1 class="ses-h1" style="--lane:${a.lane}">${esc(a.isSub ? a.name : `${a.sessionName}${a.title ? ` · ${a.title}` : ""}`)}
+        <span class="ses-status ${a.status}">${a.status}</span>
+        ${a.isSub ? `<span class="ses-status ses-sub">${esc(a.kind)}</span>` : ""}
+      </h1>
+      <dl class="ses-facts">
+        ${facts.map(([l, v, c]) => `<div class="ses-fact ${c ?? ""}"><dt class="ses-label">${l}</dt><dd>${v}</dd></div>`).join("")}
+        <button class="ses-usage-toggle" id="sesUsageBtn" type="button">${state.usage ? "Hide usage" : "Usage details"}</button>
+      </dl>
+      <div class="ses-usage ${state.usage ? "open" : ""}">${usageTable(a)}</div>
+      <div class="ses-stabs" role="tablist">
+        ${[["conversation", "Conversation", a.items.length], ["tools", "Tool calls", tools(a).length], ["failures", "Failures", failed]]
+          .map(([k, l, n]) => `<button class="ses-stab ${k === "failures" && n ? "ses-bad" : ""}" role="tab" data-tab="${k}" aria-selected="${state.tab === k}">${l}<span class="ses-n">${n}</span></button>`)
+          .join("")}
+        ${state.tab === "conversation" ? `<label class="ses-tgl"><input type="checkbox" id="sesToolsT" ${state.showTools ? "checked" : ""}>Show tool calls</label>` : ""}
+        <input class="ses-search" id="sesQ" type="search" placeholder="Search this log" value="${esc(state.q)}">
+      </div>`;
+    $("#sesUsageBtn").onclick = () => {
+      state.usage = !state.usage;
+      renderHead();
+    };
+    if ($("#sesToolsT")) $("#sesToolsT").onchange = (e) => {
+      state.showTools = e.target.checked;
+      renderPanel();
+    };
+    $("#sesQ").oninput = (e) => {
+      state.q = e.target.value;
+      state.limit = PAGE;
+      renderPanel();
+    };
+  };
+
+  const actor = (who, cls, extra, ts) => `<div class="ses-actor"><b class="${cls}">${who}</b>${extra ?? ""}<span class="ses-t">${time(ts)}</span></div>`;
+  const usageOf = (u) => (u ? `<span class="ses-m">${num(inTok(u))} in · ${num(u.output)} out</span>` : "");
+  const pill = (label, text, ts) =>
+    `<details class="ses-fold"><summary>❖ <b>${esc(label)}</b><i>${esc(String(text).slice(0, 90))}</i><span class="ses-mono" style="font-size:11px">${time(ts)}</span></summary><pre>${esc(text)}</pre></details>`;
+
+  const toolBlock = (it) => {
+    const sub = subOf(byToolUse().get(it.id));
+    return `<details class="ses-tool ${it.status}">
+      <summary><span class="ses-tname">${esc(it.name)}</span><span class="ses-tsum">${esc(summaryOf(it))}</span><span class="ses-dur">${dur(it.ms)}</span><span class="ses-st ${it.status}">${it.status}</span></summary>
+      ${sub ? `<button class="ses-open-sub" data-key="${esc(sub.key)}" style="--lane:${sub.lane}">Open subagent log →</button>` : ""}
+      <div class="ses-part"><div class="ses-label">Input</div><pre>${esc(JSON.stringify(it.input, null, 2))}</pre></div>
+      <div class="ses-part"><div class="ses-label">Result${it.images ? ` · ${it.images} image(s)` : ""}</div><pre>${esc(it.result ?? "No result yet")}</pre></div>
+    </details>`;
+  };
+
+  // The card for a call that started a subagent: the way into that subagent's log.
+  const annex = (it) => {
+    const sub = subOf(byToolUse().get(it.id));
+    if (!sub) return toolBlock(it);
+    return `<div class="ses-annex" style="--lane:${sub.lane}">
+      <div class="ses-annex-head"><span class="ses-ini">${esc(sub.name.slice(0, 1).toUpperCase())}</span>
+        <div><p class="ses-aname">${esc(sub.name)}</p><p class="ses-adesc">subagent · ${esc(sub.kind)} · ${esc(sub.models.map(shortModel).join(", "))}</p>
+        <p class="ses-anums"><span>${msgs(sub).length} msg</span><span>${tools(sub).length} tools</span><span>${dur(spanOf(sub))}</span><span>${num(inTok(sub.tokens) + sub.tokens.output)} tok</span><span class="ses-st ${it.status}">${it.status === "success" ? "finished" : it.status}</span></p></div></div>
+      <div class="ses-task">${pill("Task it was given", it.input?.prompt ?? "")}</div>
+      <div class="ses-annex-actions"><button class="ses-abtn" data-key="${esc(sub.key)}">View logs →</button></div>
+    </div>`;
+  };
+
+  // bendit-flow's orchestrate writes one-line markers: "▶ name (stage skill)", "▶ name (subagent)",
+  // "✓ name completed", "⇄ name: model".
+  const marker = (a, it) => {
+    const t = String(it.text).trim();
+    if (t.includes("\n")) return null;
+    const m = /^▶ (.+?) \((?:stage (.+)|(subagent))\)$/.exec(t);
+    if (m) {
+      const next = m[3] ? a.items.slice(a.items.indexOf(it) + 1).find((x) => x.kind === "tool" && byToolUse().has(x.id)) : null;
+      const sub = next ? subOf(byToolUse().get(next.id)) : null;
+      return `<div class="ses-stage"><span class="ses-tag">Stage</span><b>${esc(m[1])}</b>
+        <span class="ses-how">${m[3] ? "ran as a subagent" : `runs here, skill ${esc(m[2])}`}</span>
+        ${sub ? `<button class="ses-alink" data-key="${esc(sub.key)}" style="color:${sub.lane}">Open ${esc(sub.name)} →</button>` : ""}
+        <span class="ses-mono" style="margin-left:auto;font-size:11px;color:var(--muted)">${time(it.ts)}</span></div>`;
+    }
+    const done = /^✓ (.+)$/.exec(t);
+    if (done) return `<div class="ses-stage-done">✓ ${esc(done[1])}</div>`;
+    const model = /^⇄ (.+?): (.+)$/.exec(t);
+    if (model) return `<div class="ses-stage-model">⇄ next stage ${esc(model[1])} uses ${esc(shortModel(model[2]))}</div>`;
+    return null;
+  };
+
+  const record = (a, it) => {
+    switch (it.kind) {
+      case "user":
+        return a.isSub
+          ? actor(esc(a.sessionName), "ses-person", `<span class="ses-m">asked this subagent</span>`, it.ts) + `<div class="ses-body">${md(it.text)}</div>`
+          : actor("Person", "ses-person", "", it.ts) + `<div class="ses-body">${md(it.text)}</div>`;
+      case "command":
+        return actor("Person", "ses-person", `<span class="ses-m">ran a command</span>`, it.ts) + `<div class="ses-cmdbox">${esc(it.text)}</div>`;
+      case "queued":
+        return actor("Person", "ses-person", `<span class="ses-m">typed while the agent was busy</span>`, it.ts) + `<div class="ses-cmdbox">${esc(it.text)}</div>`;
+      case "assistant":
+        return marker(a, it) ?? actor("Agent", "ses-agentname", `<span class="ses-m">${esc(shortModel(it.model))}</span>${usageOf(it.usage)}`, it.ts) + `<div class="ses-body">${md(it.text)}</div>`;
+      case "thinking":
+        return pill("Thinking", it.text, it.ts);
+      case "tool":
+        return SUBAGENT_TOOLS.includes(it.name) ? annex(it) : toolBlock(it);
+      case "summary":
+        return pill("Summary the agent wrote when compacting", it.text, it.ts);
+      case "hook":
+        return pill("A stop hook sent the agent back to work", String(it.text).replace(/^Stop hook feedback:\s*/, ""), it.ts);
+      case "meta":
+        return pill(`Context added · ${it.tag}`, it.text, it.ts);
+      case "fold":
+        return pill(it.label, it.text, it.ts);
+      case "note":
+        return `<div class="ses-sysline">${esc(it.text)} · ${time(it.ts)}</div>`;
+      default:
+        return "";
+    }
+  };
+
+  const matches = (it) => !state.q.trim() || JSON.stringify(it).toLowerCase().includes(state.q.trim().toLowerCase());
+  const isCompact = (it, links) => (it.kind === "tool" && !links.has(it.id)) || ["thinking", "fold", "hook", "summary"].includes(it.kind);
+
+  const renderPanel = () => {
+    const a = current();
+    const links = byToolUse();
+    if (state.tab !== "conversation") {
+      const list = tools(a).filter((t) => state.tab === "tools" || t.status === "failure").filter(matches);
+      $("#sesPanel").innerHTML = list.length
+        ? `<table class="ses-calls"><tr><th class="ses-label">Time</th><th class="ses-label">Tool</th><th class="ses-label">What</th><th class="ses-label">Took</th><th class="ses-label">Status</th></tr>
+          ${list.map((t) => `<tr data-jump="${esc(t.key)}"><td class="ses-mono">${time(t.ts)}</td><td class="ses-mono"><b>${esc(t.name)}</b></td><td class="ses-sum">${esc(summaryOf(t))}</td><td class="ses-mono">${dur(t.ms)}</td><td><span class="ses-st ${t.status}">${t.status}</span></td></tr>`).join("")}</table>`
+        : `<div class="ses-empty">${state.tab === "failures" ? "No tool call failed." : "No tool calls."}</div>`;
+      return;
+    }
+    // Hiding tool calls keeps subagent cards: they are how you reach a subagent's log.
+    const list = a.items.filter((it) => state.showTools || it.kind !== "tool" || links.has(it.id)).filter(matches);
+    const shown = list.slice(0, state.limit);
+    $("#sesPanel").innerHTML = `<div class="ses-stream" style="--lane:${a.lane}">${
+      shown
+        .map((it) =>
+          it.kind === "compaction"
+            ? `<div class="ses-divider">Context compacted</div>`
+            : `<div class="ses-rec ${isCompact(it, links) ? "ses-compact" : ""} ${it.kind === "assistant" && marker(a, it) ? "ses-marker" : ""}" id="ses-${esc(it.key)}">${record(a, it)}</div>`,
+        )
+        .join("") || `<div class="ses-empty">Nothing matches.</div>`
+    }</div>
+      ${list.length > shown.length ? `<button class="ses-more" id="sesMore">Show more (${list.length - shown.length} left)</button>` : ""}`;
+    if ($("#sesMore")) $("#sesMore").onclick = () => {
+      state.limit += PAGE;
+      renderPanel();
+    };
+  };
+
+  const render = () => {
+    if (current() === undefined) {
+      $("#sesRailLabel").textContent = "Sessions · 0";
+      $("#sesAgents").replaceChildren();
+      $("#sesHead").replaceChildren();
+      $("#sesPanel").innerHTML = `<div class="ses-empty">No agent session is recorded for this run yet. A session appears here a few seconds after its agent starts.</div>`;
+      return;
+    }
+    renderRail();
+    // A refresh never rebuilds the head while the reader is typing in its search box.
+    if (document.activeElement?.id !== "sesQ") renderHead();
+    renderPanel();
+  };
+
+  const go = (key) => {
+    if (key === state.key) return;
+    views.set(state.key, { tab: state.tab, q: state.q, limit: state.limit, scroll: pane().scrollTop });
+    const saved = views.get(key) ?? { tab: "conversation", q: "", limit: PAGE, scroll: 0 };
+    Object.assign(state, { key, tab: saved.tab, q: saved.q, limit: saved.limit });
+    renderRail();
+    renderHead();
+    renderPanel();
+    pane().scrollTop = saved.scroll;
+  };
+
+  // null for a failed request, a network failure included: the next poll tries again
+  const fetchJson = async (path) => {
+    try {
+      const res = await fetchSignedIn(path);
+      return res.ok ? await res.json() : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // Fetches the list, then the whole log of every session that is live or whose stored copy is
+  // not final: an ended session's log never changes, so once its ended copy is held it is not
+  // fetched again.
+  const refresh = async () => {
+    const list = await fetchJson(`/api/runs/${encodeURIComponent(runId)}/sessions`);
+    listFailed = list === null;
+    if (list === null) {
+      $("#sesPanel").innerHTML = `<div class="ses-empty">Could not load this run's sessions.</div>`;
+      return;
+    }
+    summaries = list.sessions;
+    const stale = summaries.filter((s) => s.status === "live" || details.get(s.id)?.session.status !== "ended");
+    const fetched = await Promise.all(stale.map((s) => fetchJson(`/api/runs/${encodeURIComponent(runId)}/sessions/${encodeURIComponent(s.id)}`)));
+    stale.forEach((s, i) => {
+      if (fetched[i]) details.set(s.id, fetched[i]);
+    });
+    logs = summaries.filter((s) => details.has(s.id)).flatMap((s, i) => logsOf(s, details.get(s.id), i));
+    if (!current()) state.key = logs[0]?.key ?? "";
+    render();
+  };
+
+  // A run still going can gain a session at any tick, even while every listed one has ended; an
+  // unknown status (the summary not yet in) counts as going.
+  const runGoesOn = () => runStatus === null || ["starting", "running", "blocked"].includes(runStatus);
+
+  // A finished run's sessions are copied on the server's next pass, and a request can fail on a
+  // dropped connection, so an empty or failed list is asked again for a while before the tab
+  // settles on it.
+  const keepPolling = () => {
+    quietPolls = listFailed || summaries.length === 0 ? quietPolls + 1 : 0;
+    return runGoesOn() || summaries.some((s) => s.status === "live") || (quietPolls > 0 && quietPolls < QUIET_POLLS);
+  };
+
+  const poll = async () => {
+    pollTimer = null;
+    if (pane().hidden) return;
+    polling = true;
+    try {
+      await refresh();
+    } catch {
+      listFailed = true;
+    } finally {
+      polling = false;
+    }
+    if (!pane().hidden && keepPolling()) pollTimer = setTimeout(poll, POLL_MS);
+  };
+
+  const openSessions = () => {
+    showView("sessions");
+    quietPolls = 0;
+    if (pollTimer === null && !polling) void poll();
+  };
+
+  $("#tabSessions").addEventListener("click", openSessions);
+  pane().addEventListener("click", (e) => {
+    const key = e.target.closest("[data-key]")?.dataset.key;
+    if (key) return go(key);
+    const tab = e.target.closest("[data-tab]")?.dataset.tab;
+    if (tab) {
+      state.tab = tab;
+      renderHead();
+      renderPanel();
+      return;
+    }
+    const jump = e.target.closest("[data-jump]")?.dataset.jump;
+    if (!jump) return;
+    Object.assign(state, { tab: "conversation", limit: Number.MAX_SAFE_INTEGER, showTools: true });
+    renderHead();
+    renderPanel();
+    const row = document.getElementById(`ses-${jump}`);
+    row?.querySelector("details")?.setAttribute("open", "");
+    row?.scrollIntoView({ block: "center" });
+  });
+}
+
+$("#tabArtifacts").addEventListener("click", () => showView("artifacts"));
+$("#tabWorkflow").addEventListener("click", () => showView("workflow"));
+$("#tabTerminal").addEventListener("click", () => openTerminal());
+$("#reattachBtn").addEventListener("click", () => attach());
+
+function connect() {
+  const source = new EventSource(`/runs/${runId}/stream`);
+  const setLive = (on) => $("#live").classList.toggle("off", !on);
+  source.onopen = () => setLive(true);
+  source.onerror = () => {
+    setLive(false);
+    checkSignedIn();
+  };
+  source.addEventListener("files", (e) => applyFiles(JSON.parse(e.data)));
+  source.addEventListener("file", (e) => onFile(JSON.parse(e.data)));
+  source.addEventListener("agent", (e) => applyAgent(JSON.parse(e.data)));
+  source.addEventListener("comments", (e) => applyComments(JSON.parse(e.data)));
+  source.addEventListener("steps", (e) => applySteps(JSON.parse(e.data)));
+  source.addEventListener("summary", (e) => applySummary(JSON.parse(e.data)));
+}
+
+async function load() {
+  $("#runId").textContent = runId;
+  const res = await fetchSignedIn(`/runs/${runId}/files`);
+  if (!res.ok) {
+    $("#docHost").replaceChildren(el("p", "empty", "No run with this id."));
+    return;
+  }
+  await applyFiles(await res.json());
+  connect();
+}
+
+addEventListener("hashchange", async () => {
+  const { path, section } = parseHash();
+  if (path !== current && files.some((f) => f.path === path)) await select(path);
+  if (section) goToSection(section);
+});
+
+load();
+</script>
+</html>

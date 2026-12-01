@@ -1,0 +1,37 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.5.14/schema.json",
+  "files": {
+    "includes": [
+      "packages/**",
+      "skills/create-workspace/**",
+      "skills/ticket-fetcher/**",
+      "skills/baseline/**",
+      "skills/qa/**",
+      "!skills/qa/references",
+      "skills/retro/**",
+      "skills/fix/**",
+      "!skills/fix/evals",
+      "skills/code-review/**",
+      "!skills/code-review/references",
+      "!skills/code-review/evals",
+      "skills/review-regression-tests/**",
+      "!skills/review-regression-tests/references",
+      "skills/planning/**",
+      "!skills/planning/references",
+      "!skills/planning/evals",
+      "skills/learn/**",
+      "!skills/learn/evals",
+      "skills/run-tests/**",
+      "skills/test-duplicates/**",
+      "skills/audit-sort/**",
+      "skills/audit-publish/**",
+      "*.json",
+      "!packages/cli/src/sdk-types.json",
+      "!packages/sdk/src/migrations",
+      "!!.worktrees"
+    ]
+  },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
+  "linter": { "enabled": true, "rules": { "preset": "recommended" } },
+  "assist": { "actions": { "source": { "organizeImports": "on" } } }
+}

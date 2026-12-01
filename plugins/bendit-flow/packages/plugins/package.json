@@ -1,0 +1,15 @@
+{
+  "name": "@bendit-flow/plugins",
+  "version": "0.0.13",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@bendit-flow/core": "workspace:*"
+  }
+}

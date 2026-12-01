@@ -1,0 +1,27 @@
+dot-not-commit
+.DS_Store
+.worktrees/
+docs/*
+!docs/learnings/
+!docs/adr/
+!docs/guide/
+code-review-workspace
+dev-docs
+.bendit-flow/
+.env
+.env.local
+.env.bendit-flow
+.env.local
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+node_modules/
+dist/
+*.bun-build
+
+skill-review.json
+
+# npm packages laid out for a release (scripts/npm-packages.ts)
+npm/

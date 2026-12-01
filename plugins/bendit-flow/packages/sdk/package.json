@@ -1,0 +1,23 @@
+{
+  "name": "@bendit-flow/sdk",
+  "version": "0.0.13",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./internal": "./src/internal.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:generate:sessions": "drizzle-kit generate --config drizzle.sessions.config.ts --name session_logs"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.4",
+    "yaml": "^2.9.1",
+    "zod": "^4"
+  },
+  "devDependencies": {
+    "drizzle-kit": "0.31.11"
+  }
+}

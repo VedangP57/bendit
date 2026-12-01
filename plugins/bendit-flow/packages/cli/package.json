@@ -1,0 +1,25 @@
+{
+  "name": "@bendit-flow/cli",
+  "version": "0.0.13",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "bendit-flow-dev": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "bun build ./src/index.ts --compile --bytecode --format=esm --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/bendit-flow",
+    "build:all": "for t in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do bun build ./src/index.ts --compile --bytecode --format=esm --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target=bun-$t --outfile dist/bendit-flow-$t || exit 1; done"
+  },
+  "dependencies": {
+    "@commander-js/extra-typings": "^15.0.0",
+    "@bendit-flow/core": "workspace:*",
+    "@bendit-flow/sdk": "workspace:*",
+    "@bendit-flow/server": "workspace:*",
+    "commander": "^15.0.0",
+    "zod": "^4"
+  }
+}

@@ -730,13 +730,36 @@ describe("a question in a run", () => {
     expect(noticed).toEqual({ kind: "allow" });
   });
 
-  test("SC521 (regression): with no saved policies, or from a session no run knows, questionGuard allows and records nothing, and questionNotice still records the question", async () => {
+  test("a run the environment names that the database does not have, or a session not linked to it, refuses the question; a session outside any run is still asked", async () => {
+    const { cwd, deps } = await setUp(running);
+    const ask = (sessionId: string) =>
+      use(
+        cwd,
+        { kind: "question", questions: [{ question: "Ship?", options: ["Yes"] }] },
+        { sessionId },
+      );
+
+    const missing = await runPreToolUse(ask("s1"), questionGuard, {
+      ...deps,
+      env: { ...deps.env, BENDIT_FLOW_RUN_ID: "r-gone" },
+    });
+    const unlinked = await runPreToolUse(ask("s-unlinked"), questionGuard, deps);
+    const plain = await runPreToolUse(ask("s-unlinked"), questionGuard, { ...deps, env: {} });
+
+    expect(missing.kind === "deny" && missing.message).toContain("r-gone");
+    expect(unlinked.kind === "deny" && unlinked.message).toContain("not linked");
+    expect(plain).toEqual({ kind: "allow" });
+  });
+
+  test("SC521 (regression): with no saved policies, or from a session that names no run, questionGuard allows and records nothing, and questionNotice still records the question", async () => {
     const { cwd, deps, events } = await runWithDesignOpen();
     const call = use(cwd, ask, { toolName: "AskUserQuestion" });
     const stranger = use(cwd, ask, { toolName: "AskUserQuestion", sessionId: "s-9" });
 
     expect(await runPreToolUse(call, questionGuard, deps)).toEqual({ kind: "allow" });
-    expect(await runPreToolUse(stranger, questionGuard, deps)).toEqual({ kind: "allow" });
+    expect(await runPreToolUse(stranger, questionGuard, { ...deps, env: {} })).toEqual({
+      kind: "allow",
+    });
     expect(await events()).toEqual([]);
 
     expect(await runPreToolUse(call, questionNotice, deps)).toEqual({ kind: "allow" });

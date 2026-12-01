@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Exec, ExecResult } from "@bendit-flow/sdk";
 import { evaluate, summarize, verdict } from "./doctor.ts";
 import {
@@ -286,6 +289,8 @@ describe("uninstallPlugin", () => {
 });
 
 describe("benditCheck", () => {
+  const NO_USER = { CLAUDE_CONFIG_DIR: mkdtempSync(join(tmpdir(), "bendit-user-")) };
+  const LAUNCH = { enabledPlugins: { "bendit@bendit": true } };
   const INSTALL = "/cache/bendit/bendit/0.6.0";
   const SELFCHECK = `${INSTALL}/scripts/selfcheck.py`;
   const bendit = (extra: Record<string, unknown> = {}) => ({
@@ -299,7 +304,7 @@ describe("benditCheck", () => {
   });
   const rowFor = async (replies: Replies) => {
     const { exec, calls } = recordingExec(replies);
-    const row = await evaluate(benditCheck("claude-bin"), { root: "/p", exec });
+    const row = await evaluate(benditCheck("claude-bin", NO_USER, LAUNCH), { root: "/p", exec });
     return { row, calls, report: summarize([row]) };
   };
 
@@ -357,6 +362,50 @@ describe("benditCheck", () => {
       expect(calls).toEqual([LIST, SELFCHECK]);
       expect(verdict(report)).toBe("READY");
     }
+  });
+
+  // A repository whose launched session would see SETTINGS as the given layer.
+  const withSettings = async (where: "project" | "local" | "user", settings: unknown) => {
+    const root = mkdtempSync(join(tmpdir(), "bendit-root-"));
+    const user = mkdtempSync(join(tmpdir(), "bendit-user-"));
+    const dir = where === "user" ? user : join(root, ".claude");
+    mkdirSync(dir, { recursive: true });
+    const file = where === "local" ? "settings.local.json" : "settings.json";
+    writeFileSync(join(dir, file), JSON.stringify(settings));
+    const { exec } = recordingExec({
+      [LIST]: { stdout: JSON.stringify([bendit({ projectPath: root })]) },
+      [SELFCHECK]: { code: 0, stdout: "selfcheck: all 12 hooks answered their probe\n" },
+    });
+    return { root, user, exec };
+  };
+
+  test.each(["project", "local", "user"] as const)(
+    "FAIL when the %s settings turn every hook off with disableAllHooks, since the launched session would run no guard",
+    async (where) => {
+      const { root, user, exec } = await withSettings(where, { disableAllHooks: true });
+
+      const row = await evaluate(benditCheck("claude-bin", { CLAUDE_CONFIG_DIR: user }, LAUNCH), {
+        root,
+        exec,
+      });
+
+      expect(row.status).toBe("fail");
+      expect(row.detail).toContain("disableAllHooks");
+    },
+  );
+
+  test("the launch's own --settings win over a project that turns bendit off, and FAIL when they do not turn it on", async () => {
+    const { root, user, exec } = await withSettings("local", {
+      enabledPlugins: { "bendit@bendit": false },
+    });
+    const env = { CLAUDE_CONFIG_DIR: user };
+
+    const on = await evaluate(benditCheck("claude-bin", env, LAUNCH), { root, exec });
+    const off = await evaluate(benditCheck("claude-bin", env, {}), { root, exec });
+
+    expect(on.status).toBe("ok");
+    expect(off.status).toBe("fail");
+    expect(off.detail).toContain("enabledPlugins");
   });
 
   test("Codex sessions run without bendit's guards, which the codex row says as a WARN", async () => {

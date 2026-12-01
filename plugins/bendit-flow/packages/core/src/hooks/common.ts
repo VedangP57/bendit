@@ -50,6 +50,35 @@ export const findSessionState = async (
   return state === null ? undefined : { run, state };
 };
 
+// For a safety hook: the run this session belongs to and its state, or undefined when the session
+// names no run (BENDIT_FLOW_RUN_ID unset) or its run is not initialized yet. A session that names a
+// run it cannot be tied to throws, so the hook refuses: the run missing from bendit-flow.db, the
+// session not linked to it (link-session failed or never ran), or no saved state.
+export const requireSessionState = async (
+  input: Readonly<{ agent: AgentType; sessionId: string }>,
+  deps: HookDeps,
+): Promise<Readonly<{ run: RunRef; state: State }> | undefined> => {
+  const runId = deps.env.BENDIT_FLOW_RUN_ID;
+  if (!runId) return undefined;
+  const run = await deps.storage.runs.findRun(runId);
+  if (run === undefined) {
+    throw new Error(`BENDIT_FLOW_RUN_ID names run ${runId}, which bendit-flow.db does not have`);
+  }
+  const linked = run.sessions.some(
+    (session) => session.agent === input.agent && session.sessionId === input.sessionId,
+  );
+  if (!linked) {
+    throw new Error(
+      `${input.agent} session ${input.sessionId} is not linked to run ${runId}: its ` +
+        "session-start link (link-session) failed or never ran",
+    );
+  }
+  if (run.name === null) return undefined;
+  const state = await deps.storage.runs.readState(run.id);
+  if (state === null) throw new Error(`run ${run.name} has no saved state`);
+  return { run: { id: run.id, cwd: run.cwd, name: run.name }, state };
+};
+
 // What an agent is told when it tries to reach a person in a run with interaction off.
 export const noAnswerMessage = (done: string): string =>
   "No one will answer in this run. If a sensible default exists, use it and record it as an " +

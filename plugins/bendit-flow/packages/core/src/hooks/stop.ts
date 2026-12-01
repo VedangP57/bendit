@@ -29,7 +29,13 @@ import { stopTerminal } from "../agents/common.ts";
 import { benditFlowTerminalHost } from "../agents/tmux.ts";
 import { startContextStep, startModelStep } from "../context-step.ts";
 import { completeContextStep, findContextPlanNode, finishStep, orchestrateLine } from "../runs.ts";
-import { findSessionRun, noAnswerMessage, recordRunEvent, stopFailed } from "./common.ts";
+import {
+  findSessionRun,
+  noAnswerMessage,
+  recordRunEvent,
+  requireSessionState,
+  stopFailed,
+} from "./common.ts";
 import { isLearnOfferOpen } from "./pre-tool-use.ts";
 
 const RUN_ENDED: ReadonlySet<string> = new Set(["workflow.completed", "workflow.failed"]);
@@ -374,13 +380,12 @@ const failUnansweredNode = async (
 // throws: a failure refuses a run session's turn once (stopFailed), and never one outside a run.
 export const runStopHook = async (input: StopInput, deps: HookDeps): Promise<HookReply> => {
   try {
-    const run = await findSessionRun(input, deps);
-    if (run === undefined) {
-      deps.log.debug({ sessionId: input.sessionId }, "stop allowed: not a bendit-flow run session");
+    const found = await requireSessionState(input, deps);
+    if (found === undefined) {
+      deps.log.debug({ sessionId: input.sessionId }, "stop allowed: no initialized run named");
       return ALLOW;
     }
-    const state = await deps.storage.runs.readState(run.id);
-    if (state === null) return ALLOW;
+    const { run, state } = found;
     const [{ touchedRun, toolCalls }, events] = await Promise.all([
       readTranscriptFacts(input, state),
       deps.storage.runs.readEvents(run.id),

@@ -37,6 +37,8 @@ import {
   devPluginDir,
   foldModelSwitch,
   isOpen,
+  memoryStorage,
+  openExistingStorage,
   openStorage,
   runMode,
   runScriptFile,
@@ -140,6 +142,15 @@ let opened: IStorage | undefined;
 // Each orchestrate command is a process of its own; it opens bendit-flow.db on first use and keeps it.
 const storage = (): IStorage => {
   opened ??= openStorage(benditFlowHome());
+  return opened;
+};
+
+// What a hook reads and writes. A session that names a run gets the home's bendit-flow.db, which
+// only the server and CLI create: a hook never makes one, since a run looked up in an empty database
+// is never found and nothing would be refused. A session naming no run touches no database.
+const hookStorage = (): IStorage => {
+  if (!process.env.BENDIT_FLOW_RUN_ID) return memoryStorage();
+  opened ??= openExistingStorage(benditFlowHome());
   return opened;
 };
 
@@ -646,7 +657,7 @@ const addHookCommand = <H extends Readonly<{ advisory?: true }>>(
         return;
       }
       const reply = await Promise.resolve()
-        .then(() => answer(stdin, { storage: storage(), env: process.env, log }, handler))
+        .then(() => answer(stdin, { storage: hookStorage(), env: process.env, log }, handler))
         .catch((error: unknown) => {
           log.error({ err: error }, `hook ${spec.name} failed`);
           if (failClosed) refuseHook(spec.name, opts.handler, stdin, errorText(error));

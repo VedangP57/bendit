@@ -1,13 +1,13 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Event, NodeRun, State } from "./contracts.ts";
 import type { CommentDraft } from "./events.ts";
 import type { Project, RunDraft } from "./registry.ts";
 import type { IStorage } from "./repositories.ts";
-import { memoryStorage, openStorage } from "./storage.ts";
+import { memoryStorage, openExistingStorage, openStorage } from "./storage.ts";
 
 const TABLES = [
   "api_tokens",
@@ -876,5 +876,23 @@ describe("comments", () => {
     storage = await seedCommented();
     await storage.runs.removeRun("r-1");
     expect(await storage.comments.list("r-1")).toEqual([]);
+  });
+});
+
+describe("openExistingStorage", () => {
+  test("refuses a home with no bendit-flow.db and creates nothing, not even the folder", () => {
+    const home = join(mkdtempSync(join(tmpdir(), "bendit-flow-existing-")), "home");
+
+    expect(() => openExistingStorage(home)).toThrow("no bendit-flow.db");
+    expect(existsSync(home)).toBe(false);
+  });
+
+  test("opens a database the server or CLI already made", async () => {
+    const home = mkdtempSync(join(tmpdir(), "bendit-flow-existing-"));
+    await openStorage(home).close();
+
+    const storage = openExistingStorage(home);
+    expect(await storage.runs.findRun("r-1")).toBeUndefined();
+    await storage.close();
   });
 });

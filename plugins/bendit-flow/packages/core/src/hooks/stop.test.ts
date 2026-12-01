@@ -754,12 +754,25 @@ describe("runStopHook", () => {
     });
   });
 
-  test("a session the run does not own is never blocked and nothing is logged", async () => {
+  test("a launched session whose link to the run is missing has its turn refused once, saying so, and nothing is logged; outside a run nothing is blocked", async () => {
     const { deps } = await setUp(planOpen);
     const other = { ...input(undefined), sessionId: "other" };
-    expect(await runStopHook(other, deps)).toEqual({ kind: "allow" });
+
+    const refused = await runStopHook(other, deps);
+
+    expect(refused.kind === "continue" && refused.message).toContain("not linked");
+    expect(await runStopHook({ ...other, stopHookActive: true }, deps)).toEqual({ kind: "allow" });
     expect(await runStopHook(input(undefined), { ...deps, env: {} })).toEqual({ kind: "allow" });
     expect(await deps.storage.runs.readEvents("r-1")).toEqual([]);
+  });
+
+  test("a run the environment names that the database does not have refuses the turn", async () => {
+    const { deps } = await setUp(planOpen);
+    const env = { ...deps.env, BENDIT_FLOW_RUN_ID: "r-gone" };
+
+    const reply = await runStopHook(input(undefined), { ...deps, env });
+
+    expect(reply.kind === "continue" && reply.message).toContain("r-gone");
   });
 });
 

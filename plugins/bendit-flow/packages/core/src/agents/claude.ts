@@ -356,7 +356,7 @@ export const claudeProvider = ({
         run: checkBinary(binary),
       },
       pluginCheck("claude", binary, VERSION),
-      benditCheck(binary),
+      benditCheck(binary, process.env, claudeSettings([])),
       claudeConfigCheck(process.env),
     ],
     launch,

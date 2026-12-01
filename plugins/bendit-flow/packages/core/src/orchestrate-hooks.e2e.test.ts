@@ -67,6 +67,46 @@ describe("orchestrate hook pre-tool-use fails closed", () => {
   });
 });
 
+describe("a run the environment names, in a home with no bendit-flow.db", () => {
+  const ASK = JSON.stringify({
+    session_id: "s1",
+    tool_name: "AskUserQuestion",
+    tool_input: { questions: [{ question: "Ship?", options: [{ label: "Yes" }] }] },
+  });
+  const STOP = JSON.stringify({ session_id: "s1", stop_hook_active: false });
+  const hook = (home: string, args: readonly string[], input: string, env: Env) =>
+    orchestrate(tempDir(), home, ["hook", ...args], env, input);
+  const refused = (result: Readonly<{ code: number | null; stdout: string; stderr: string }>) =>
+    result.code === 2 ||
+    JSON.parse(result.stdout || "{}").hookSpecificOutput?.permissionDecision === "deny" ||
+    JSON.parse(result.stdout || "{}").decision === "block";
+
+  test("question-guard and continue-workflow refuse, and the hook creates no database", () => {
+    const home = tempDir();
+    const env = { BENDIT_FLOW_RUN_ID: "r-1" };
+
+    const guard = ["pre-tool-use", "--agent", "claude", "--handler", "question-guard"];
+    const stop = ["stop", "--agent", "claude", "--handler", "continue-workflow"];
+    const asked = hook(home, guard, ASK, env);
+    const stopped = hook(home, stop, STOP, env);
+
+    expect(refused(asked)).toBe(true);
+    expect(asked.stderr + asked.stdout).toContain("bendit-flow.db");
+    expect(refused(stopped)).toBe(true);
+    expect(existsSync(join(home, "bendit-flow.db"))).toBe(false);
+  });
+
+  test("a plain session that names no run is let through and creates no database", () => {
+    const home = tempDir();
+
+    const guard = ["pre-tool-use", "--agent", "claude", "--handler", "question-guard"];
+    const stop = ["stop", "--agent", "claude", "--handler", "continue-workflow"];
+    expect(hook(home, guard, ASK, {})).toMatchObject({ code: 0, stdout: "" });
+    expect(hook(home, stop, STOP, {})).toMatchObject({ code: 0, stdout: "" });
+    expect(existsSync(join(home, "bendit-flow.db"))).toBe(false);
+  });
+});
+
 describe("SC26: orchestrate hook stop", () => {
   const STOP = JSON.stringify({ session_id: "s1", stop_hook_active: false });
   const RUN_ENV = { BENDIT_FLOW_RUN_ID: "r-1" };

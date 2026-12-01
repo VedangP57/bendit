@@ -129,6 +129,7 @@ export {
 export {
   memorySessionStore,
   memoryStorage,
+  openExistingStorage,
   openSessionStore,
   openStorage,
   useStorage,

@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { type Check, type Exec, fail, ok, parseJson, type Result, warn } from "@bendit-flow/sdk";
 import { isCompiled } from "@bendit-flow/sdk/internal";
 import * as z from "zod";
@@ -120,12 +123,70 @@ const findBendit = (listJson: string, root: string) => {
 const offLine = (stdout: string): string =>
   stdout.split("\n").find((line) => line.includes("OFF")) ?? firstLine(stdout);
 
-// bendit-flow requires bendit: its guards must be live in every session a run launches. The run's
-// settings turn bendit@bendit on (claudeSettings), so the row checks that Claude has it installed and
-// on for this repository, and that every bendit hook still starts: bendit's own self-check fires
+const SettingsSchema = z.looseObject({
+  disableAllHooks: z.boolean().optional(),
+  enabledPlugins: z.record(z.string(), z.unknown()).optional(),
+});
+type Layer = Readonly<{ where: string; settings: z.infer<typeof SettingsSchema> }>;
+
+// A settings file Claude reads; a missing or unreadable one adds nothing, as for Claude.
+const readLayer = async (where: string): Promise<Layer> => {
+  const text = await readFile(where, "utf8").catch(() => "");
+  const json = parseJson(text);
+  return { where, settings: SettingsSchema.safeParse(json.ok ? json.value : {}).data ?? {} };
+};
+
+const MANAGED_SETTINGS =
+  process.platform === "darwin"
+    ? "/Library/Application Support/ClaudeCode/managed-settings.json"
+    : "/etc/claude-code/managed-settings.json";
+
+// The settings a session a run launches in ROOT starts with, lowest precedence first: user,
+// project, local, the launch's own --settings, managed.
+const launchLayers = async (
+  root: string,
+  env: Readonly<Record<string, string | undefined>>,
+  launch: unknown,
+): Promise<readonly Layer[]> => {
+  const userDir = env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude");
+  const files = await Promise.all(
+    [
+      join(userDir, "settings.json"),
+      join(root, ".claude", "settings.json"),
+      join(root, ".claude", "settings.local.json"),
+    ].map(readLayer),
+  );
+  const flag = { where: "the run's --settings", settings: SettingsSchema.parse(launch) };
+  return [...files, flag, await readLayer(MANAGED_SETTINGS)];
+};
+
+// Why bendit's hooks would not run in a launched session with these settings, or undefined.
+export const launchProblem = (layers: readonly Layer[]): string | undefined => {
+  const hooksOff = layers.findLast((layer) => layer.settings.disableAllHooks !== undefined);
+  if (hooksOff?.settings.disableAllHooks === true) {
+    return `${hooksOff.where} sets disableAllHooks, so a launched session runs no hook at all`;
+  }
+  const enabled = layers.findLast(
+    (layer) => layer.settings.enabledPlugins?.["bendit@bendit"] !== undefined,
+  );
+  if (enabled?.settings.enabledPlugins?.["bendit@bendit"] !== true) {
+    const where = enabled?.where ?? "no settings";
+    return `${where} leaves bendit@bendit out of enabledPlugins, so a launched session loads no bendit hook`;
+  }
+  return undefined;
+};
+
+// bendit-flow requires bendit: its guards must be live in every session a run launches. The row
+// checks that Claude has bendit installed and on for this repository; that the settings a launched
+// session starts with (user, project, local, the run's own --settings LAUNCH, managed) leave hooks on
+// and bendit@bendit enabled; and that every bendit hook still starts: bendit's own self-check fires
 // each one's probe. (selfcheck.py --session answers only for the window it runs in, not a session
 // yet to launch.)
-export const benditCheck = (binary: string): Check => ({
+export const benditCheck = (
+  binary: string,
+  env: Readonly<Record<string, string | undefined>>,
+  launch: unknown,
+): Check => ({
   name: "bendit",
   fix: BENDIT_FIX,
   run: async ({ root, exec }) => {
@@ -139,12 +200,16 @@ export const benditCheck = (binary: string): Check => ({
         "bendit is not installed and on for this repository, so runs would have no guards",
       );
     }
+    const problem = launchProblem(await launchLayers(root, env, launch));
+    if (problem !== undefined) return fail(problem);
     const selfcheck = `${found.installPath}/scripts/selfcheck.py`;
     const checked = await exec("python3", [selfcheck], root);
     if (checked.code !== 0)
       return fail(`bendit ${found.version}: a hook is off: ${offLine(checked.stdout)}`);
     return ok(
-      `bendit ${found.version}: on for this repository, every hook answered its self-check`,
+      `bendit ${found.version}: on for this repository and in launched sessions, every hook ` +
+        "answered its self-check. Its Stop gate and bendit-flow's share stop_hook_active: after " +
+        "either sends the agent back, the other lets that turn end instead of refusing",
     );
   },
 });

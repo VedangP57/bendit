@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { openDatabase, SESSION_MIGRATIONS } from "./db.ts";
@@ -32,6 +32,14 @@ const sqliteStorage = (sqlite: Database): IStorage => {
 export const openStorage = (home: string): IStorage => {
   mkdirSync(home, { recursive: true, mode: 0o700 });
   return sqliteStorage(openDatabase(join(home, "bendit-flow.db")));
+};
+
+// For the agent hooks: HOME/bendit-flow.db only if the server or CLI already made it. A hook that
+// made an empty one would find no run in it and so let the call through.
+export const openExistingStorage = (home: string): IStorage => {
+  const path = join(home, "bendit-flow.db");
+  if (!existsSync(path)) throw new Error(`no bendit-flow.db in ${home}`);
+  return sqliteStorage(openDatabase(path));
 };
 
 export const memoryStorage = (): IStorage => sqliteStorage(openDatabase(":memory:"));

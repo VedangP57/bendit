@@ -69,8 +69,8 @@ describe("agentProvider binaries", () => {
       await Promise.all(provider.checks.map((check) => check.run({ root: "/repo", exec })));
       await provider.launch({ cwd: "/repo" });
 
-      // the plugin rows (bendit-flow, and bendit for claude) ask the same binary
-      expect([...new Set(checked)]).toEqual([binary]);
+      // claude: its version, then the bendit row's plugin list (the bendit-flow row skips in dev)
+      expect(checked).toEqual(agent === "claude" ? [binary, binary] : [binary]);
       expect(launched.map((argv) => argv[0])).toEqual([binary]);
     }
   });

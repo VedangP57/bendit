@@ -26,6 +26,7 @@ import {
   noAnswerSubagentMessage,
   recordRunEvent,
   recordSessionEvent,
+  requireSessionState,
 } from "./common.ts";
 import {
   expandPath,
@@ -209,7 +210,7 @@ export const questionGuard: PreToolUseHandler = {
   name: "question-guard",
   run: async (use, deps) => {
     if (use.call.kind !== "question") return ALLOW;
-    const found = await findSessionState(use, deps);
+    const found = await requireSessionState(use, deps);
     if (found === undefined || readPolicies(found.state.policies).interaction) return ALLOW;
     const events = await deps.storage.runs.readEvents(found.run.id);
     if (!use.subagent && isLearnOfferQuestion(found.state, events)) {

@@ -18,6 +18,7 @@ import { findRunningLeaf } from "@bendit-flow/sdk/internal";
 import * as z from "zod";
 import BASH_ANTIPATTERNS from "../../vendor/bash-antipatterns.sh" with { type: "text" };
 import { orchestrateLine } from "../runs.ts";
+import { isInsideDir } from "../workflow/done.ts";
 import {
   findSessionRun,
   findSessionState,
@@ -29,7 +30,7 @@ import {
   recordSessionEvent,
   requireSessionState,
 } from "./common.ts";
-import { globReaches, storeReference } from "./store-reference.ts";
+import { braceExpand, globReaches, inAHome, storeReference } from "./store-reference.ts";
 import {
   expandPath,
   type PathBase,
@@ -118,22 +119,33 @@ const realOf = (path: string): string => {
   }
 };
 
-const within = (home: string, path: string): boolean =>
-  path === home || path.startsWith(`${home}/`);
-
 // The home a file tool's path reaches, or the path itself when it cannot be resolved (fail closed).
-// A search rooted above a home walks it too.
+// A search rooted above a home walks it too. Braces are expanded (Claude's Glob expands them), and
+// a path is in a home by filesystem identity or lowercased path: macOS volumes ignore letter case.
 const homeReached = (path: string, base: PathBase, search: boolean): string | undefined => {
-  const abs = path === "" ? undefined : expandPath(path, base);
-  if (abs === undefined) return path === "" ? "(no path)" : path;
-  const forms = GLOB.test(abs) ? [abs] : [abs, realOf(abs)];
-  return flowHomes(base).find((home) =>
-    forms.some((form) =>
-      GLOB.test(form)
-        ? globReaches(form, home)
-        : within(home, form) || (search && within(form, home)),
-    ),
-  );
+  if (path === "") return "(no path)";
+  let spellings: readonly string[];
+  try {
+    spellings = braceExpand(path);
+  } catch {
+    return path;
+  }
+  const homes = flowHomes(base);
+  for (const spelling of spellings) {
+    const abs = expandPath(spelling, base);
+    if (abs === undefined) return path;
+    const forms = GLOB.test(abs) ? [abs] : [abs, realOf(abs)];
+    const hit = homes.find((home) =>
+      forms.some((form) =>
+        GLOB.test(form)
+          ? globReaches(form, home)
+          : inAHome(form, [home]) ||
+            (search && isInsideDir(form.toLowerCase(), home.toLowerCase())),
+      ),
+    );
+    if (hit !== undefined) return hit;
+  }
+  return undefined;
 };
 
 const HOME_MESSAGE =

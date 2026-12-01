@@ -131,6 +131,54 @@ const write = (path: string): ToolCall => ({ kind: "file-write", path });
 const shell = (command: string): ToolCall => ({ kind: "shell", command });
 
 describe("recordGuard through runPreToolUse", () => {
+  test("round 3: another letter case, braces, backticks, cd, same-command variables, find piped on, rg -. and archivers reach the home and are refused; the same forms elsewhere are not", async () => {
+    const { cwd, deps } = await setUp();
+    const user = process.env.HOME ?? "";
+    const flow = join(user, ".bendit-flow");
+    await mkdir(join(user, "proj"), { recursive: true });
+    await mkdir(flow, { recursive: true });
+    const env = { ...deps.env, BENDIT_FLOW_HOME: flow };
+    const verdictOf = (call: ToolCall, toolName: string) =>
+      runPreToolUse(use(cwd, call, { toolName }), recordGuard, { ...deps, env });
+    const refused: readonly (readonly [ToolCall, string])[] = [
+      [shell("cat ~/.BENDIT-FLOW/token.key"), "Bash"],
+      [shell("cp ~/.Bendit-Flow/token.key /tmp/k"), "Bash"],
+      [shell("cat ~/.bendit-flow{,}/token.key"), "Bash"],
+      [shell("cat ~/.bendit-{flow,x}/token.key"), "Bash"],
+      [shell("cat `printf %s ~/.bendit-flow`/token.key"), "Bash"],
+      [shell("cd ~ && cat .b*/token.key"), "Bash"],
+      [shell("d=~/.b*-flow; cat $d/token.key"), "Bash"],
+      [shell("find ~ -maxdepth 2 -name token.key -print0 | xargs -0 cat"), "Bash"],
+      [shell("rg -. deadbeef ~"), "Bash"],
+      [shell("pax -w -f /tmp/x ~"), "Bash"],
+      [shell("7z a /tmp/x.7z ~"), "Bash"],
+      [write("~/.Bendit-Flow/.env"), "Write"],
+      [{ kind: "file-read", paths: ["~/.BENDIT-FLOW/token.key"], search: false }, "Read"],
+      [{ kind: "file-read", paths: [".", "~/.bendit-{flow,x}/*"], search: true }, "Glob"],
+    ];
+    const allowed: readonly (readonly [ToolCall, string])[] = [
+      [shell("cat ~/PROJ/README.md"), "Bash"],
+      [shell("cat ~/proj{1,2}/README.md"), "Bash"],
+      [shell("cat `printf %s README.md`"), "Bash"],
+      [shell("cd ~/proj && cat *.md"), "Bash"],
+      [shell("d=~/proj; cat $d/README.md"), "Bash"],
+      [shell("find . -name '*.ts' -print0 | xargs -0 wc -l"), "Bash"],
+      [shell("rg -. TODO src"), "Bash"],
+      [shell("pax -w -f /tmp/x src"), "Bash"],
+      [{ kind: "file-read", paths: [".", "{src,lib}/**/*.ts"], search: true }, "Glob"],
+    ];
+    for (const [call, toolName] of refused) {
+      const verdict = await verdictOf(call, toolName);
+      expect({ call, kind: verdict.kind }).toEqual({ call, kind: "deny" });
+    }
+    for (const [call, toolName] of allowed) {
+      expect({ call, verdict: await verdictOf(call, toolName) }).toEqual({
+        call,
+        verdict: { kind: "allow" },
+      });
+    }
+  });
+
   test("a Write, Edit, Read, Grep or Glob reaching anywhere in the bendit-flow home is refused, the opt-ins' .env and token.key included; files elsewhere and a repo's .bendit-flow are not", async () => {
     const { cwd, home, deps } = await setUp();
     const link = join(await realpath(await mkdtemp(join(tmpdir(), "pre-tool-link-"))), "h");

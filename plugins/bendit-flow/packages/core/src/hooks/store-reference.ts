@@ -1,4 +1,5 @@
-import { basename, join, matchesGlob } from "node:path";
+import { statSync } from "node:fs";
+import { basename, dirname, join, matchesGlob } from "node:path";
 import { isInsideDir } from "../workflow/done.ts";
 import { expandPath, type PathBase, shellCommands } from "./write-targets.ts";
 
@@ -36,13 +37,128 @@ const SHOWS_ONLY_GIT: ReadonlySet<string> = new Set([
 ]);
 const NAMES = ["bendit-flow.db", "bendit-flow-token-key"];
 const HOME_VARIABLE = /\$\{?BENDIT_FLOW_HOME\b/;
-// The default home under any user's home folder, however it is spelled.
+// The default home under any user's home folder, however it is spelled, in any letter case: a
+// macOS volume ignores case, so ~/.BENDIT-FLOW/token.key opens the real key.
 const HOME_WORD =
-  /(?:^|[\s=:"'(])(?:~[\w.-]*|\$\{?HOME\}?|\/Users\/[^/\s"']+|\/home\/[^/\s"']+|\/root|\/var\/root)\/\.bendit-flow(?:-dev)?(?:\/|$|[\s"')])/;
+  /(?:^|[\s=:"'(`])(?:~[\w.-]*|\$\{?HOME\}?|\/Users\/[^/\s"']+|\/home\/[^/\s"']+|\/root|\/var\/root)\/\.bendit-flow(?:-dev)?(?:\/|$|[\s"')`])/i;
 const RUN_TIME = /[$`*?[]/;
 const GLOB = /[*?[]/;
+const BRACE_LIMIT = 256;
+const SUBSTITUTION = /\$\(([^()]*)\)|`([^`]*)`/g;
+const ASSIGNMENT =
+  /(?:^|[;&|\n(]|\bexport\s+|\s)\s*([A-Za-z_]\w*)=((?:"[^"]*"|'[^']*'|[^\s;&|)])*)/g;
+const SEARCHERS: ReadonlySet<string> = new Set(["grep", "egrep", "fgrep", "rg", "ag"]);
+const SEARCH_VALUED: ReadonlySet<string> = new Set([
+  "-e",
+  "-f",
+  "-m",
+  "-A",
+  "-B",
+  "-C",
+  "-g",
+  "--glob",
+  "-t",
+  "--type",
+  "-T",
+  "-j",
+  "-M",
+  "--regexp",
+  "--file",
+  "--max-count",
+  "--context",
+  "--include",
+  "--exclude",
+  "--exclude-dir",
+]);
+const FIND_ACTIONS: ReadonlySet<string> = new Set([
+  "-exec",
+  "-execdir",
+  "-ok",
+  "-okdir",
+  "-delete",
+  "-fprint",
+  "-fprint0",
+  "-fprintf",
+  "-fls",
+]);
+// What takes a list of files and runs, reads or archives each: a find/fd feeding one walks the home.
+const FEEDERS = /\|\s*(?:xargs|parallel|cpio|pax)\b|\bwhile\b[^;]*\bread\b|<\s*<\(/;
+const COPIERS: ReadonlySet<string> = new Set([
+  "cp",
+  "mv",
+  "ln",
+  "scp",
+  "rsync",
+  "ditto",
+  "install",
+]);
+const ARCHIVERS: ReadonlySet<string> = new Set([
+  "tar",
+  "bsdtar",
+  "gtar",
+  "zip",
+  "pax",
+  "cpio",
+  "7z",
+  "7za",
+  "7zz",
+  "7zr",
+]);
 
-// An absolute glob that can match HOME or a path in it, compared folder by folder.
+// a{b,c}d is abd and acd; ${...} is a variable. Throws past BRACE_LIMIT words (the caller refuses).
+export const braceExpand = (word: string): readonly string[] => {
+  for (let i = 0; i < word.length; i += 1) {
+    if (word[i] !== "{" || word[i - 1] === "$") continue;
+    let depth = 0;
+    const commas: number[] = [];
+    let j = i;
+    for (; j < word.length; j += 1) {
+      if (word[j] === "{") depth += 1;
+      else if (word[j] === "}") {
+        depth -= 1;
+        if (depth === 0) break;
+      } else if (word[j] === "," && depth === 1) commas.push(j);
+    }
+    if (j >= word.length) return [word];
+    if (commas.length === 0) {
+      i = j;
+      continue;
+    }
+    const cuts = [i, ...commas, j];
+    const out: string[] = [];
+    for (let k = 0; k + 1 < cuts.length; k += 1) {
+      const part = word.slice((cuts[k] ?? 0) + 1, cuts[k + 1]);
+      out.push(...braceExpand(word.slice(0, i) + part + word.slice(j + 1)));
+      if (out.length > BRACE_LIMIT) throw new Error("brace expansion too long");
+    }
+    return out;
+  }
+  return [word];
+};
+
+// d=... set earlier in this same command, for $d and ${d} later on.
+const assignmentsOf = (command: string): ReadonlyMap<string, string> => {
+  const found = new Map<string, string>();
+  for (const [, name = "", raw = ""] of command.matchAll(ASSIGNMENT)) {
+    const value = /^(["']).*\1$/.test(raw) ? raw.slice(1, -1) : raw;
+    if (!value.includes("$(") && !value.includes("`")) found.set(name, value);
+  }
+  return found;
+};
+
+const substitute = (word: string, values: ReadonlyMap<string, string>): string =>
+  word.replace(
+    /\$\{(\w+)\}|\$(\w+)/g,
+    (whole, braced, bare) => values.get(braced ?? bare) ?? whole,
+  );
+
+const homesOf = (here: PathBase): readonly string[] => [
+  here.benditFlowHome,
+  join(here.home, ".bendit-flow"),
+  join(here.home, ".bendit-flow-dev"),
+];
+
+// An absolute glob that can match HOME or a path in it, compared folder by folder, in any case.
 export const globReaches = (pattern: string, home: string): boolean => {
   const parts = pattern.split("/").filter((part) => part !== "");
   const wanted = home.split("/").filter((part) => part !== "");
@@ -50,23 +166,38 @@ export const globReaches = (pattern: string, home: string): boolean => {
     const part = parts[i];
     if (part === undefined) return false;
     if (part === "**") return true;
-    if (!matchesGlob(name, part)) return false;
+    if (name.startsWith(".") && !part.startsWith(".")) return false;
+    if (!matchesGlob(name.toLowerCase(), part.toLowerCase())) return false;
   }
   return true;
 };
 
-// A glob word that the shell could expand into a home: ~/.b*-flow is the home even when it is not there.
-const globIntoHome = (word: string, here: PathBase): boolean => {
-  if (!GLOB.test(word)) return false;
-  const abs = expandPath(word, here);
-  if (abs === undefined) return false;
-  const homes = [
-    here.benditFlowHome,
-    join(here.home, ".bendit-flow"),
-    join(here.home, ".bendit-flow-dev"),
-  ];
-  return homes.some((home) => globReaches(abs, home));
+const identity = (path: string): string | undefined => {
+  try {
+    const stat = statSync(path);
+    return `${stat.dev}:${stat.ino}`;
+  } catch {
+    return undefined;
+  }
 };
+
+// Inside a home by filesystem identity where the path exists (one of its folders IS the home,
+// however it is spelled), else by lowercased path.
+export const inAHome = (path: string, homes: readonly string[]): boolean => {
+  const lower = path.toLowerCase();
+  if (homes.some((home) => isInsideDir(home.toLowerCase(), lower))) return true;
+  const ids = new Set(homes.map(identity).filter((id) => id !== undefined));
+  if (ids.size === 0) return false;
+  for (let at = path; ; at = dirname(at)) {
+    const id = identity(at);
+    if (id !== undefined && ids.has(id)) return true;
+    if (dirname(at) === at) return false;
+  }
+};
+
+// A folder holding a home (or the home): copying, archiving or searching it whole takes the home.
+const aboveAHome = (path: string | undefined, homes: readonly string[]): boolean =>
+  path !== undefined && homes.some((home) => isInsideDir(path.toLowerCase(), home.toLowerCase()));
 
 // echo, printf, or git commit/tag/log/show/diff/notes show text and open no file; a pipe anywhere
 // in the call could hand that text to a shell, so then they count like any other command.
@@ -87,27 +218,128 @@ const sqliteFileUnknown = (args: readonly string[]): boolean => {
   return false;
 };
 
-const insideHome = (path: string | undefined, base: PathBase): boolean =>
-  path !== undefined && isInsideDir(base.benditFlowHome, path);
+type Judge = Readonly<{
+  here: PathBase;
+  homes: readonly string[];
+  values: ReadonlyMap<string, string>;
+}>;
 
-const namesStore = (word: string, here: PathBase): boolean =>
-  NAMES.some((name) => word.includes(name)) ||
-  HOME_VARIABLE.test(word) ||
-  HOME_WORD.test(word) ||
-  word.includes(here.benditFlowHome) ||
-  insideHome(expandPath(word, here), here) ||
-  globIntoHome(word, here);
+// One spelling of a word: brace-expanded and with this command's variables substituted.
+const namesStoreAs = (word: string, { here, homes }: Judge): boolean => {
+  const lower = word.toLowerCase();
+  if (NAMES.some((name) => lower.includes(name))) return true;
+  if (HOME_VARIABLE.test(word) || HOME_WORD.test(word)) return true;
+  if (homes.some((home) => lower.includes(home.toLowerCase()))) return true;
+  const abs = expandPath(word, here);
+  if (abs === undefined) return false;
+  return GLOB.test(abs) ? homes.some((home) => globReaches(abs, home)) : inAHome(abs, homes);
+};
+
+// A word names the store or reaches a home in any spelling; a brace too long to expand refuses.
+const namesStore = (word: string, judge: Judge): boolean => {
+  for (const [, dollar, tick] of word.matchAll(SUBSTITUTION)) {
+    const inner = dollar ?? tick ?? "";
+    if (inner.split(/\s+/).some((part) => part !== "" && namesStore(part, judge))) return true;
+  }
+  let words: readonly string[];
+  try {
+    words = braceExpand(word);
+  } catch {
+    return true;
+  }
+  return words.some(
+    (one) => namesStoreAs(one, judge) || namesStoreAs(substitute(one, judge.values), judge),
+  );
+};
+
+const operands = (args: readonly string[]): readonly string[] =>
+  args.filter((arg) => !arg.startsWith("-"));
+
+// grep/rg/ag (and git grep) may search FOR the store's names: their pattern is not a path.
+const searchPaths = (args: readonly string[]): readonly string[] => {
+  const paths: string[] = [];
+  let pattern = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
+    if (SEARCH_VALUED.has(arg)) {
+      if (arg === "-e" || arg === "--regexp" || arg === "-f" || arg === "--file") pattern = true;
+      if (arg === "-f" || arg === "--file") paths.push(args[i + 1] ?? "");
+      i += 1;
+    } else if (!arg.startsWith("-")) {
+      if (pattern) paths.push(arg);
+      pattern = true;
+    }
+  }
+  return paths;
+};
+
+// rg's --hidden in any spelling: -., -uu, -uuu, also inside a cluster.
+const hiddenFlag = (arg: string): boolean =>
+  arg === "--hidden" ||
+  arg === "--unrestricted" ||
+  (/^-[A-Za-z.]+$/.test(arg) && (arg.includes(".") || (arg.match(/u/g)?.length ?? 0) >= 2));
+
+const resolveIn = (word: string, judge: Judge): string | undefined =>
+  expandPath(substitute(word, judge.values), judge.here);
+
+// A walk, search, copy or archive that takes a whole folder above the home with it.
+const takesHome = (
+  name: string,
+  args: readonly string[],
+  command: string,
+  judge: Judge,
+): boolean => {
+  const above = (word: string): boolean => aboveAHome(resolveIn(word, judge), judge.homes);
+  if (name === "find" || name === "fd" || name === "fdfind") {
+    const runs =
+      FEEDERS.test(command) ||
+      args.some(
+        (arg) => FIND_ACTIONS.has(arg) || ["-x", "--exec", "-X", "--exec-batch"].includes(arg),
+      );
+    const pruned = args.some(
+      (arg, i) => arg === "-prune" && /bendit-flow/i.test(args[i - 1] ?? ""),
+    );
+    const firstTest = args.findIndex((arg) => arg.startsWith("-") || arg === "(" || arg === "!");
+    const roots =
+      name === "find"
+        ? firstTest === -1
+          ? args
+          : args.slice(0, firstTest)
+        : operands(args).slice(1);
+    // fd skips dot-folders, such as the default home, unless told to show them.
+    const hidden = name === "find" || args.some(hiddenFlag) || args.includes("-H");
+    return runs && hidden && !pruned && (roots.length === 0 ? ["."] : roots).some(above);
+  }
+  if (SEARCHERS.has(name)) {
+    const recursive =
+      name !== "grep" && name !== "egrep" && name !== "fgrep"
+        ? args.some(hiddenFlag)
+        : args.some((arg) => /^-[A-Za-z]*[rR]/.test(arg) || arg === "--recursive");
+    return recursive && (searchPaths(args).length === 0 ? ["."] : searchPaths(args)).some(above);
+  }
+  if (COPIERS.has(name)) return operands(args).slice(0, -1).some(above);
+  if (ARCHIVERS.has(name)) return operands(args).some(above);
+  return false;
+};
 
 // The first command in a shell call that reaches bendit-flow's store, or undefined.
-export const storeReference = (command: string, base: PathBase): string | undefined =>
-  shellCommands(command, base).find(({ name, args, redirects, cwd, bodies }) => {
+export const storeReference = (command: string, base: PathBase): string | undefined => {
+  const values = assignmentsOf(command);
+  return shellCommands(command, base).find(({ name, args, redirects, cwd, bodies }) => {
     const here = { ...base, cwd };
+    const judge: Judge = { here, homes: homesOf(base), values };
     const cli = CLI.test(basename(name));
-    if (insideHome(cwd, base)) return !cli;
-    if (redirects.some((word) => namesStore(word, here))) return true;
+    if (inAHome(cwd, judge.homes)) return !cli;
+    if (redirects.some((word) => namesStore(word, judge))) return true;
     if (cli) return false;
     if (SQLITE.has(name) && sqliteFileUnknown(args)) return true;
     if (showsOnly(name, args, command)) return false;
-    const words = name === "cat" || name === "tee" ? args : [...args, ...bodies];
-    return words.some((word) => namesStore(word, here));
+    const search = SEARCHERS.has(name) || (name === "git" && operands(args)[0] === "grep");
+    const judged = search
+      ? searchPaths(name === "git" ? args.slice(args.indexOf("grep") + 1) : args)
+      : name === "cat" || name === "tee"
+        ? args
+        : [...args, ...bodies];
+    return judged.some((word) => namesStore(word, judge)) || takesHome(name, args, command, judge);
   })?.name;
+};

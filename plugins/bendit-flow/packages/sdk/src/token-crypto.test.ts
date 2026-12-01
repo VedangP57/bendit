@@ -119,6 +119,18 @@ describe("loadTokenKey", () => {
     expect(Buffer.from(other)).not.toEqual(Buffer.from(first));
   });
 
+  test("the keychain item trusts only the bendit-flow binary (-T), so any other program reading it gets a prompt", () => {
+    const dir = freshDir();
+    const env = { BENDIT_FLOW_KEY_STORE: "keychain", PATH: `${fakeSecurity(dir)}:/usr/bin:/bin` };
+    loadTokenKey(join(dir, "home"), env, "/opt/bendit flow/bin/bendit-flow");
+
+    const [line = ""] = readFileSync(join(dir, "stdin.log"), "utf8").trim().split("\n");
+    expect(line).toStartWith("stdin:add-generic-password ");
+    expect(line).toContain('-T "/opt/bendit flow/bin/bendit-flow"');
+    expect(line.match(/ -T /g)).toHaveLength(1);
+    expect(line).not.toContain(" -A");
+  });
+
   test("a keychain that answers with an error other than not-found refuses, and makes no new key", () => {
     const dir = freshDir();
     const bin = join(dir, "bin");

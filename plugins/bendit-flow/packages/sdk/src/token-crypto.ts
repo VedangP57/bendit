@@ -1,13 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import {
-  closeSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-  writeSync,
-} from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 // GitHub tokens are stored in bendit-flow.db encrypted with AES-256-GCM, so a copy of the database
@@ -76,25 +68,13 @@ const run = (argv: readonly string[], env: Env, input?: string) => {
   };
 };
 
-const realpathOr = (path: string): string => {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-};
-
 // One account per bendit-flow home, so two homes on one machine never share a key.
 const accountOf = (home: string): string => resolve(home);
 
 // `security -i` reads its command from stdin, so the key never shows in a process list.
 const quoted = (text: string): string => `"${text.replace(/(["\\])/g, "\\$1")}"`;
 
-// The item trusts one program, the bendit-flow binary (-T); any other program that asks for it
-// (`security find-generic-password`, a script) gets macOS's allow/deny prompt instead of the key.
-// The trust is to that file: after `bendit-flow update` replaces it, macOS asks once again.
-// From source the binary is bun, so every bun program shares the trust: fine for a dev machine.
-const keychainKey = (home: string, env: Env, binary: string): Uint8Array => {
+const keychainKey = (home: string, env: Env): Uint8Array => {
   const account = accountOf(home);
   const find = () =>
     run(["security", "find-generic-password", "-s", SERVICE, "-a", account, "-w"], env);
@@ -106,7 +86,7 @@ const keychainKey = (home: string, env: Env, binary: string): Uint8Array => {
     );
   }
   const hex = randomBytes(KEY_BYTES).toString("hex");
-  const line = `add-generic-password -s ${quoted(SERVICE)} -a ${quoted(account)} -T ${quoted(binary)} -w ${hex}\n`;
+  const line = `add-generic-password -s ${quoted(SERVICE)} -a ${quoted(account)} -w ${hex}\n`;
   // Another process may add its key first; the add then fails and both use the one stored.
   run(["security", "-i"], env, line);
   const stored = find();
@@ -118,10 +98,6 @@ const keychainKey = (home: string, env: Env, binary: string): Uint8Array => {
   return fromHex(stored.stdout, "the keychain item");
 };
 
-// secret-tool (the Secret Service: GNOME Keyring, KWallet) has no per-program access list: any
-// process of this user in the unlocked session can look the item up. It keeps the key off the disk
-// and out of backups, but not away from the user's other programs; the guards refuse an agent
-// that names the item.
 const secretToolKey = (home: string, env: Env): Uint8Array => {
   const attributes = ["service", SERVICE, "account", accountOf(home)];
   const lookup = () => run(["secret-tool", "lookup", ...attributes], env);
@@ -203,14 +179,9 @@ const pickStore = (home: string, env: Env): KeyStore => {
 };
 
 // The key that encrypts this home's GitHub tokens, made on first use.
-// binary: the program the keychain item trusts, this process's own executable by default.
-export const loadTokenKey = (
-  home: string,
-  env: Env = process.env,
-  binary: string = realpathOr(process.execPath),
-): Uint8Array => {
+export const loadTokenKey = (home: string, env: Env = process.env): Uint8Array => {
   const store = pickStore(home, env);
-  if (store === "keychain") return keychainKey(home, env, binary);
+  if (store === "keychain") return keychainKey(home, env);
   if (store === "secret-tool") return secretToolKey(home, env);
   return fileKey(home);
 };

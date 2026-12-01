@@ -29,6 +29,20 @@ Then follow `references/grow.md` in the `adopt-bendit` skill, from
 ALLOW cases, the rule, the snapshot (read it), a false-positive replay, and only
 then show the user the settings snippet and ask before adding it.
 
+**Name the risk first.** If the description could mean more than one risk
+("stop Claude messing up my branch"), do not guess. List 2-3 readings in plain
+words. Give each a short name and one sign that tells it apart from the others,
+for example:
+
+- force-push: the history on the remote changes. Sign: a `git push --force`.
+- wrong branch: work lands on `main`. Sign: a commit or push while on `main`.
+- lost work: uncommitted edits vanish. Sign: `git reset --hard` or `git checkout .`.
+
+Pick the likeliest and say why (what the person said, or what
+`/bendit:guard-report` shows). Ask them to confirm or pick another, then write
+the guard for that one risk only. If the description already names one clear
+risk, skip this and go on. (This step is adapted from pstack's /reframe.)
+
 **Prove it on a real past command before it is turned on.** Take the command
 the agent really ran from `/bendit:guard-report` (its `most recent` column) or
 from an example `/bendit:suggest-guards` printed, or ask the person to paste it.

@@ -30,7 +30,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # 25, not 15: on macOS the check step alone took 9-11 min for v0.5.3 (of a
+    # 15 min job, setup included), and v0.5.4's suites are longer. At 15 the
+    # macOS job was cancelled mid-stage with nothing printed. ci.sh's own
+    # per-suite limit (240 s) is what catches a hung suite; this only stops a
+    # runner that is stuck for good.
+    timeout-minutes: 25
     steps:
       # Pinned by commit, not tag: a tag can be moved to different code.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

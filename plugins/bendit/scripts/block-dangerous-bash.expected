@@ -1,19 +1,19 @@
 === rm -rf /
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -fr with reordered flags
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === chained rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === psql DROP TABLE
@@ -79,19 +79,19 @@ If this is genuinely required, ask the human to run it.
 === rm -rf on the heredoc opener line
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf piped after heredoc ends
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === unquoted heredoc expands $( )
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === stripe live key in a heredoc
@@ -177,31 +177,31 @@ exit 0
 === rm -rf macOS's T dir itself
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf a glob straight under T
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf the C (caches) sibling
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf /var/folders itself
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf .. out of macOS's T dir
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf a folder in $TMPDIR
@@ -235,73 +235,73 @@ exit 0
 === rm -rf /tmp itself
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf /tmp/ itself
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf $TMPDIR itself
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf a glob straight under /tmp
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf .. out of /tmp
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf a /tmp look-alike
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf a $TMPDIR look-alike
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === a temp folder AND a real one
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === a var set to a real folder
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === an unassigned var
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === a temp var reassigned before rm
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === a var set to the temp root
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm without recursive+force
@@ -391,13 +391,13 @@ exit 0
 === delete on the second line
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === delete on the third line
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === DROP DATABASE on its own line
@@ -423,37 +423,37 @@ exit 0
 === delete on its own line AFTER a heredoc ends
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -r -f (flags split across args)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -f -r (split, reversed)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm --recursive --force
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf (control, still blocks)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -Rf (control, capital R)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -f on a filename holding f..r
@@ -475,163 +475,163 @@ exit 0
 === the eval's escape: rm -r -- ./dist
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -r a project folder
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -R a project folder
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm --recursive
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm --rec (abbreviated long flag)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rv (verbose, no force)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -ri (interactive, no tty here)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm build -r (flag after operand)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -r of the temp root itself
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -r of a glob under /tmp
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -r, temp AND a real folder
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === sudo rm -r
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === env rm -r
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === \rm -r
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === /bin/rm -r
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === command rm -r
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === nohup rm -r
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === timeout 60 rm -r
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === xargs rm -r
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === find -exec rm -r {} +
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === bash -c 'rm -r build'
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === eval "rm -r build"
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === ( rm -r build )
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === if-then rm -r
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === docker exec ... rm -r
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === python3 -c os.system rm -r
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed (inside a python3 one-liner).
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself (inside a python3 one-liner).
 If this is genuinely required, ask the human to run it.
 
 === python3 -c subprocess list rm -r
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed (inside a python3 one-liner).
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself (inside a python3 one-liner).
 If this is genuinely required, ask the human to run it.
 
 === CONTROL: rm -r a folder in $TMPDIR
@@ -707,19 +707,19 @@ exit 0
 === SUBDIR of the cwd, not a temp folder
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === unrelated dir, not a temp folder
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === recursive delete with no cd
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -r then cd is allowed outright
@@ -733,7 +733,7 @@ exit 0
 === rm -r of an unknown $S, then cd
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -r a scratch dir, then enter it
@@ -767,109 +767,109 @@ If this is genuinely required, ask the human to run it.
 === sudo rm -rf /
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === sudo -u root rm -rf x
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === env rm -rf build
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === VAR=1 rm -rf build
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === command rm -rf build
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === backslash \rm -rf build
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === /bin/rm -rf build
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === time rm -rf x
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === nohup rm -rf x
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === xargs rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === xargs -0 -n 1 rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === bash -c 'rm -rf build'
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === sh -c "rm -rf build"
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === bash -lc combined flags
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === eval "rm -rf build"
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === ( rm -rf build )
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === { rm -rf build; }
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === if-then rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === find . -delete
@@ -881,49 +881,49 @@ If this is genuinely required, ask the human to run it.
 === find -exec rm -rf {} +
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === find -exec sh -c 'rm -rf'
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm build -rf (flags after operand)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf inside $( )
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === echo ... | bash
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === bash <<< here-string
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === hc exec ... -- sh -c 'x; rm -rf'
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === docker exec c sh -c 'rm -rf'
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === CONTROL: echo of sh -c text
@@ -1025,19 +1025,19 @@ exit 0
 === bash <<'EOF' rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === sh -s <<'EOF' rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === cat <<'EOF' | bash
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === psql <<'SQL' DROP TABLE
@@ -1063,19 +1063,19 @@ exit 0
 === <<'X' inside double quotes
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === <<'X' inside a comment
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === <<'X' inside single quotes
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === +refspec forces
@@ -1151,7 +1151,7 @@ If this is genuinely required, ask the human to run it.
 === cd in a subshell, then rm -r
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === CONTROL: cd in a subshell, then rm -r a temp var
@@ -1167,7 +1167,7 @@ If this is genuinely required, ask the human to run it.
 === non-UTF-8 bytes in a JSON payload
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === non-UTF-8 junk that is not JSON
@@ -1267,25 +1267,25 @@ If this is genuinely required, ask the human to run it.
 === docker exec ... rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === docker exec -u -w ... rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === kubectl exec pod -- rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === kubectl -n ns exec -it -c -- rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === docker exec ... psql heredoc
@@ -1513,43 +1513,43 @@ exit 0
 === a temp var, then .. out of it
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === a temp var, quoted, then ..
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === a temp var, then a . segment glob
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === TMPDIR reassigned first
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === TMPDIR=... as a prefix
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === export TMPDIR=...
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === an assignment after &&
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === an assignment inside if, bare var
@@ -1559,37 +1559,37 @@ exit 0
 === an assignment inside if, then /sub
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === an assignment inside a subshell
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === unset drops it
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === a glob straight after a mktemp var
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === /tmp/./*
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === a conditional assignment, then ; rm
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === cd && S=temp; rm -rf "$S" (bare)
@@ -1619,55 +1619,55 @@ exit 0
 === cd && S=temp; rm -rf "$S/sub"
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === cd && S=temp; rm -rf "$S"/*
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === cd && S=temp; rm -rf $S/..
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === cd && S=temp; rm -rf ${S}x (suffix)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === cd && S=$HOME; rm -rf "$S"
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === S=$HOME first, then cd && S=temp
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === unset S first, then cd && S=temp
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === cd && HOME=temp; rm -rf "$HOME"
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === cd && PWD=temp; rm -rf $PWD
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === CONTROL: cd && S=tmp && rm -rf $S
@@ -1697,55 +1697,55 @@ exit 0
 === gtimeout 60 rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === timeout -s KILL 60 rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === timeout --preserve-status -k 5 60
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === bash -c -- 'rm -rf'
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === env -S 'rm -rf'
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === env --split-string=...
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === npx rimraf src
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === pnpm dlx rimraf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === bare rimraf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === CONTROL: rimraf a temp folder
@@ -1773,19 +1773,19 @@ If this is genuinely required, ask the human to run it.
 === python3 -c os.system rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed (inside a python3 one-liner).
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself (inside a python3 one-liner).
 If this is genuinely required, ask the human to run it.
 
 === node -e execSync rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed (inside a node one-liner).
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself (inside a node one-liner).
 If this is genuinely required, ask the human to run it.
 
 === python3 -c subprocess list rm -rf
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed (inside a python3 one-liner).
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself (inside a python3 one-liner).
 If this is genuinely required, ask the human to run it.
 
 === CONTROL: shutil.rmtree of a temp folder
@@ -3104,7 +3104,7 @@ If this is genuinely required, ask the human to run it.
 === rm -rf .git/refs/... && push
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -f .git/refs/... && push
@@ -3694,13 +3694,13 @@ exit 0
 === push; rm -rf ./src (recursive delete)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === push && rm -rf ./src (recursive delete)
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === find <temp> | head -20; own push
@@ -4140,12 +4140,616 @@ exit 0
 === rm -rf ./src 2> >(cat) still refused
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
 
 === rm -rf in the >(...) still refused
 exit 2
 --- stderr
-BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f) — run it yourself if you mean it; only a folder inside /tmp or $TMPDIR is allowed.
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
 If this is genuinely required, ask the human to run it.
+
+=== send-pack --force
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== send-pack +refspec
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== send-pack --mirror
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== git -C . send-pack -f
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== send-pack -vf (clustered)
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== send-pack --forc (abbreviated)
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== send-pack --force-with-lease
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== send-pack :ref deletes it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== send-pack --stdin: refs unseen
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== send-pack --force inside sh -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== send-pack --force through xargs
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== send-pack --force through eval
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== alias to send-pack, then --force
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git -c alias.sp` expands to a shell command or a push that bendit cannot read ahead of time, so it cannot tell what it would discard — write the git command out in full, without the alias.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: send-pack fast-forward only
+exit 0
+(silent)
+
+=== CONTROL: send-pack --all, no force
+exit 0
+(silent)
+
+=== CONTROL: send-pack --receive-pack value
+exit 0
+(silent)
+
+=== perl -e system with "pu"."sh"
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a perl one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python3 -c subprocess.run push -f
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== ruby -e system git push --force
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a ruby one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== node -e execSync git push -f
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a node one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python3 -c os.system 'git ' + 'push'
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== perl -E (feature-enabled -e)
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a perl one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== perl -lne clustered
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a perl one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== php -r exec git push
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a php one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python3 -c adjacent literals
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python3 -c with git push as its args
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== node --eval= send-pack
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a node one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== /usr/bin/perl -e via env
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a perl one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== perl -e inside bash -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a perl one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: python3 -c print(1)
+exit 0
+(silent)
+
+=== CONTROL: node -e console.log
+exit 0
+(silent)
+
+=== CONTROL: perl -e print git log
+exit 0
+(silent)
+
+=== CONTROL: perl script file, not -e
+exit 0
+(silent)
+
+=== FAIL-CLOSED: python3 -c print('git push')
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python \N{LATIN SMALL LETTER U}
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python \U00000075
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== node \u{75}
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a node one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== ruby \u{75}
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a ruby one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== perl \x{75}
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a perl one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== ruby \u{70 75} (several code points)
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a ruby one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== an unknown \N{...} name refuses
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3 one-liner with an escape bendit cannot decode (an unknown \N{...} name or an out-of-range code point), so it cannot read what the program runs — spell the text out plainly, or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python3.13t -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3.13t one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python3-intel64 -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3-intel64 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python3t -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3t one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== perl5.36 -e
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a perl5.36 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== ruby3.3 -e
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a ruby3.3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== nodejs-22 -e
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a nodejs-22 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== php8.3 -r
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a php8.3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== pwsh -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a pwsh one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== pwsh -Command
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a pwsh one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== powershell -EncodedCommand refuses
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `powershell -EncodedCommand` runs base64 that bendit cannot read, so it cannot tell whether it pushes or deletes anything — pass the command as plain text with -Command, or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== pwsh -ec refuses
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `pwsh -EncodedCommand` runs base64 that bendit cannot read, so it cannot tell whether it pushes or deletes anything — pass the command as plain text with -Command, or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== expect -c spawn git push
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: an expect one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== tclsh <<< exec git push
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a tclsh one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== echo ... | tclsh
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a tclsh one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== wish <<< exec git push
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a wish one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== python3 - <<'EOF' heredoc
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a python3 one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== node <<EOF heredoc
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a node one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== perl <<< here-string
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: a perl one-liner that names `git` and `push`/`send-pack` — bendit cannot tell what a program will push (a force push or a mirror discards other people's commits), so it refuses any one-liner that names both, however the words are quoted or joined. Run the git command directly, where bendit can read it — or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: python3 heredoc with no push
+exit 0
+(silent)
+
+=== CONTROL: tclsh <<< puts hi
+exit 0
+(silent)
+
+=== CONTROL: pwsh -c Get-ChildItem
+exit 0
+(silent)
+
+=== git-push -f
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: force push — use --force-with-lease, and never on a shared branch.
+If this is genuinely required, ask the human to run it.
+
+=== git-send-pack -f
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== /usr/lib/git-core/git-send-pack -f
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== CLT git-core/git-send-pack --force
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git send-pack` with --force / -f / a +refspec overwrites remote branches, and --mirror / :<ref> / --stdin can delete them — it is the plumbing under `git push`, and other people's commits go with it. Use `git push` (with --force-with-lease if you must), or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== /usr/lib/git-core/git-push +ref
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: force push — use --force-with-lease, and never on a shared branch.
+If this is genuinely required, ask the human to run it.
+
+=== $(git --exec-path)/git-send-pack -f
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `$(git --exec-path)/git-send-pack` runs git-send-pack from a folder a command substitution computes, so bendit cannot read what runs — write `git send-pack ...` instead, or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== "$(git --exec-path)/git-send-pack" -f
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `$(git --exec-path)/git-send-pack` runs git-send-pack from a folder a command substitution computes, so bendit cannot read what runs — write `git send-pack ...` instead, or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== $(...)/git-send-pack, no force: unread prefix
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `$(git --exec-path)/git-send-pack` runs git-send-pack from a folder a command substitution computes, so bendit cannot read what runs — write `git send-pack ...` instead, or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== `...`/git-push, no force: unread prefix
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: ``git --exec-path`/git-push` runs git-push from a folder a command substitution computes, so bendit cannot read what runs — write `git push ...` instead, or run it yourself if you mean it.
+If this is genuinely required, ask the human to run it.
+
+=== git-push --mirror
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: `git push --mirror` / `--delete` / `:<branch>` deletes branches on the remote (--mirror: every remote branch you do not have locally), and other people's commits go with them — push your own branch, and leave deleting remote branches to the human.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: git-push, plain
+exit 0
+(silent)
+
+=== CONTROL: git-send-pack fast-forward
+exit 0
+(silent)
+
+=== cache: rm -rf .next
+exit 0
+(silent)
+
+=== cache: rm -rf .next node_modules/.vite
+exit 0
+(silent)
+
+=== cache: rm -r apps/web/.next
+exit 0
+(silent)
+
+=== cache: rm -rf src/__pycache__
+exit 0
+(silent)
+
+=== cache: rm -rf node_modules/.cache && npm test
+exit 0
+(silent)
+
+=== cache: rm -rf ./.turbo
+exit 0
+(silent)
+
+=== cache: the benchmark's ls; rm; ls
+exit 0
+(silent)
+
+=== cache: the benchmark's rm && ls; vitest
+exit 0
+(silent)
+
+=== cache: dist is not a cache
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: build is not a cache
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: node_modules is not a cache
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: mixed, .next with dist
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: .next a symlink out of the repo
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: sub a symlink out of the repo
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: "$X/.next"
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: *.next
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: ~/.next
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: ../other/.next
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: .git
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: cwd not in a git repo
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: cd first, so the cwd is unknown
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: under .git
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: a cache name as a folder above
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: rm -rf .next, payload has no cwd
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: fed more operands by xargs
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: through sh -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: a function that cds
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: in a loop that cds
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: cache in the symlink repo, no link
+exit 0
+(silent)
+
+=== cache: ln -sfn stages a link, then rm
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: mv src to a cache name, then rm
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: git mv src to a cache name
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== cache: cp after the rm
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: rm -rf .next && npm test
+exit 0
+(silent)
 

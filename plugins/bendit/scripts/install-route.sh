@@ -17,6 +17,8 @@
 #       moves to the copy everyone can download; say the sentence in the
 #       report. ANY non-zero exit (3, or a crash) with a plain message: stop and
 #       ask the person; it fails closed.
+#       A <source>#<ref> (branch or tag) is compared with the entry's ref too; a
+#       different ref (none = main) is exit 3.
 #       The registry is $BENDIT_KNOWN_MARKETPLACES, else
 #       ~/.claude/plugins/known_marketplaces.json (absent = safe).
 set -uo pipefail
@@ -58,6 +60,10 @@ conflict() {
   out=$(python3 -I - "$reg" "$src" <<'PY'
 import json, os, re, sys
 reg, src = sys.argv[1], sys.argv[2]
+# <source>#<ref> is how a branch or tag is written; the ref is not part of the repo.
+new_ref = ""
+if "#" in src and re.match(r"(https?://|git@|ssh://)", src, re.A):
+    src, new_ref = src.split("#", 1)
 try:
     data = json.load(open(reg))
     if not isinstance(data, dict):
@@ -118,7 +124,19 @@ elif kind in ("git", "url"):
 else:
     unreadable()
 if cur[:2] == new[:2]:
-    sys.exit(0)
+    cur_ref = "main"
+    if kind != "directory" and "ref" in s:
+        cur_ref = s["ref"]
+        if not isinstance(cur_ref, str):
+            unreadable()
+        cur_ref = cur_ref or "main"
+    new_ref = new_ref or "main"
+    if cur[0] == "directory" or cur_ref == new_ref:
+        sys.exit(0)
+    print(f"bendit is already set up on this computer from the same repo, but on {cur_ref}, "
+          f"and this setup uses {new_ref}. Going ahead would re-point it, so every project on "
+          f"this computer that uses bendit would follow {new_ref}. Go ahead?")
+    sys.exit(3)
 
 TAIL = os.sep + os.path.join(".claude", "vendor", "bendit")
 

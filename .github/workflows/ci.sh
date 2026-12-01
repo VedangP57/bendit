@@ -162,7 +162,8 @@ PY
 
 stage_shell() {
   local suites=() s i rc=0 ran=0 jobs limit="${BENDIT_CI_SUITE_TIMEOUT:-240}"
-  local -a pool=() lane=() idx=() codes=()
+  local -a pool=() lane=() idx=() codes=() began=()
+  local finished=0
   for s in "$PLUGIN"/scripts/*.test.sh; do [ -f "$s" ] && suites+=("$s"); done
   if [ "${#suites[@]}" -eq 0 ]; then fail "no $PLUGIN/scripts/*.test.sh found, so NOTHING was run"; return 1; fi
   local n
@@ -180,7 +181,18 @@ stage_shell() {
   # start <i> -- suite i in the background, under its wrapper
   start() {
     python3 "$OUT/runsuite.py" "$limit" "$OUT/suite-$1.log" "$$" bash "${suites[$1]}" </dev/null &
-    RUNNING+=("$!"); idx+=("$1")
+    RUNNING+=("$!"); idx+=("$1"); began[$1]=$SECONDS
+  }
+  # done_line <i> -- one line AS EACH SUITE ENDS, before the whole logs below.
+  # Those are printed only once every suite is done, so a run killed from
+  # outside (the job's own time limit) used to show nothing past the header;
+  # these lines say which suites finished, how long each took, and which one
+  # was still running.
+  done_line() {
+    local r
+    case "${codes[$1]}" in 0) r=ok ;; 124) r="TIMED OUT at ${limit}s, killed" ;; *) r="exit ${codes[$1]}" ;; esac
+    finished=$((finished+1))
+    echo "... $finished/${#suites[@]} $(basename "${suites[$1]}" .test.sh): $r, $((SECONDS - began[$1]))s"
   }
   # reap -- wait until ANY running suite has finished, record its exit code and
   # free its slot. Bash 3.2 (macOS /bin/bash) has no `wait -n`, so it polls:
@@ -193,6 +205,7 @@ stage_shell() {
       for k in "${!RUNNING[@]}"; do
         if ! kill -0 "${RUNNING[$k]}" 2>/dev/null; then
           wait "${RUNNING[$k]}"; codes[${idx[$k]}]=$?
+          done_line "${idx[$k]}"
           unset "RUNNING[$k]" "idx[$k]"
           RUNNING=("${RUNNING[@]+"${RUNNING[@]}"}"); idx=("${idx[@]+"${idx[@]}"}")
           return

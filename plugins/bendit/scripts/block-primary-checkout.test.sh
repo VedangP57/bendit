@@ -171,7 +171,8 @@ chk "the whole decision's git budget is at most 8 s" \
     "$("$PY" -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("g",sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(0 < m.GIT_BUDGET <= 8)' "$H")" True
 # A git that hangs: with the budget shortened (in-process, so the test is fast),
 # the guard refuses and says it ran out of time.
-SLOW="$T/slowbin"; mkdir -p "$SLOW"; printf '#!/bin/sh\nsleep 30\n' > "$SLOW/git"; chmod +x "$SLOW/git"
+# `exec sleep`: the sleep IS the git process, so killing git leaves nothing behind.
+SLOW="$T/slowbin"; mkdir -p "$SLOW"; printf '#!/bin/sh\nexec sleep 8\n' > "$SLOW/git"; chmod +x "$SLOW/git"
 out=$(pl Edit "$R2/app.py" "$R2" | PATH="$SLOW:$PATH" "$PY" -c '
 import importlib.util, sys, time
 s = importlib.util.spec_from_file_location("g", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
@@ -188,13 +189,16 @@ t = time.monotonic(); rc = m.run(); print("rc", rc, "within", time.monotonic() -
 chk "a hanging git: the run, fire log included, ends within budget + 0.5 s" "$out" "rc 2 within True"
 # The same, where the hang is a GRANDCHILD holding git's output pipe open: killing
 # git alone would leave the guard waiting for that pipe to close.
-printf '#!/bin/sh\nsleep 30 &\nwait\n' > "$SLOW/git"
+# The guard kills only git, so this grandchild outlives it: the fake records its
+# pid and the test kills it below, leaving nothing running after the suite.
+printf '#!/bin/sh\nsleep 8 &\necho $! > "%s/slow.pid"\nwait\n' "$T" > "$SLOW/git"
 out=$(pl Edit "$R2/app.py" "$R2" | PATH="$SLOW:$PATH" "$PY" -c '
 import importlib.util, sys, time
 s = importlib.util.spec_from_file_location("g", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 m.GIT_BUDGET = 1.0
 t = time.monotonic(); rc = m.run(); print("rc", rc, "fast", time.monotonic() - t < 2.5)' "$H" 2>"$T/err")
 chk "a git whose child hangs holding the pipe -> refuse, within the budget" "$out" "rc 2 fast True"
+[ -s "$T/slow.pid" ] && kill "$(cat "$T/slow.pid")" 2>/dev/null
 has "  ...saying git ran out of time" "did not answer" "$(cat "$T/err")"
 
 echo; echo "MALFORMED bendit.json: REFUSE, NAMING THE FILE"

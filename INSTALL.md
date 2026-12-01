@@ -35,7 +35,7 @@ command -v claude && command -v git && python3 -c 'import sys; sys.exit(0 if sys
 Otherwise, find out what is missing. This installs nothing:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.5.3/install.sh | bash -s -- --check
+curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.5.4/install.sh | bash -s -- --check
 ```
 
 Tell the person what it printed, then stop. Do not install the tools yourself.
@@ -43,7 +43,7 @@ The person can run the installer in their own terminal, where it asks before
 each install:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.5.3/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.5.4/install.sh | bash
 ```
 
 ## 2. Show the plan, then check that the name `bendit` is free
@@ -97,10 +97,10 @@ Otherwise:
 2. **Fetch bendit** into a new temporary folder:
 
    ```bash
-   K="$(mktemp -d)" && git clone --depth 1 --branch v0.5.3 https://github.com/VedangP57/bendit "$K/bendit" && echo "KIT=$K/bendit"
+   K="$(mktemp -d)" && git clone --depth 1 --branch v0.5.4 https://github.com/VedangP57/bendit "$K/bendit" && echo "KIT=$K/bendit"
    ```
 
-   The folder you download for this setup is the exact release, `v0.5.3`.
+   The folder you download for this setup is the exact release, `v0.5.4`.
    Note the path after `KIT=`. Shell variables do not last from one command
    to the next, so in the commands below, write that path where `<KIT>` is.
 

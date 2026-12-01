@@ -397,6 +397,10 @@ chk "  ...and leaves a marker named after its session_id" \
 win "win-started-here"
 chk "--session, same id as the hook got: exit 0" "$WIN_RC" 0
 has "  ...says live" "window: live" "$WIN_OUT"
+# Claude Code sends a Bash call's changed files only in auto/bypass mode; the
+# Stop gate asks git instead, and --session says so.
+has "  ...says shell edits are tracked by git" \
+    "shell edits: tracked by git (Claude Code reports them only in auto/bypass mode)" "$WIN_OUT"
 win "win-opened-before"
 chk "--session, a window whose hook never ran: exit 1" "$WIN_RC" 1
 has "  ...says not live" "window: not live" "$WIN_OUT"
@@ -439,6 +443,66 @@ if [ "$(id -u)" -ne 0 ]; then
   has "  ...naming the folder it cannot write, so the cause is visible" "can't write $T/ro" "$o"
   chmod 755 "$T/ro"
 fi
+# A /reload-plugins does not fire SessionStart, so a window that was reloaded has
+# no marker though its hooks fire. The PreToolUse(Bash) hook leaves one itself.
+echo "  AFTER A RELOAD (PreToolUse(Bash) leaves the marker; the host line)"
+export BENDIT_VERIFY_INDEX="$T/vindex"
+RV="$PY $KIT/scripts/require-verification.py"
+pre() {  # pre <session id> <tool name> -- the PreToolUse payload Claude Code sends; leaves PRE_RC, PRE_OUT
+  PRE_OUT="$(printf '{"session_id":"%s","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"command":"true"},"tool_use_id":"tu1"}' "$1" "$T" "$2" \
+    | $RV --pre 2>&1)"; PRE_RC=$?
+}
+rm -rf "$BENDIT_LIVE_DIR"
+win reload-win; has "no marker yet: not live" "window: not live" "$WIN_OUT"
+pre reload-win Bash
+chk "--pre is silent and exits 0" "$PRE_RC|$PRE_OUT" "0|"
+win reload-win
+chk "after --pre, --session exits 0" "$WIN_RC" 0
+has "  ...and says live" "window: live" "$WIN_OUT"
+has "  ...and names the host: Claude Code" "host: Claude Code" "$WIN_OUT"
+pre reload-grok run_terminal_command
+win reload-grok
+has "run_terminal_command: live" "window: live" "$WIN_OUT"
+has "  ...and the host is Grok Build" "host: Grok Build" "$WIN_OUT"
+pre reload-odd SomethingElse
+win reload-odd
+has "an unrecognised tool name: host unknown" "host: unknown" "$WIN_OUT"
+startup "start-win" startup
+win start-win
+has "a SessionStart marker carries no tool name: host unknown" "host: unknown" "$WIN_OUT"
+pre start-win Bash
+win start-win
+has "  ...until the first Bash call names it" "host: Claude Code" "$WIN_OUT"
+chk "  ...and the SessionStart source is kept" "$(head -n 1 "$BENDIT_LIVE_DIR/start-win")" startup
+win -unset
+has "no session id: host unknown" "host: unknown" "$WIN_OUT"
+chk "--pre with no session_id leaves no marker" \
+    "$(printf '{"tool_name":"Bash","tool_input":{"command":"true"}}' | $RV --pre >/dev/null 2>&1; /usr/bin/find "$BENDIT_LIVE_DIR" -type f | wc -l | tr -d ' ')" 4
+if [ "$(id -u)" -ne 0 ]; then
+  mkdir -p "$T/ro2"; chmod 555 "$T/ro2"
+  o="$(printf '{"session_id":"ro2","tool_name":"Bash","tool_input":{"command":"true"}}' | BENDIT_LIVE_DIR="$T/ro2/live" $RV --pre 2>&1)"; rc=$?
+  chk "--pre with an unwritable marker folder: exit 0, silent" "$rc|$o" "0|"
+  chmod 755 "$T/ro2"
+fi
+
+# A repo where git could not list what a shell call changed (status or log
+# failed, timed out, or ran out of --mark's time budget) is recorded as
+# uncertain, and the Stop gate then refuses after every shell call there. The
+# doctor names it.
+echo "  A REPO WHERE git COULD NOT LIST CHANGES"
+UR="$T/synthetic-repo-a"; OKR="$T/synthetic-repo-b"
+mkdir -p "$UR/.claude/.bendit-state" "$OKR/.claude/.bendit-state" "$BENDIT_VERIFY_INDEX"
+printf '(a shell command ran here and git could not list what it changed)' > "$UR/.claude/.bendit-state/pending-gs-win"
+printf 'src/x.ts' > "$OKR/.claude/.bendit-state/pending-gs-win"
+printf '%s\n%s\n' "$UR" "$OKR" > "$BENDIT_VERIFY_INDEX/gs-win"
+pre gs-win Bash
+win gs-win
+has "the doctor names the repo where git could not list changes" "git could not list changes in $UR (run 'git status' there to see why)" "$WIN_OUT"
+hasnt "  ...and not a repo with an ordinary pending file" "$OKR" "$WIN_OUT"
+chk "  ...and it does not change the exit code" "$WIN_RC" 0
+win reload-win
+hasnt "another session sees no such line" "git could not list changes" "$WIN_OUT"
+
 # The live test pushes to `bendit-probe`. Harmless only while that name reaches
 # nothing: --session says whether it is safe to run here (the current folder).
 lt() {  # lt <dir> -- the "live test:" line --session prints, run from <dir>

@@ -13,18 +13,28 @@ import {
 } from "./plugin.ts";
 import type { WorkflowAgent } from "./workflow/types.ts";
 
-type Replies = Readonly<Record<string, Partial<ExecResult>>>;
+type Reply = Partial<ExecResult>;
+type Replies = Readonly<Record<string, Reply | readonly Reply[]>>;
 
 // Answers each command by its args, joined with spaces; anything unlisted exits 0 with no output.
+// A list of replies answers the command's first call, second call and so on, then keeps the last.
 const recordingExec = (replies: Replies): { readonly exec: Exec; readonly calls: string[] } => {
   const calls: string[] = [];
   const exec: Exec = (_command, args) => {
     const key = args.join(" ");
+    const seen = calls.filter((call) => call === key).length;
     calls.push(key);
-    return Promise.resolve({ code: 0, stdout: "", stderr: "", ...replies[key] });
+    const reply = replies[key];
+    const answer = Array.isArray(reply) ? reply[Math.min(seen, reply.length - 1)] : reply;
+    return Promise.resolve({ code: 0, stdout: "", stderr: "", ...(answer as Reply | undefined) });
   };
   return { exec, calls };
 };
+
+// bendit installs from the same marketplace, so removing it would uninstall the person's bendit.
+const MARKETPLACE_REMOVE = "plugin marketplace remove bendit";
+const removedMarketplace = (calls: readonly string[]): boolean =>
+  calls.some((call) => call.startsWith("plugin marketplace remove"));
 
 const LIST = "plugin list --json";
 const MARKETS = "plugin marketplace list --json";
@@ -118,37 +128,53 @@ describe("installPlugin", () => {
       "SC129: Claude",
       "claude",
       claudeMarket("VedangP57/bendit"),
-      ["plugin marketplace add VedangP57/bendit#v0.0.2", "plugin install bendit-flow@bendit"],
+      ["plugin marketplace update bendit", "plugin update bendit-flow@bendit"],
     ],
     [
       "Codex",
       "codex",
       codexMarket({ sourceType: "git", source: REPO_URL }),
-      [
-        "plugin marketplace add VedangP57/bendit --ref v0.0.2",
-        "plugin add bendit-flow --marketplace bendit",
-      ],
+      ["plugin add bendit-flow --marketplace bendit"],
     ],
   ] as const)(
-    "%s at 0.0.1 gets this repo's bendit marketplace replaced by one at v0.0.2",
+    "%s at 0.0.1 moves to 0.0.2 from the bendit marketplace it already has, which stays",
     async (_label, agent, markets, installs) => {
       const { exec, calls } = recordingExec({
-        [LIST]: { stdout: listOf(agent, ["0.0.1"]) },
+        [LIST]: [{ stdout: listOf(agent, ["0.0.1"]) }, { stdout: listOf(agent, ["0.0.2"]) }],
         [MARKETS]: { stdout: markets },
       });
 
       const result = await installPlugin(agent, agent, "0.0.2", exec, "/p");
 
-      expect(calls).toEqual([LIST, MARKETS, "plugin marketplace remove bendit", ...installs]);
+      expect(calls).toEqual([LIST, MARKETS, ...installs, LIST]);
+      expect(calls).not.toContain(MARKETPLACE_REMOVE);
       expect(result.ok && result.value).toContain(
         "running sessions keep the old skills until /reload-plugins or a restart",
       );
     },
   );
 
+  test("Claude with no plugin and no marketplace adds bendit's marketplace with no ref, as bendit's own install does", async () => {
+    const { exec, calls } = recordingExec({
+      [LIST]: [{ stdout: listOf("claude", []) }, { stdout: listOf("claude", ["0.0.2"]) }],
+      [MARKETS]: { stdout: "[]" },
+    });
+
+    const result = await installPlugin("claude", "claude", "0.0.2", exec, "/p");
+
+    expect(result.ok).toBe(true);
+    expect(calls).toEqual([
+      LIST,
+      MARKETS,
+      "plugin marketplace add VedangP57/bendit",
+      "plugin install bendit-flow@bendit",
+      LIST,
+    ]);
+  });
+
   test("SC130: Codex with no plugin and no marketplace adds one with --ref and installs through plugin add", async () => {
     const { exec, calls } = recordingExec({
-      [LIST]: { stdout: listOf("codex", []) },
+      [LIST]: [{ stdout: listOf("codex", []) }, { stdout: listOf("codex", ["0.0.2"]) }],
       [MARKETS]: { stdout: JSON.stringify({ marketplaces: [] }) },
     });
 
@@ -160,7 +186,67 @@ describe("installPlugin", () => {
       MARKETS,
       "plugin marketplace add VedangP57/bendit --ref v0.0.2",
       "plugin add bendit-flow --marketplace bendit",
+      LIST,
     ]);
+  });
+
+  test.each([...AGENTS])(
+    "%s: when the marketplace still gives 0.0.1, fails naming both versions, and removes no marketplace",
+    async (agent) => {
+      const market =
+        agent === "claude"
+          ? claudeMarket("VedangP57/bendit")
+          : codexMarket({ sourceType: "git", source: REPO_URL });
+      const { exec, calls } = recordingExec({
+        [LIST]: { stdout: listOf(agent, ["0.0.1"]) },
+        [MARKETS]: { stdout: market },
+      });
+
+      const result = await installPlugin(agent, agent, "0.0.2", exec, "/p");
+
+      expect(result.ok).toBe(false);
+      expect(!result.ok && result.error).toContain("0.0.1");
+      expect(!result.ok && result.error).toContain("0.0.2");
+      expect(!result.ok && result.error).toContain("bendit installs from it too");
+      expect(removedMarketplace(calls)).toBe(false);
+    },
+  );
+
+  test("never removes the bendit marketplace, whatever the agent, the versions and the marketplace", async () => {
+    const markets = {
+      claude: [claudeMarket("VedangP57/bendit"), "[]", claudeMarket("someone/else")],
+      codex: [
+        codexMarket({ sourceType: "git", source: REPO_URL }),
+        JSON.stringify({ marketplaces: [] }),
+        codexMarket(undefined),
+      ],
+    } as const;
+    let runs = 0;
+    for (const agent of AGENTS) {
+      for (const market of markets[agent]) {
+        for (const before of [[], ["0.0.1"], ["0.0.2"], ["0.0.1", "0.0.2"]]) {
+          for (const after of [[], ["0.0.1"], ["0.0.2"]]) {
+            const { exec, calls } = recordingExec({
+              [LIST]: [{ stdout: listOf(agent, before) }, { stdout: listOf(agent, after) }],
+              [MARKETS]: { stdout: market },
+            });
+            await installPlugin(agent, agent, "0.0.2", exec, "/p");
+            const removed = recordingExec({
+              [LIST]: { stdout: listOf(agent, before) },
+              [MARKETS]: { stdout: market },
+            });
+            await uninstallPlugin(agent, agent, removed.exec, "/p");
+            expect([agent, market, removedMarketplace([...calls, ...removed.calls])]).toEqual([
+              agent,
+              market,
+              false,
+            ]);
+            runs += 1;
+          }
+        }
+      }
+    }
+    expect(runs).toBe(72);
   });
 
   test("refuses a Codex bendit marketplace that records no source and changes nothing", async () => {
@@ -204,7 +290,7 @@ describe("installPlugin", () => {
     const { exec, calls } = recordingExec({
       [LIST]: { stdout: listOf("claude", []) },
       [MARKETS]: { stdout: "[]" },
-      "plugin marketplace add VedangP57/bendit#v0.0.2": {
+      "plugin marketplace add VedangP57/bendit": {
         code: 1,
         stderr: "network down\nretry later",
       },
@@ -229,7 +315,7 @@ describe("uninstallPlugin", () => {
       "plugin remove bendit-flow@bendit",
     ],
   ] as const)(
-    "%s: removes bendit-flow@bendit, then this repo's bendit marketplace",
+    "%s: removes bendit-flow@bendit and keeps the bendit marketplace, which bendit installs from",
     async (_label, agent, markets, remove) => {
       const { exec, calls } = recordingExec({
         [LIST]: { stdout: listOf(agent, ["0.0.1"]) },
@@ -238,24 +324,30 @@ describe("uninstallPlugin", () => {
 
       const result = await uninstallPlugin(agent, agent, exec, "/p");
 
-      expect(calls).toEqual([MARKETS, LIST, remove, "plugin marketplace remove bendit"]);
-      expect(result).toEqual({ ok: true, value: `removed the bendit-flow plugin from ${agent}` });
+      expect(calls).toEqual([MARKETS, LIST, remove]);
+      expect(calls).not.toContain(MARKETPLACE_REMOVE);
+      expect(result).toEqual({
+        ok: true,
+        value: `removed the bendit-flow plugin from ${agent}; kept the bendit marketplace, which bendit installs from`,
+      });
     },
   );
 
-  test("with no plugin and no marketplace, changes nothing and says so", async () => {
-    const { exec, calls } = recordingExec({
-      [LIST]: { stdout: listOf("claude", []) },
-      [MARKETS]: { stdout: "[]" },
-    });
+  test("with no plugin, changes nothing and says so, whether or not the marketplace is there", async () => {
+    for (const market of ["[]", claudeMarket("VedangP57/bendit")]) {
+      const { exec, calls } = recordingExec({
+        [LIST]: { stdout: listOf("claude", []) },
+        [MARKETS]: { stdout: market },
+      });
 
-    const result = await uninstallPlugin("claude", "claude", exec, "/p");
+      const result = await uninstallPlugin("claude", "claude", exec, "/p");
 
-    expect(calls).toEqual([MARKETS, LIST]);
-    expect(result).toEqual({ ok: true, value: "claude has no bendit-flow plugin" });
+      expect(calls).toEqual([MARKETS, LIST]);
+      expect(result).toEqual({ ok: true, value: "claude has no bendit-flow plugin" });
+    }
   });
 
-  test("removes only a marketplace whose source is exactly VedangP57/bendit", async () => {
+  test("removes bendit-flow only when the bendit marketplace is exactly VedangP57/bendit", async () => {
     const ours = [
       "VedangP57/bendit",
       "VedangP57/bendit#v0.0.2",
@@ -279,11 +371,12 @@ describe("uninstallPlugin", () => {
         [MARKETS]: { stdout: claudeMarket(repo) },
       });
       const result = await uninstallPlugin("claude", "claude", exec, "/p");
-      expect([repo, result.ok, calls.includes("plugin marketplace remove bendit")]).toEqual([
+      expect([
         repo,
-        removed,
-        removed,
-      ]);
+        result.ok,
+        calls.includes("plugin uninstall bendit-flow@bendit"),
+        removedMarketplace(calls),
+      ]).toEqual([repo, removed, removed, false]);
     }
   });
 });

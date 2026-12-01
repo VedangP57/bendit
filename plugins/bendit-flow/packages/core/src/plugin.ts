@@ -235,16 +235,49 @@ const marketplaceSource = (agent: WorkflowAgent, listJson: string): string | nul
   return found === undefined ? undefined : (found.repo ?? found.url ?? null);
 };
 
-const addAndInstall = (agent: WorkflowAgent, tag: string): readonly (readonly string[])[] =>
+// bendit's marketplace serves bendit, bendit-web and bendit-flow, so bendit-flow adds it when it
+// is missing and refreshes it when it is there, and never removes it: removing it would take the
+// person's bendit with it. Claude adds it with no ref, as bendit's own install does (a ref would
+// freeze every plugin in it); Codex has only bendit-flow in it and pins it at the binary's tag.
+const addMarketplace = (agent: WorkflowAgent, tag: string): readonly string[] =>
   agent === "claude"
-    ? [
-        ["plugin", "marketplace", "add", `${BENDIT_FLOW_REPO}#${tag}`],
-        ["plugin", "install", "bendit-flow@bendit"],
-      ]
-    : [
-        ["plugin", "marketplace", "add", BENDIT_FLOW_REPO, "--ref", tag],
-        ["plugin", "add", PLUGIN, "--marketplace", MARKETPLACE],
-      ];
+    ? ["plugin", "marketplace", "add", BENDIT_FLOW_REPO]
+    : ["plugin", "marketplace", "add", BENDIT_FLOW_REPO, "--ref", tag];
+
+const installSteps = (
+  agent: WorkflowAgent,
+  tag: string,
+  marketplacePresent: boolean,
+  pluginListed: boolean,
+): readonly (readonly string[])[] => {
+  if (agent === "codex") {
+    const add = ["plugin", "add", PLUGIN, "--marketplace", MARKETPLACE];
+    return marketplacePresent ? [add] : [addMarketplace(agent, tag), add];
+  }
+  const install = pluginListed
+    ? ["plugin", "update", "bendit-flow@bendit"]
+    : ["plugin", "install", "bendit-flow@bendit"];
+  return marketplacePresent
+    ? [["plugin", "marketplace", "update", MARKETPLACE], install]
+    : [addMarketplace(agent, tag), install];
+};
+
+const isListed = (agent: WorkflowAgent, listJson: string): boolean => {
+  const json: unknown = JSON.parse(listJson);
+  if (agent === "codex") {
+    return CodexPluginsSchema.parse(json).installed.some(
+      (p) => p.name === PLUGIN && p.marketplaceName === MARKETPLACE,
+    );
+  }
+  return ClaudePluginsSchema.parse(json).some((p) => p.id === "bendit-flow@bendit");
+};
+
+const wrongVersion = (agent: WorkflowAgent, found: readonly string[], version: string): string =>
+  `the bendit marketplace gave ${agent} bendit-flow ${found.length > 0 ? found.join(", ") : "nothing"}, not this binary's ${version}. ` +
+  "bendit-flow never removes that marketplace, because bendit installs from it too. " +
+  (agent === "claude"
+    ? "If this binary is behind, run bendit-flow update; if the marketplace is pinned to another tag, move it yourself with claude plugin marketplace."
+    : "Codex keeps a marketplace at the tag it was added at: run codex plugin marketplace remove bendit yourself (it holds only bendit-flow on Codex), then bendit-flow plugin install --agent codex.");
 
 // owner/repo, a GitHub HTTPS or SSH URL, with an optional .git and #ref. Anything else, such as a
 // fork or another host, is not this repo.
@@ -266,7 +299,7 @@ const runner =
   };
 
 // Returns whether this repo's marketplace is present. A source that cannot be identified may be
-// another team's marketplace, so it is an error and never removed.
+// another team's marketplace, so it is an error and nothing is installed from it.
 const ownMarketplace = async (agent: WorkflowAgent, run: Run): Promise<Result<boolean, string>> => {
   const markets = await run(["plugin", "marketplace", "list", "--json"]);
   if (!markets.ok) return markets;
@@ -278,8 +311,8 @@ const ownMarketplace = async (agent: WorkflowAgent, run: Run): Promise<Result<bo
   return { ok: true, value: true };
 };
 
-// An added marketplace's source cannot change and the plugin version comes from the tag it was
-// added at, so moving to another version removes this repo's marketplace and adds it again.
+// Adds or refreshes bendit's marketplace, installs or updates bendit-flow from it, then checks the
+// agent now has this binary's version on. It never removes the marketplace (see addMarketplace).
 export const installPlugin = async (
   agent: WorkflowAgent,
   binary: string,
@@ -296,13 +329,15 @@ export const installPlugin = async (
   }
   const own = await ownMarketplace(agent, run);
   if (!own.ok) return own;
-  if (own.value) {
-    const removed = await run(["plugin", "marketplace", "remove", MARKETPLACE]);
-    if (!removed.ok) return removed;
-  }
-  for (const args of addAndInstall(agent, `v${version}`)) {
+  for (const args of installSteps(agent, `v${version}`, own.value, isListed(agent, listed.value))) {
     const step = await run(args);
     if (!step.ok) return step;
+  }
+  const after = await run(["plugin", "list", "--json"]);
+  if (!after.ok) return after;
+  const now = enabledVersions(agent, after.value, cwd);
+  if (now.length === 0 || now.some((v) => v !== version)) {
+    return { ok: false, error: wrongVersion(agent, now, version) };
   }
   return {
     ok: true,
@@ -328,6 +363,7 @@ const removeCommand = (agent: WorkflowAgent): readonly string[] =>
     : ["plugin", "remove", "bendit-flow@bendit"];
 
 // The marketplace is checked first, so a bendit-flow plugin from someone else's marketplace stays.
+// Only the bendit-flow plugin goes: bendit's marketplace stays, since bendit installs from it too.
 export const uninstallPlugin = async (
   agent: WorkflowAgent,
   binary: string,
@@ -340,14 +376,11 @@ export const uninstallPlugin = async (
   const listed = await run(["plugin", "list", "--json"]);
   if (!listed.ok) return listed;
   const installed = isInstalled(agent, listed.value);
-  if (!installed && !own.value) return { ok: true, value: `${agent} has no bendit-flow plugin` };
-  if (installed) {
-    const removed = await run(removeCommand(agent));
-    if (!removed.ok) return removed;
-  }
-  if (own.value) {
-    const removed = await run(["plugin", "marketplace", "remove", MARKETPLACE]);
-    if (!removed.ok) return removed;
-  }
-  return { ok: true, value: `removed the bendit-flow plugin from ${agent}` };
+  if (!installed) return { ok: true, value: `${agent} has no bendit-flow plugin` };
+  const removed = await run(removeCommand(agent));
+  if (!removed.ok) return removed;
+  return {
+    ok: true,
+    value: `removed the bendit-flow plugin from ${agent}; kept the bendit marketplace, which bendit installs from`,
+  };
 };

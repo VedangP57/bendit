@@ -302,6 +302,18 @@ const ARTIFACT_HEADERS = {
   "x-content-type-options": "nosniff",
 } as const;
 
+// Shown in the browser, never saved under a name the agent chose: the plain filename keeps only
+// safe ASCII, and filename* carries the real name, encoded.
+export const inlineDisposition = (name: string): string => {
+  const plain = name.replace(/[^A-Za-z0-9._ -]/g, "_");
+  return plain === name
+    ? `inline; filename="${name}"`
+    : `inline; filename="${plain}"; filename*=UTF-8''${encodeURIComponent(name).replace(
+        /['()*]/g,
+        (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+      )}`;
+};
+
 type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
 
 const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
@@ -563,7 +575,11 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       const abs = resolveArtifactPath(page.runDir, relPath);
       if (abs === null || !(await isFile(abs))) return notFound(c);
       return new Response(Bun.file(abs), {
-        headers: { "content-type": contentType(abs), ...ARTIFACT_HEADERS },
+        headers: {
+          "content-type": contentType(abs),
+          "content-disposition": inlineDisposition(basename(abs)),
+          ...ARTIFACT_HEADERS,
+        },
       });
     })
     .get("/runs/:id/comments", async (c) => {

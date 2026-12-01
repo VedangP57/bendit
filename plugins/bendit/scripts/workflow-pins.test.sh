@@ -4,8 +4,9 @@
 #   * every `uses:` names an action by its full 40-character commit SHA, with a
 #     `# vX.Y.Z` comment saying which release that is -- a tag (`@v4`) can be
 #     moved to other code after review; a SHA cannot;
-#   * a local workflow (`./...`) and a digest-pinned image (`docker://...@sha256:`)
-#     are pinned by what they are;
+#   * a local workflow or action (`./...`) and a digest-pinned image
+#     (`docker://...@sha256:`) are pinned by what they are, and the local file
+#     must exist (a job that `uses:` a missing file fails only when it runs);
 #   * no `@latest` anywhere, and every `npm i -g` / `npm install -g` / `npx`
 #     package names an exact version (`pkg@1.2.3` or `pkg@${VAR}`), since a bare
 #     name installs whatever was published last.
@@ -21,7 +22,9 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 # bash 3.2 (macOS) misreads quotes in a heredoc inside $( ), so the checker goes to a file.
 CHECK="$T/check.py"
 cat > "$CHECK" <<'PY'
-import re, sys
+import os, re, sys
+
+ROOT = os.environ['PINS_ROOT']
 
 SHA_USE = re.compile(r'^[\w.-]+/[\w.-]+(?:/[^@\s]+)?@[0-9a-f]{40}$')
 VERSION_NOTE = re.compile(r'#\s*v\d+(?:\.\d+){0,2}\b')
@@ -40,7 +43,10 @@ def problems(path, text):
         if m:
             target = m.group(1)
             if target.startswith('./'):
-                pass
+                local = os.path.join(ROOT, target[2:])
+                if not (os.path.isfile(local) or os.path.isfile(os.path.join(local, 'action.yml'))
+                        or os.path.isfile(os.path.join(local, 'action.yaml'))):
+                    found.append(f'{where}: {target} does not exist')
             elif target.startswith('docker://'):
                 if '@sha256:' not in target:
                     found.append(f'{where}: {target} is not pinned by digest')
@@ -72,7 +78,7 @@ PY
 check() {
   local want="$1" label="$2"; shift 2
   local out code
-  out=$(python3 "$CHECK" "$@" 2>&1); code=$?
+  out=$(PINS_ROOT="$ROOT" python3 "$CHECK" "$@" 2>&1); code=$?
   if [ "$code" -ne "$want" ]; then
     printf '  FAIL  %-52s exit %s, wanted %s\n%s\n' "$label" "$code" "$want" "$out"; fail=$((fail+1)); return
   fi
@@ -93,6 +99,8 @@ check 1 "npm install -g npm@latest"            "$(fixture npmlatest '      - run
 check 1 "npm i -g with no version"             "$(fixture bare '      - run: npm i -g agent-browser @ast-grep/cli')"
 check 1 "npm i -g, second package unpinned"    "$(fixture second '      - run: npm i -g agent-browser@0.45.0 @ast-grep/cli')"
 check 1 "npx with no version"                  "$(fixture npx '      - run: npx some-tool --flag')"
+check 1 "a local workflow that does not exist" "$(fixture nolocal '    uses: ./.github/workflows/no-such-workflow.yml')"
+check 1 "a local action that does not exist"   "$(fixture noaction '      - uses: ./.github/actions/no-such-action')"
 check 0 "CONTROL: SHA with a version comment"  "$(fixture good '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1')"
 check 0 "CONTROL: a local workflow"            "$(fixture local '    uses: ./.github/workflows/flow-test.yml')"
 check 0 "CONTROL: docker by digest"            "$(fixture digest '      - uses: docker://alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef')"

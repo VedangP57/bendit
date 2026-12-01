@@ -412,7 +412,20 @@ describe("viewer routes", () => {
       expect(directives).toContain("form-action 'none'");
       expect(csp).not.toContain("allow-same-origin");
       expect(reply.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(reply.headers.get("content-disposition")).toBe(
+        `inline; filename="${path.split("/").pop()}"`,
+      );
     }
+  });
+
+  test("a raw file whose name has quotes or non-ASCII is named safely in Content-Disposition", async () => {
+    const { get, runDir } = await setup();
+    put(runDir, 'artifacts/a"b\\é.html', "<p>x</p>");
+    const reply = await get(`/runs/r-named/raw/artifacts/${encodeURIComponent('a"b\\é.html')}`);
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get("content-disposition")).toBe(
+      `inline; filename="a_b__.html"; filename*=UTF-8''${encodeURIComponent('a"b\\é.html')}`,
+    );
   });
 
   test("the run page shows an HTML artifact in an iframe sandboxed to scripts only, never with its own origin", async () => {

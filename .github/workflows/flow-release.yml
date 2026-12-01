@@ -23,7 +23,7 @@ permissions:
 jobs:
   # Runs first, so a manual release never pushes a tag for code that fails its tests.
   test:
-    uses: ./.github/workflows/test.yml
+    uses: ./.github/workflows/flow-test.yml
 
   # A tag pushed with GITHUB_TOKEN starts no workflow run, so a manual release cuts its tag
   # here and the release job below publishes it in this same run.

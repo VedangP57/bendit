@@ -91,6 +91,65 @@ on itself, to prove it is on.)
 
 [Install, step by step](#install-step-by-step) · [What you get](#what-you-get) · [Evidence](#evidence) · [Benchmark](#with-and-without-bendit) · [Limits](#what-it-does-not-protect-against) · [Manual install](#manual-install-pinning-and-installer-details) · [Reference](docs/reference.md) · [Credits](#credits)
 
+## bendit-flow: from task to PR
+
+bendit-flow is a second, optional add-on. Give it a task and it walks Claude
+Code through the steps a careful engineer would take, until a pull request is
+open: a design, a plan, code written test-first, a review, a QA pass that
+films proof the feature works, then the PR. Each step is checked by code, not
+by the AI saying it is done. It also has a dashboard in your browser and can
+start runs on a schedule.
+
+- **It is optional and it needs bendit.** bendit works fine alone. bendit-flow
+  refuses to run without it, and bendit's guards still apply to the AI inside
+  a bendit-flow run.
+- **What else it needs.** The `bendit-flow` program is one file and needs no
+  Node, Python or Bun to run. A run uses `git` and `tmux` (3.3 or newer); the
+  QA step also needs `ffmpeg` and a browser driver (`agent-browser`); some
+  workflow scripts use Bun. `bendit-flow doctor` checks all of this and
+  says what to install.
+- **macOS and Linux**, like bendit.
+- **Not yet measured.** Nothing in this section has been measured: not how
+  often a run ends in a good pull request, not what it costs, not how long it
+  takes. Treat every sentence about what it does as a description of the
+  design. Measured results will be added here when they exist.
+
+Install it with **one** of these. Run `bendit` first or with it: bendit-flow
+needs bendit installed.
+
+```bash
+npx bendit
+```
+
+`npx bendit` asks "Also install bendit-flow? [y/N]". Pressing Enter means No.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/vX.Y.Z/plugins/bendit-flow/install.sh | sh
+```
+
+Replace `X.Y.Z` with the number of the latest release, shown on the
+[releases page](https://github.com/VedangP57/bendit/releases). The installer
+checks the download against the release's checksum file before it installs
+anything.
+
+```bash
+brew install vedangp57/tap/bendit-flow && bendit-flow plugin install
+```
+
+```bash
+npm i -g bendit-flow && bendit-flow plugin install
+```
+
+Homebrew and npm install only the program; `bendit-flow plugin install` then
+adds the Claude Code part. Afterwards run `bendit-flow doctor`.
+
+**Claude installs track the latest release.** With Claude Code, bendit-flow's
+plugin comes from the newest version on bendit's main branch, so the installer
+and `bendit-flow update` accept only the latest release and refuse an older one
+before changing anything. (Codex installs can be pinned to an older release.)
+Details: [plugins/bendit-flow/README.md](plugins/bendit-flow/README.md) and
+[its guide](plugins/bendit-flow/docs/guide/README.md).
+
 ## See it block
 
 Most people steer an AI coding agent with a rules file (`CLAUDE.md` or
@@ -290,6 +349,12 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
 - **It is not a sandbox or a security boundary.** It is built for a
   well-meaning but hasty agent, not a malicious one. An agent set on lying can
   forge bendit's own state files.
+- **The shell guard is a best effort against an agent that is deliberately
+  trying to get around it.** It reads the text of a command and judges it
+  from the pieces it can know. An agent set on dodging it can often find a
+  spelling it does not catch (for example, a wildcard path that follows a
+  part only the command's own output knows). Do not rely on it to stop a
+  hostile agent.
 - **It reads shell commands, not intentions.** A command hidden behind a
   variable, inside a script file (`bash clean.sh`), over `ssh`, in
   `psql -f drop.sql`, or in a perl or ruby one-liner gets through.
@@ -300,6 +365,10 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   from a value only a command's output or an earlier call knows
   (`a=$(printf bendit); security find-generic-password -s "$a-flow-token-key"`)
   cannot be decided from the command, and gets through.
+- **A bendit-flow store path held whole in a variable.** If an earlier
+  command put the full path of bendit-flow's database or token key into a
+  variable (`p=...`) and a later call reads `"$p"`, the guard cannot see where
+  `$p` points and the read is not caught.
 - **It refuses once per turn.** If the agent tries to stop a second time in the
   same turn, the turn ends and you are told the code is NOT verified. A gate
   that refused forever would trap the session.

@@ -2,6 +2,90 @@
 
 All notable changes. Dates are UTC.
 
+## [0.6.0] - 2026-12-01
+
+Adds bendit-flow, an optional add-on that takes a task to a pull request. bendit
+itself works as before, and gains a rule that keeps agents out of bendit-flow's
+own data.
+
+### Added
+- **bendit-flow, an optional add-on that needs bendit** (`plugins/bendit-flow`,
+  program `bendit-flow`). It walks Claude Code through checked stages (design,
+  plan, test-first build, review, QA with filmed proof, pull request), has a
+  dashboard in the browser and can start runs on a schedule. It is not yet
+  measured: no result on how often a run ends in a good pull request, what it
+  costs or how long it takes. See the README section "bendit-flow: from task
+  to PR", and `plugins/bendit-flow/docs/` for its guide and design notes.
+- **Four ways to install it.** `npx bendit` (and the `curl` installer) now asks
+  "Also install bendit-flow? [y/N]"; Enter means No. Or run bendit-flow's own
+  installer, or `brew install vedangp57/tap/bendit-flow`, or
+  `npm i -g bendit-flow` (then `bendit-flow plugin install`). The installer
+  checks the download against the release's checksum file and installs nothing
+  on a mismatch.
+- **A `block-flow-home` hook and a `flow-db-access` rule.** Agents cannot read
+  or write bendit-flow's database or its token key: not with a shell command,
+  not with a file tool, not with a search that reaches into its folder.
+  Refused in bendit and in bendit-flow's own guard.
+- **bendit-flow is built and tested on macOS and Linux** in CI, and a
+  release-consistency check fails when a version number is out of step across
+  the files that carry it.
+- **bendit-flow ships for macOS and Linux** (arm64 and x64) as one program per
+  system, with a checksum file, as a draft release that you publish yourself.
+  The Homebrew and npm packages are built from templates; nothing is
+  published for you.
+
+### Changed
+- **bendit's own check gets 600 seconds** instead of the shorter default.
+- **Every CI action is pinned** to an exact commit, and installs of tools in the
+  bendit-flow workflows name an exact version.
+
+### Security
+In plain words, what a review of bendit-flow found and this release closes:
+- **Every safety hook of bendit-flow now fails closed.** If a hook cannot
+  decide, or cannot find the run or the database it needs, it refuses. A
+  failed link between a run and its record is no longer silent. bendit-flow
+  refuses to run without bendit.
+- **Agents cannot touch bendit-flow's database or token key**, as above.
+  Writes to the database from a shell are refused too. The home folder is
+  recognised in any letter case, in braces and backticks, after `cd`, and
+  through variables set in the same command; a word with a part the guard
+  cannot know is judged by the parts it can.
+- **GitHub tokens are encrypted on disk**, the key lives in the system
+  keychain, and removing a user drops their token. Tokens an interrupted write
+  left in plain text are marked and cleaned later.
+- **HTML an agent writes is sandboxed and markdown is sanitised** before the
+  dashboard shows it. The diagram library is pinned with an integrity hash.
+- **No silent auto-approve.** A stage waits for a person unless the run was
+  started with `--auto-approve`. Writing to `~/.claude.json` (trust) and
+  trusting a project's MCP servers each need their own opt-in that only you
+  can give, not Slack and not the agent; the doctor warns when one is on.
+- **Supply chain.** The workflows' actions are pinned to commits and the tools
+  they install to exact versions; a test fails on an unpinned one.
+- **The installer no longer uses `gh` or a GitHub login.** It downloads the
+  public release with `curl`, checks it, then swaps it in with one rename.
+
+### Known limits
+- **The shell guard is best effort against an agent that is trying to dodge
+  it.** Known: a short wildcard path after a part only the command's own
+  output knows, such as `cat "$(echo ~)"/.b*/t*`, can still read a bendit-flow
+  store file in both guards. On macOS the key itself is in the keychain, not
+  in a file; on Linux with no keychain the file route matters.
+- **A bendit-flow store path held whole in a variable** set by an earlier
+  command is not caught.
+- `security dump-keychain -d` with no mention of bendit-flow is not refused.
+- bendit-flow's own shell guard lacks some of bendit's rules (escape decoding,
+  `find`, copy and `grep` rules); bendit, which it requires, has them.
+- bendit-flow's guard refuses more than needed in a few places (a search
+  rooted at `~` or `/`, a case variant of the home on a case-sensitive disk,
+  a `&& cd` form). Refusing is the safe side.
+- **Claude installs track the latest release.** With Claude Code, the plugin
+  comes from bendit's main branch, so the installer and `bendit-flow update`
+  refuse any other version before changing anything.
+- Real `claude` and `codex` plugin commands used by the installer have not yet
+  been run by the owner against the release; the installer's own tests use
+  stand-ins.
+- Not yet measured: bendit-flow's results, cost and speed.
+
 ## [0.5.4] - 2026-11-30
 
 Closes gaps found after 0.5.3: the Stop gate sees more of what a shell command

@@ -264,6 +264,29 @@ the window the person will use. When bendit protects the window, the check ends 
 If it ends with "What to do next:", follow its numbered steps, or show them to
 the person when they are the person's to do.
 
+## 7. Optional: bendit-flow
+
+**Skip if:** the person did not ask for bendit-flow, or `command -v bendit-flow`
+finds it. Do not offer it again after a no. bendit-flow is a separate add-on
+that takes a task to a pull request (see the README); bendit works fully
+without it.
+
+Ask the person once: "Also install bendit-flow? It needs bendit (done above),
+git and tmux 3.3 or newer; its QA step also needs ffmpeg and agent-browser."
+Wait for a yes. Then run the installer from the same version tag this file
+was fetched from, with that tag in place of `vX.Y.Z`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/vX.Y.Z/plugins/bendit-flow/install.sh | sh
+```
+
+It checks the download against the release's checksum file and installs
+nothing on a mismatch. With Claude Code, bendit-flow tracks the latest
+release: if the installer says it refuses this version, show the person its
+message and stop. Then run `bendit-flow doctor` in a new Terminal window
+(the installer adds `bendit-flow` to PATH there) and show the person its
+output; it says what is missing. Never install what it lists without their yes.
+
 ## If something goes wrong
 
 - `/bendit:doctor` says which of bendit's protections are not working, and why.

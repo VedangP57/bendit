@@ -32,7 +32,7 @@ Ticket → Workspace → Baseline → Design → Plan → Implement → Review �
 
 You type one command. The engine decides what comes next, checks each stage's result with code, and keeps the agent moving when nobody is watching. A workflow is a YAML file: bendit-flow ships four, and you can write your own ([Workflows](#workflows)). Each stage is a skill you can also call on its own inside a normal agent session ([Skills](#skills)).
 
-bendit-flow is a private repository. Installing it needs a GitHub account that can see `VedangP57/bendit`.
+bendit-flow is part of the public bendit repository. Installing it needs no GitHub account.
 
 For the reasons behind the design, read the [bendit-flow guide](./docs/guide/README.md). [What it is, in 60 seconds](./docs/guide/02-what-it-is.md) is the one-minute version.
 
@@ -43,7 +43,7 @@ bendit-flow runs on macOS and Linux, arm64 and x64. The `bendit-flow` binary has
 | Tool | Needed for | macOS | Debian / Ubuntu |
 |---|---|---|---|
 | Claude Code or Codex | the agent | `npm install -g @anthropic-ai/claude-code` or `npm i -g @openai/codex` | same |
-| GitHub CLI, logged in | installing bendit-flow, and the PR stage | `brew install gh` | see [GitHub's Linux install page](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) |
+| GitHub CLI, logged in | the PR stage | `brew install gh` | see [GitHub's Linux install page](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) |
 | git | the run works in a git worktree | `brew install git` | `sudo apt install git` |
 | tmux 3.3 or newer | every agent session lives in a tmux window | `brew install tmux` | `sudo apt install tmux` on Ubuntu 24.04 or newer; 22.04 ships 3.2a, so build from source there |
 | Bun | the scripts the `task` workflow's skills run | `brew install oven-sh/bun/bun` | `curl -fsSL https://bun.sh/install \| bash` |
@@ -111,7 +111,7 @@ bendit-flow update --pre-release      # release candidates too
 
 On a curl install, `bendit-flow update` swaps the binary in place, and the new binary's plugin install writes the `bendit-flow-remote` shortcut beside it, so an update from any version leaves the same files a fresh install does. On a Homebrew or npm install, `bendit-flow update` runs `brew upgrade bendit-flow` or `npm install -g bendit-flow@latest` (`@next` with `--pre-release`; Homebrew has stable releases only) and then does the same plugin move. After a plain `brew upgrade` or `npm i -g`, run `bendit-flow plugin install` yourself.
 
-`bendit-flow update` reads `GH_TOKEN`, else `GITHUB_TOKEN`, else the token `gh auth token` prints. A running server keeps running the old version, and `bendit-flow update` never restarts it: it prints a warning asking you to. If bendit-flow started the server for you, run `bendit-flow server restart`; if something else runs it, such as systemd, restart it there. Until then every command that needs the server prints `warning: this CLI is B, the bendit-flow server is A` and carries on, except `bendit-flow run`, `bendit-flow resume` and `bendit-flow retry`: they stop and ask for the restart, because a server of another version refuses the run at its plugin check. A restart leaves the tmux sessions running.
+`bendit-flow update` needs no GitHub login. A running server keeps running the old version, and `bendit-flow update` never restarts it: it prints a warning asking you to. If bendit-flow started the server for you, run `bendit-flow server restart`; if something else runs it, such as systemd, restart it there. Until then every command that needs the server prints `warning: this CLI is B, the bendit-flow server is A` and carries on, except `bendit-flow run`, `bendit-flow resume` and `bendit-flow retry`: they stop and ask for the restart, because a server of another version refuses the run at its plugin check. A restart leaves the tmux sessions running.
 
 The binary and the plugin always ship at the same version, and `bendit-flow doctor` and `bendit-flow run` stop when they differ. `bendit-flow plugin install` puts the plugin back at the binary's version. Agent sessions that are already open keep the old skills until `/reload-plugins` or a restart.
 

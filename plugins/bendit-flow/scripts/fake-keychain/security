@@ -1,0 +1,39 @@
+#!/bin/bash
+# A stand-in for macOS `security`, used by every test run (package.json, ci.sh): it keeps one
+# password per service and account in files under $BENDIT_FLOW_FAKE_KEYCHAIN (default: the temp
+# folder), records each call's arguments in argv.log there, and never touches a real keychain.
+store="${BENDIT_FLOW_FAKE_KEYCHAIN:-${TMPDIR:-/tmp}/bendit-flow-fake-keychain}"
+mkdir -p "$store"
+echo "security $*" >> "$store/argv.log"
+# $FAKE_LOG, set for every test run (scripts/test-env.sh, scripts/test-preload.ts), gathers every
+# call of the whole run, with the test file it came from.
+[ -n "${FAKE_LOG:-}" ] && echo "${BENDIT_FLOW_TEST_FILE:-?}: security $*" >> "$FAKE_LOG"
+acct="" svc="" pw=""
+parse() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -a) acct="$2"; shift 2 ;;
+      -s) svc="$2"; shift 2 ;;
+      -w) if [ $# -ge 2 ]; then pw="$2"; shift 2; else shift; fi ;;
+      *) shift ;;
+    esac
+  done
+}
+item() { printf '%s/%s' "$store" "$(printf '%s|%s' "$svc" "$acct" | shasum | cut -c1-40)"; }
+if [ "$1" = "-i" ]; then
+  # `security -i` reads one command from stdin, as bendit-flow sends add-generic-password.
+  IFS= read -r line
+  eval "set -- $line"
+  # The command, without the -w secret, so the log never holds a key.
+  [ -n "${FAKE_LOG:-}" ] && echo "${BENDIT_FLOW_TEST_FILE:-?}: security -i <stdin: $1 ${2:-} ${3:-}>" >> "$FAKE_LOG"
+  cmd="$1"; shift; parse "$@"
+  [ "$cmd" = add-generic-password ] || { echo "fake security: unsupported: $cmd" >&2; exit 2; }
+  f="$(item)"
+  [ -e "$f" ] && { echo "The specified item already exists in the keychain." >&2; exit 45; }
+  printf '%s' "$pw" > "$f"; exit 0
+fi
+cmd="$1"; shift; parse "$@"
+[ "$cmd" = find-generic-password ] || { echo "fake security: unsupported: $cmd" >&2; exit 2; }
+f="$(item)"
+[ -e "$f" ] || { echo "The specified item could not be found in the keychain." >&2; exit 44; }
+cat "$f"; echo

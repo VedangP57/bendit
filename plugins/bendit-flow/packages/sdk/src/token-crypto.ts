@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { toolPath } from "./process.ts";
 
 // GitHub tokens are stored in bendit-flow.db encrypted with AES-256-GCM, so a copy of the database
 // file (a backup, a stray cp, a byte-grep) holds no usable token. The key never sits in the
@@ -68,16 +69,26 @@ const run = (argv: readonly string[], env: Env, input?: string) => {
   };
 };
 
+// The keychain tools: BENDIT_FLOW_SECURITY_BIN / BENDIT_FLOW_SECRET_TOOL_BIN, else the ones on PATH
+// (toolPath). Tests point these at a fake, so no test reaches the real keychain.
+const securityBin = (env: Env): string => toolPath("security", env);
+const secretToolBin = (env: Env): string => toolPath("secret-tool", env);
+
 // One account per bendit-flow home, so two homes on one machine never share a key.
 const accountOf = (home: string): string => resolve(home);
 
 // `security -i` reads its command from stdin, so the key never shows in a process list.
 const quoted = (text: string): string => `"${text.replace(/(["\\])/g, "\\$1")}"`;
 
+// The item has no access list (-T): bendit-flow reads it through the `security` CLI, and an item
+// trusting only the bendit-flow binary makes that read wait on macOS's allow/deny prompt. Any
+// program the person runs can therefore read it. Agents are kept from it by the guard rule
+// flow-db-access (bendit's bash guard and bendit-flow's own pre-tool-use), which refuses a shell
+// command naming the service bendit-flow-token-key, the home or its token.key.
 const keychainKey = (home: string, env: Env): Uint8Array => {
   const account = accountOf(home);
   const find = () =>
-    run(["security", "find-generic-password", "-s", SERVICE, "-a", account, "-w"], env);
+    run([securityBin(env), "find-generic-password", "-s", SERVICE, "-a", account, "-w"], env);
   const found = find();
   if (found.code === 0) return fromHex(found.stdout, "the keychain item");
   if (found.code !== KEYCHAIN_NOT_FOUND) {
@@ -88,7 +99,7 @@ const keychainKey = (home: string, env: Env): Uint8Array => {
   const hex = randomBytes(KEY_BYTES).toString("hex");
   const line = `add-generic-password -s ${quoted(SERVICE)} -a ${quoted(account)} -w ${hex}\n`;
   // Another process may add its key first; the add then fails and both use the one stored.
-  run(["security", "-i"], env, line);
+  run([securityBin(env), "-i"], env, line);
   const stored = find();
   if (stored.code !== 0) {
     throw new Error(
@@ -100,7 +111,7 @@ const keychainKey = (home: string, env: Env): Uint8Array => {
 
 const secretToolKey = (home: string, env: Env): Uint8Array => {
   const attributes = ["service", SERVICE, "account", accountOf(home)];
-  const lookup = () => run(["secret-tool", "lookup", ...attributes], env);
+  const lookup = () => run([secretToolBin(env), "lookup", ...attributes], env);
   const found = lookup();
   if (found.code === 0 && found.stdout.trim() !== "")
     return fromHex(found.stdout, "the secret-tool item");
@@ -109,7 +120,7 @@ const secretToolKey = (home: string, env: Env): Uint8Array => {
     throw new Error(`could not read the token key with secret-tool: ${found.stderr}`);
   const hex = randomBytes(KEY_BYTES).toString("hex");
   const stored = run(
-    ["secret-tool", "store", "--label=bendit-flow token key", ...attributes],
+    [secretToolBin(env), "store", "--label=bendit-flow token key", ...attributes],
     env,
     hex,
   );
@@ -167,10 +178,11 @@ const pickStore = (home: string, env: Env): KeyStore => {
   }
   if (exists(join(home, KEY_FILE))) return "file";
   const path = { PATH: env.PATH ?? "" };
-  if (process.platform === "darwin" && Bun.which("security", path) !== null) return "keychain";
+  if (process.platform === "darwin" && Bun.which(securityBin(env), path) !== null)
+    return "keychain";
   if (
     process.platform === "linux" &&
-    Bun.which("secret-tool", path) !== null &&
+    Bun.which(secretToolBin(env), path) !== null &&
     (env.DBUS_SESSION_BUS_ADDRESS ?? "") !== ""
   ) {
     return "secret-tool";

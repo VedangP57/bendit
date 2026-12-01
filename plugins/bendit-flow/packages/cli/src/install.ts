@@ -9,7 +9,13 @@ import {
   uninstallPlugin,
   type WorkflowAgent,
 } from "@bendit-flow/core";
-import { benditFlowHome, execWithTimeout, type Result, spawnInteractive } from "@bendit-flow/sdk";
+import {
+  benditFlowHome,
+  execWithTimeout,
+  type Result,
+  spawnInteractive,
+  toolPath,
+} from "@bendit-flow/sdk";
 import { isCompiled, VERSION } from "@bendit-flow/sdk/internal";
 import { Command } from "@commander-js/extra-typings";
 import * as z from "zod";
@@ -104,7 +110,10 @@ const realExecPath = (): string => realpathSync(process.execPath);
 const DEV_UNINSTALL = "bendit-flow-dev is this checkout: there is nothing to uninstall";
 
 const ghAuthToken = (): string | null => {
-  const result = Bun.spawnSync(["gh", "auth", "token"], { stdout: "pipe", stderr: "ignore" });
+  const result = Bun.spawnSync([toolPath("gh"), "auth", "token"], {
+    stdout: "pipe",
+    stderr: "ignore",
+  });
   return result.success ? result.stdout.toString() : null;
 };
 

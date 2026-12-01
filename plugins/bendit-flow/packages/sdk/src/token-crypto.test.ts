@@ -80,6 +80,24 @@ cat "$f"; echo
   return bin;
 };
 
+// First on PATH in every keychain test: the tools are reached by the path in
+// BENDIT_FLOW_SECURITY_BIN / BENDIT_FLOW_SECRET_TOOL_BIN, so one found on PATH means that path was
+// ignored. This one fails loudly; without it the real /usr/bin/security would answer.
+const tripwire = (dir: string): string => {
+  const bin = join(dir, "tripwire");
+  Bun.spawnSync(["mkdir", "-p", bin]);
+  for (const tool of ["security", "secret-tool"]) {
+    writeFileSync(
+      join(bin, tool),
+      "#!/bin/sh\necho 'reached the keychain tool on PATH' >&2\nexit 99\n",
+      {
+        mode: 0o755,
+      },
+    );
+  }
+  return bin;
+};
+
 describe("loadTokenKey", () => {
   test("the file store makes a 32-byte key in a 0600 file beside the database, and reads the same key back", () => {
     const home = freshDir();
@@ -105,7 +123,11 @@ describe("loadTokenKey", () => {
   test("the macOS keychain store keeps the key under the home's own account, never on a command line", () => {
     const dir = freshDir();
     const home = join(dir, "home");
-    const env = { BENDIT_FLOW_KEY_STORE: "keychain", PATH: `${fakeSecurity(dir)}:/usr/bin:/bin` };
+    const env = {
+      BENDIT_FLOW_KEY_STORE: "keychain",
+      BENDIT_FLOW_SECURITY_BIN: join(fakeSecurity(dir), "security"),
+      PATH: `${tripwire(dir)}:/usr/bin:/bin`,
+    };
     const first = loadTokenKey(home, env);
     const again = loadTokenKey(home, env);
     const hex = Buffer.from(first).toString("hex");
@@ -126,7 +148,11 @@ describe("loadTokenKey", () => {
     writeFileSync(join(bin, "security"), "#!/bin/sh\necho 'keychain locked' >&2\nexit 51\n", {
       mode: 0o755,
     });
-    const env = { BENDIT_FLOW_KEY_STORE: "keychain", PATH: `${bin}:/usr/bin:/bin` };
+    const env = {
+      BENDIT_FLOW_KEY_STORE: "keychain",
+      BENDIT_FLOW_SECURITY_BIN: join(bin, "security"),
+      PATH: `${tripwire(dir)}:/usr/bin:/bin`,
+    };
     expect(() => loadTokenKey(join(dir, "home"), env)).toThrow("keychain locked");
   });
 
@@ -145,13 +171,29 @@ exit 2
 `,
       { mode: 0o755 },
     );
-    const env = { BENDIT_FLOW_KEY_STORE: "secret-tool", PATH: `${bin}:/usr/bin:/bin` };
+    const env = {
+      BENDIT_FLOW_KEY_STORE: "secret-tool",
+      BENDIT_FLOW_SECRET_TOOL_BIN: join(bin, "secret-tool"),
+      PATH: `${tripwire(dir)}:/usr/bin:/bin`,
+    };
     const first = loadTokenKey(join(dir, "home"), env);
     expect(Buffer.from(loadTokenKey(join(dir, "home"), env))).toEqual(Buffer.from(first));
     expect(readFileSync(join(dir, "argv.log"), "utf8")).not.toContain(
       Buffer.from(first).toString("hex"),
     );
     expect(readFileSync(join(dir, "argv.log"), "utf8")).toContain(join(dir, "home"));
+  });
+
+  test("with no store named, a key file wins, else the keychain tool BENDIT_FLOW_SECURITY_BIN names", () => {
+    if (process.platform !== "darwin") return;
+    const dir = freshDir();
+    const env = {
+      BENDIT_FLOW_SECURITY_BIN: join(fakeSecurity(dir), "security"),
+      PATH: `${tripwire(dir)}:/usr/bin:/bin`,
+    };
+    loadTokenKey(join(dir, "home"), env);
+    expect(readFileSync(join(dir, "argv.log"), "utf8")).toContain("find-generic-password");
+    expect(existsSync(join(dir, "home", "token.key"))).toBe(false);
   });
 
   test("an unknown key store is refused by name", () => {

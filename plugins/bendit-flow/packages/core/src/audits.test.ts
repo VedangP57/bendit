@@ -438,7 +438,9 @@ describe("listAuditWork", () => {
       const bin = tempDir();
       writeFileSync(join(bin, "gh"), "#!/bin/sh\necho 'not json'\n", { mode: 0o755 });
       const path = process.env.PATH;
+      const ghBin = process.env.BENDIT_FLOW_GH_BIN;
       process.env.PATH = `${bin}:${path}`;
+      process.env.BENDIT_FLOW_GH_BIN = join(bin, "gh");
       try {
         const work = await listAuditWork(storage, {
           results: [{ id: `${id}:bendit-flow:flaky:f1`, action: "apply" }],
@@ -446,6 +448,7 @@ describe("listAuditWork", () => {
         expect(work).toMatchObject({ ok: true, value: { upstream: null, onPr: false } });
       } finally {
         process.env.PATH = path;
+        process.env.BENDIT_FLOW_GH_BIN = ghBin;
       }
     });
   });

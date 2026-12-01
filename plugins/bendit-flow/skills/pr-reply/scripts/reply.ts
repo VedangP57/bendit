@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { toolPath } from "@bendit-flow/sdk";
 
 // The same line pr-triage's REPLY_MARKER names: hidden on GitHub, it marks bendit-flow's own replies.
 const MARKER = "<!-- bendit-flow:pr-reply -->";
@@ -41,7 +42,7 @@ const post = (
   try {
     const file = join(dir, "reply.md");
     writeFileSync(file, body);
-    const ran = spawnSync("gh", ghArgs(pr, link, file), { encoding: "utf8" });
+    const ran = spawnSync(toolPath("gh"), ghArgs(pr, link, file), { encoding: "utf8" });
     if (ran.error !== undefined) return { ok: false, error: ran.error.message };
     if (ran.status !== 0) return { ok: false, error: ran.stderr.trim() || `gh exited ${ran.status}` };
     return { ok: true, url: ran.stdout.trim() };

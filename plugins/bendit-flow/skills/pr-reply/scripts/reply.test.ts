@@ -6,8 +6,10 @@ import { main, replyBody } from "./reply.ts";
 
 const MARKER = "<!-- bendit-flow:pr-reply -->";
 const realPath = process.env.PATH ?? "";
+const realGh = process.env.BENDIT_FLOW_GH_BIN;
 afterEach(() => {
   process.env.PATH = realPath;
+  process.env.BENDIT_FLOW_GH_BIN = realGh;
   process.exitCode = 0;
 });
 
@@ -34,6 +36,7 @@ const fakeGh = (fail?: string): { calls: () => string; body: () => string } => {
   writeFileSync(join(dir, "gh"), script);
   chmodSync(join(dir, "gh"), 0o755);
   process.env.PATH = `${dir}${delimiter}${realPath}`;
+  process.env.BENDIT_FLOW_GH_BIN = join(dir, "gh");
   return {
     calls: () => (existsSync(args) ? readFileSync(args, "utf8") : ""),
     body: () => readFileSync(body, "utf8"),

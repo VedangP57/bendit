@@ -377,7 +377,9 @@ stage_flow() {
     if [ "$n" -eq 0 ]; then echo "--- $root: no test files, nothing to run"; continue; fi
     log="$OUT/flow-test-$(echo "$root" | tr / -).log"
     echo "--- bun test $root ($n test files)"
-    ( cd "$FLOW" && bun test --parallel --timeout 20000 "./$root" ) >"$log" 2>&1; n=$?
+    # test-env.sh: fake keychain tools and gh, git without credential helpers, set before bun
+    # starts (the test preload refuses to run without it).
+    ( cd "$FLOW" && scripts/test-env.sh bun test --parallel --timeout 20000 "./$root" ) >"$log" 2>&1; n=$?
     pass="$(count_of "$log" pass)"; fail_n="$(count_of "$log" fail)"; skip="$(count_of "$log" skip)"
     tp=$((tp + pass)); tf=$((tf + fail_n)); ts=$((ts + skip)); ran=$((ran + 1))
     echo "    $root: $pass pass, $fail_n fail, $skip skip"

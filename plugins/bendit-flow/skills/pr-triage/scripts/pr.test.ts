@@ -330,8 +330,10 @@ describe("collect", () => {
 
 describe("main with a gh on PATH", () => {
   const originalPath = process.env.PATH;
+  const originalGh = process.env.BENDIT_FLOW_GH_BIN;
   afterEach(() => {
     process.env.PATH = originalPath;
+    process.env.BENDIT_FLOW_GH_BIN = originalGh;
     process.exitCode = 0;
   });
 
@@ -341,6 +343,7 @@ describe("main with a gh on PATH", () => {
     writeFileSync(file, `#!/bin/sh\n${script}\n`);
     chmodSync(file, 0o755);
     process.env.PATH = `${dir}${delimiter}${originalPath}`;
+    process.env.BENDIT_FLOW_GH_BIN = file;
     return dir;
   };
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { spawnSync } from "node:child_process";
-import { NonEmptyStringSchema, type Result } from "@bendit-flow/sdk";
+import { NonEmptyStringSchema, type Result, toolPath } from "@bendit-flow/sdk";
 import * as z from "zod";
 
 // pr-reply opens every comment it posts with this line, so triage can leave bendit-flow's own answers out.
@@ -195,7 +195,7 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $af
 export type Gh = (args: readonly string[]) => Result<unknown>;
 
 const runGh: Gh = (args) => {
-  const ran = spawnSync("gh", args, { encoding: "utf8" });
+  const ran = spawnSync(toolPath("gh"), args, { encoding: "utf8" });
   if (ran.error !== undefined) return { ok: false, error: ran.error.message };
   if (ran.status !== 0) return { ok: false, error: ran.stderr.trim() || `gh exited ${ran.status}` };
   return { ok: true, value: JSON.parse(ran.stdout) };

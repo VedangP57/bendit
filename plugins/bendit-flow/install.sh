@@ -35,9 +35,11 @@ download_release() {
     curl -fsSL "$BENDIT_FLOW_RELEASE_URL/checksums.txt" -o "$2/checksums.txt" || die "could not download checksums.txt from $BENDIT_FLOW_RELEASE_URL"
     return 0
   fi
-  command -v gh >/dev/null 2>&1 || die "$NO_ACCESS"
+  # BENDIT_FLOW_GH_BIN, when set, names the gh to run (tests point it at a fake).
+  gh="${BENDIT_FLOW_GH_BIN:-gh}"
+  command -v "$gh" >/dev/null 2>&1 || die "$NO_ACCESS"
   # shellcheck disable=SC2086 # an empty BENDIT_FLOW_VERSION must vanish, so gh takes the latest release
-  gh release download ${BENDIT_FLOW_VERSION:-} -R "$REPO" -p "$1" -p checksums.txt -D "$2" ||
+  "$gh" release download ${BENDIT_FLOW_VERSION:-} -R "$REPO" -p "$1" -p checksums.txt -D "$2" ||
     die "could not download $1 from $REPO. $NO_ACCESS"
 }
 

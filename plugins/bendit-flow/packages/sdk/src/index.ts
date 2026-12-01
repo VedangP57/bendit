@@ -260,6 +260,7 @@ export {
   spawnDetached,
   spawnInteractive,
   stopRunningOnSignal,
+  toolPath,
 } from "./process.ts";
 export {
   benditFlowHome,

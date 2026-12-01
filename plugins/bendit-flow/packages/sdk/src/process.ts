@@ -62,6 +62,24 @@ const buildEnv = (env: SpawnEnv = {}): NodeJS.ProcessEnv =>
     Object.entries({ ...process.env, ...env }).filter(([, value]) => value !== undefined),
   );
 
+// Tools that read the person's credentials (the keychain, GitHub's login) run from the path their
+// env variable names when it is set, else from PATH. Tests set every one to a fake
+// (scripts/fake-keychain), so no test reaches a real keychain, opens a password dialog or reads the
+// person's GitHub token.
+const CREDENTIAL_TOOLS: Readonly<Record<string, string>> = {
+  gh: "BENDIT_FLOW_GH_BIN",
+  security: "BENDIT_FLOW_SECURITY_BIN",
+  "secret-tool": "BENDIT_FLOW_SECRET_TOOL_BIN",
+};
+
+export const toolPath = (
+  command: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string => {
+  const variable = CREDENTIAL_TOOLS[command];
+  return (variable === undefined ? undefined : env[variable]) || command;
+};
+
 // Process groups still running, so a caller interrupted by a signal can take them down with it.
 const running = new Set<number>();
 
@@ -129,9 +147,10 @@ export const spawn = (
   options: SpawnOptions,
 ): Promise<SpawnResult> =>
   new Promise((settle) => {
-    const child = nodeSpawn(command, [...args], {
+    const env = buildEnv(options.env);
+    const child = nodeSpawn(toolPath(command, env), [...args], {
       cwd: options.cwd,
-      env: buildEnv(options.env),
+      env,
       detached: true,
       stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });

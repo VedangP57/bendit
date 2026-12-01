@@ -67,23 +67,29 @@ const baseEnv = (): Record<string, string> =>
     ),
   );
 
+// Every bendit-flow home a call ran with: a command can start that home's server (run does, even
+// one that then refuses), and afterAll stops each, so no server outlives the file.
+const homes = new Set<string>();
+
 export const runBinary = (
   args: readonly string[],
   opts: Readonly<{ cwd: string; env?: Readonly<Record<string, string>>; input?: string }>,
 ) => {
+  const env = {
+    ...baseEnv(),
+    FORCE_COLOR: "0",
+    PATH: cleanPath(),
+    BENDIT_FLOW_HOME: temp("bendit-flow-home-"),
+    CODEX_HOME: temp("bendit-flow-codex-"),
+    ...opts.env,
+  };
+  homes.add(env.BENDIT_FLOW_HOME);
   const result = spawnSync(BIN, args, {
     cwd: opts.cwd,
     encoding: "utf8",
     input: opts.input ?? "",
     timeout: 60000,
-    env: {
-      ...baseEnv(),
-      FORCE_COLOR: "0",
-      PATH: cleanPath(),
-      BENDIT_FLOW_HOME: temp("bendit-flow-home-"),
-      CODEX_HOME: temp("bendit-flow-codex-"),
-      ...opts.env,
-    },
+    env,
   });
   if (result.error) throw result.error;
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
@@ -221,6 +227,14 @@ beforeAll(() => {
 }, 120_000);
 
 afterAll(() => {
+  for (const home of homes) {
+    if (!existsSync(home)) continue;
+    spawnSync(BIN, ["server", "stop"], {
+      cwd: home,
+      timeout: 30000,
+      env: { ...baseEnv(), PATH: cleanPath(), BENDIT_FLOW_HOME: home },
+    });
+  }
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 

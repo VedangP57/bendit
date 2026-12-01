@@ -151,7 +151,7 @@ jobs:
 
       - run: chmod +x dist/bendit-flow-*
 
-      - run: BENDIT_FLOW_BIN="$PWD/dist/bendit-flow-linux-x64" bun test packages/cli/src/binary.e2e.test.ts
+      - run: BENDIT_FLOW_BIN="$PWD/dist/bendit-flow-linux-x64" scripts/test-env.sh bun test packages/cli/src/binary.e2e.test.ts
 
   release:
     needs: [test, cut, build, binary-e2e, binary-tests]

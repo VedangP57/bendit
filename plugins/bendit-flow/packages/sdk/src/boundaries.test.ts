@@ -188,6 +188,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "stopRunningOnSignal",
   "tierLaunch",
   "toRepoId",
+  "toolPath",
   "unknownPackage",
   "warn",
   "withLock",

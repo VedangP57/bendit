@@ -28,6 +28,7 @@ import {
   spawn,
   stackOf,
   stopRunningOnSignal,
+  toolPath,
   toRepoId,
   unknownPackage,
 } from "@bendit-flow/sdk";
@@ -692,7 +693,7 @@ export type Gh = (args: readonly string[]) => Result<unknown>;
 const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
 
 const runGh: Gh = (args) => {
-  const ran = spawnSync("gh", args, { encoding: "utf8" });
+  const ran = spawnSync(toolPath("gh"), args, { encoding: "utf8" });
   if (ran.error !== undefined) return { ok: false, error: ran.error.message };
   if (ran.status !== 0) return { ok: false, error: ran.stderr.trim() || `gh exited ${ran.status}` };
   return { ok: true, value: JSON.parse(ran.stdout) };

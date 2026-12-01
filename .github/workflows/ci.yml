@@ -70,3 +70,65 @@ jobs:
         # No `continue-on-error`, no `|| true`. ci.sh runs every stage, exits
         # non-zero if any failed, and fails a stage that ran nothing.
         run: bash .github/workflows/ci.sh shell imports privacy validate
+
+  # bendit-flow is TypeScript on Bun, with its own toolchain and a suite that
+  # starts tmux, ffmpeg and agent-browser, so it is its own job: the stages
+  # above need none of that, and on macOS (9-11 min in `suite` for the check
+  # step alone) it would eat the job's 25 minutes. The two jobs run at once.
+  flow:
+    name: flow (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    # 30 and NOT measured: Bun 1.4.3+ was not installed where this was written
+    # (the suite refuses 1.4.2), so no full run had been timed. The first run of
+    # this job is the measurement; resize from its "flow: ... Ns in all" line.
+    # ci.sh's own limit for a stage run beside others is BENDIT_CI_FLOW_TIMEOUT.
+    timeout-minutes: 30
+    env:
+      # Pinned, like CLAUDE_CODE_VERSION: bendit-flow needs Bun >= 1.4.3
+      # (plugins/bendit-flow/package.json engines.bun); ci.sh fails, naming it,
+      # on anything older. 1.4.4 is what bendit-flow's own CI ran.
+      BUN_VERSION: 1.4.4
+      # `bendit-flow run` is BLOCKED by its doctor unless agent-browser is on PATH
+      # (shown by hiding it: 29 e2e tests fail). Only its presence is needed, so
+      # its browser download (`agent-browser install`) is not run.
+      AGENT_BROWSER_VERSION: 0.45.0
+      # The viewer tests drive Chromium through this Playwright (the one in bun.lock).
+      PLAYWRIGHT_VERSION: 1.64.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          # setup-node's own cache wants a lockfile it understands; Bun's is bun.lock.
+          package-manager-cache: false
+      # Pinned by commit, not tag, as the other actions are.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      # tmux and ffmpeg: the e2e tests start them. ripgrep: bendit-flow's bash guard calls rg.
+      - name: Install tmux, ffmpeg and ripgrep (apt)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y tmux ffmpeg ripgrep
+      - name: Install tmux, ffmpeg and ripgrep (brew)
+        if: runner.os == 'macOS'
+        run: brew install tmux ffmpeg ripgrep
+      - name: Install agent-browser (pinned)
+        run: npm install -g "agent-browser@${AGENT_BROWSER_VERSION}"
+      - name: Install Chromium for the viewer tests
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            bunx "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium
+          else
+            bunx "playwright@${PLAYWRIGHT_VERSION}" install chromium
+          fi
+      # Tests commit in temp repos, and a runner has no git identity of its own.
+      - name: Give git an identity for the tests
+        run: git config --global user.name "bendit-flow ci" && git config --global user.email "ci@bendit-flow.invalid"
+      - name: Run the flow stage
+        # Checks the Bun version first, then tmux/ffmpeg/agent-browser, then
+        # install, typecheck, lint and every test root; fails on any failure.
+        run: bash .github/workflows/ci.sh flow

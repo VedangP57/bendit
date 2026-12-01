@@ -1,0 +1,279 @@
+name: Release
+
+# DISABLED for now (v0.6.0 Task 2 import): triggers reduced to workflow_dispatch.
+# Tasks 4/7 will enable them after the rename and the split-layout path fixes.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Part of the version to bump. none counts up the current pre-release, so tick pre-release with it."
+        type: choice
+        options: [patch, minor, major, none]
+        default: patch
+      pre_release:
+        description: "Cut a pre-release (vX.Y.Z-rc.N)"
+        type: boolean
+        default: false
+
+# Only cut (which pushes the tag) and release (which publishes) get write access below.
+# The other jobs install and run third-party packages, so their token cannot push.
+permissions:
+  contents: read
+
+jobs:
+  # Runs first, so a manual release never pushes a tag for code that fails its tests.
+  test:
+    uses: ./.github/workflows/test.yml
+
+  # A tag pushed with GITHUB_TOKEN starts no workflow run, so a manual release cuts its tag
+  # here and the release job below publishes it in this same run.
+  cut:
+    needs: test
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      # The commit the test job passed. If the branch has moved since, the push below is
+      # rejected rather than releasing code nobody tested.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Bump the version, pin the Codex marketplace, commit and tag
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+          PRE_RELEASE: ${{ inputs.pre_release }}
+        run: |
+          git config user.name "$GITHUB_ACTOR"
+          noreply_host=users.noreply.github.com
+          git config user.email "$GITHUB_ACTOR_ID+$GITHUB_ACTOR@${noreply_host}"
+          args=()
+          if [ "$BUMP" != "none" ]; then args+=("$BUMP"); fi
+          if [ "$PRE_RELEASE" = "true" ]; then args+=("--pre-release"); fi
+          bun run release:version "${args[@]}"
+          tag="v$(jq -r .version package.json)"
+          bash scripts/check-release-tag.sh "$tag"
+          git push --atomic origin "HEAD:$GITHUB_REF_NAME" "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  # One macOS job builds all four: bun cross-compiles the Linux files, and a macOS arm64 binary
+  # must be signed to run, which only a macOS host does.
+  build:
+    needs: [test, cut]
+    # A pushed tag skips cut; a manual run builds only once cut has pushed its tag.
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.cut.result != 'failure' }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.cut.outputs.tag || github.ref_name }}
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - run: bun install --frozen-lockfile
+
+      # Every build in build:all keeps --no-compile-autoload-dotenv and --no-compile-autoload-bunfig,
+      # so a project's .env never loads, and its bunfig.toml preload never runs, in the binary's process.
+      - run: bun run --cwd packages/cli build:all
+
+      - name: Write checksums.txt
+        working-directory: packages/cli/dist
+        run: shasum -a 256 bendit-flow-darwin-arm64 bendit-flow-darwin-x64 bendit-flow-linux-x64 bendit-flow-linux-arm64 > checksums.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries
+          path: |
+            packages/cli/dist/bendit-flow-*
+            packages/cli/dist/checksums.txt
+
+  # No setup-bun here on purpose: anything that still needs bun on disk fails.
+  binary-e2e:
+    needs: [cut, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ needs.cut.outputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.cut.outputs.tag || github.ref_name }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: dist
+
+      - run: chmod +x dist/bendit-flow-*
+
+      - run: bash scripts/smoke-binary.sh dist/bendit-flow-linux-x64 "${TAG#v}"
+
+  # The binary's own e2e suite. bun runs the test file; the binary under test gets a PATH with no bun.
+  binary-tests:
+    needs: [cut, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.cut.outputs.tag || github.ref_name }}
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      # binary.e2e drives bendit-flow run, whose doctor needs these tools.
+      - run: sudo apt-get update && sudo apt-get install -y tmux ffmpeg ripgrep
+      - run: npm i -g agent-browser @ast-grep/cli && agent-browser install --with-deps
+      - run: git config --global user.name "bendit-flow ci" && git config --global user.email "ci@bendit-flow.invalid"
+
+      - run: bun install --frozen-lockfile
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: dist
+
+      - run: chmod +x dist/bendit-flow-*
+
+      - run: BENDIT_FLOW_BIN="$PWD/dist/bendit-flow-linux-x64" bun test packages/cli/src/binary.e2e.test.ts
+
+  release:
+    needs: [test, cut, build, binary-e2e, binary-tests]
+    if: ${{ !cancelled() && needs.binary-e2e.result == 'success' && needs.binary-tests.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.cut.outputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: dist
+
+      # An rc publishes as a pre-release; a stable tag takes GitHub's latest link, which install.sh reads.
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # No checkout in this job, so gh needs to be told which repository to release.
+          GH_REPO: ${{ github.repository }}
+        run: |
+          flags="--latest"
+          case "$TAG" in *-*) flags="--prerelease" ;; esac
+          gh release create "$TAG" --verify-tag --generate-notes --title "$TAG" $flags dist/*
+
+      - name: Check the release carries all five files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          names=$(gh release view "$TAG" --json assets --jq '[.assets[].name] | sort | join(" ")')
+          test "$names" = "checksums.txt bendit-flow-darwin-arm64 bendit-flow-darwin-x64 bendit-flow-linux-arm64 bendit-flow-linux-x64"
+
+      # install.sh with no variables downloads from releases/latest, so a stable tag must be the latest
+      # release and an rc must never be.
+      - name: Check the release's latest and pre-release marks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pre=$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)
+          case "$TAG" in
+            *-*) test "$pre" = true ;;
+            *) test "$pre" = false && test "$(gh release view --json tagName --jq .tagName)" = "$TAG" ;;
+          esac
+
+  # Trusted publishing (id-token) means no NPM_TOKEN secret. Each package's trusted publisher on
+  # npmjs.com must name this repo and release.yml. Platform packages go first, so the launcher
+  # never lands with a dependency npm cannot find.
+  npm:
+    needs: [cut, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ needs.cut.outputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.cut.outputs.tag || github.ref_name }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: dist
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@latest
+
+      - run: node scripts/npm-packages.ts dist "${TAG#v}" npm
+
+      # A pre-release goes to the "next" dist-tag, so it never becomes what `npm i -g` installs.
+      # npm refuses a version it already has, so a rerun skips what an earlier attempt published.
+      - name: Publish to npm
+        run: |
+          version="${TAG#v}"
+          flags="--access public"
+          case "$TAG" in *-*) flags="$flags --tag next" ;; esac
+          for name in bendit-flow-darwin-arm64 bendit-flow-darwin-x64 bendit-flow-linux-x64 bendit-flow-linux-arm64 bendit-flow; do
+            # Some npm versions exit 0 with no output for a missing version, so the output decides.
+            if [ -n "$(npm view "$name@$version" version 2>/dev/null)" ]; then
+              echo "$name@$version is already on npm, skipping"
+              continue
+            fi
+            npm publish "./npm/$name" $flags
+          done
+
+  install-smoke:
+    needs: [cut, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      TAG: ${{ needs.cut.outputs.tag || github.ref_name }}
+      # The repo is private, so install.sh downloads through gh with this run's token.
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.cut.outputs.tag || github.ref_name }}
+
+      - run: BENDIT_FLOW_VERSION="$TAG" sh install.sh
+
+      - run: test "$("$HOME/.bendit-flow/bin/bendit-flow" --version)" = "${TAG#v}"
+
+      # doctor exits 1 on a runner without tmux or an agent, so this checks only that it reports.
+      - run: '{ "$HOME/.bendit-flow/bin/bendit-flow" doctor --json || true; } | jq -e .'
+
+      # The README's plain curl | sh: with no variables set it must install this stable release.
+      - if: ${{ !contains(env.TAG, '-') }}
+        run: sh install.sh && test "$("$HOME/.bendit-flow/bin/bendit-flow" --version)" = "${TAG#v}"

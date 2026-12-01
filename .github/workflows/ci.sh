@@ -5,7 +5,7 @@
 #   bash .github/workflows/ci.sh                   all stages
 #   bash .github/workflows/ci.sh shell privacy     just those
 #
-# Stages: shell  imports  privacy  validate
+# Stages: shell  imports  privacy  validate  flow
 #
 #   shell     every plugins/bendit/scripts/*.test.sh suite (only bendit has
 #             scripts; a plugin that gains some means changing $PLUGIN below),
@@ -23,6 +23,20 @@
 #             scripts/skill-budget.py over its skills and commands. A plugin with
 #             no skills and no commands is skipped by the budget with a printed
 #             note (an add-on that is still a skeleton); validate never skips.
+#             Last, plugins/bendit-flow/scripts/check-old-names.test.sh (the check
+#             can fail), then check-old-names.sh: no bendit-flow file may name
+#             an old project name.
+#   flow      plugins/bendit-flow, the TypeScript and Bun add-on: first its Bun
+#             version (older than package.json's engines.bun FAILS, naming the
+#             version to upgrade to: it never skips), then tmux, ffmpeg and
+#             agent-browser (the e2e tests start them; the suite does not skip
+#             when one is missing, so a missing one fails here by name), then
+#             `bun install --frozen-lockfile`, typecheck, lint, and every test
+#             root on its own (packages/*, skills, hooks, scripts: bun test;
+#             scripts and hooks again under node; the python tests), printing
+#             pass/fail/skip per root and the name of any test the suite itself
+#             skipped. A root with test files that runs no tests fails. Its time
+#             limit beside other stages is BENDIT_CI_FLOW_TIMEOUT (default 1200 s).
 #
 # There is no `test` stage (`claude plugin test`): v1 ships no TypeScript mod,
 # so it would run zero tests -- and a stage with nothing to run is a failure
@@ -289,27 +303,132 @@ stage_validate() {
       fail "skill budget for $p"; rc=1
     fi
   done
+  # A checkout without bendit-flow (the ci.test.sh fixtures) has nothing to check; a
+  # bendit-flow that lost its check is a failure, never a skip.
+  if [ -d ./plugins/bendit-flow ]; then
+    echo "--- check-old-names.test.sh (the check can fail)"
+    if [ ! -f ./plugins/bendit-flow/scripts/check-old-names.test.sh ]; then fail "plugins/bendit-flow has no scripts/check-old-names.test.sh"; rc=1
+    elif ! bash ./plugins/bendit-flow/scripts/check-old-names.test.sh; then fail "check-old-names self-test"; rc=1; fi
+    echo "--- check-old-names.sh"
+    if [ ! -f ./plugins/bendit-flow/scripts/check-old-names.sh ]; then fail "plugins/bendit-flow has no scripts/check-old-names.sh"; rc=1
+    elif ! bash ./plugins/bendit-flow/scripts/check-old-names.sh; then fail "check-old-names: bendit-flow still names an old project name"; rc=1; fi
+  else
+    echo "--- check-old-names: no plugins/bendit-flow, skipped"
+  fi
   echo "validate: ${validated}/${#plugins[@]} plugins passed; budget measured ${measured}"
   if [ "$measured" -eq 0 ]; then fail "no plugin had a skill or command to budget, so NOTHING was measured"; rc=1; fi
   return $rc
 }
 
+# --- flow: plugins/bendit-flow ------------------------------------------------
+FLOW=./plugins/bendit-flow
+# strip_ansi <file> -- the file's text without colour escapes
+strip_ansi() { sed $'s/\x1b\\[[0-9;]*m//g' "$1"; }
+# count_of <file> <word> -- N from the last line "  N pass" / "  N fail" / "  N skip" (0 if none)
+count_of() { strip_ansi "$1" | grep -E "^ *[0-9]+ $2\$" | tail -1 | awk '{print $1}' | grep . || echo 0; }
+
+stage_flow() {
+  local need found t missing=() rc=0 root log n pass fail_n skip tp=0 tf=0 ts=0 ran=0 start=$SECONDS
+  local -a roots=()
+  if [ ! -d "$FLOW" ]; then fail "no $FLOW, so NOTHING was built or tested"; return 1; fi
+
+  # 1. Bun. The workspace's own range decides; older fails, it is never skipped.
+  need="$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1]))["engines"]["bun"]; assert r.startswith(">="), r; print(r[2:].strip())' "$FLOW/package.json")" \
+    || { fail "cannot read engines.bun (as >=X.Y.Z) from $FLOW/package.json"; return 1; }
+  found="$(bun --version 2>/dev/null)" || found=""
+  if [ -z "$found" ] || ! python3 -c 'import sys; t=lambda v: tuple(int(x) for x in v.split("-")[0].split(".")); sys.exit(0 if t(sys.argv[1]) >= t(sys.argv[2]) else 1)' "$found" "$need"; then
+    fail "bendit-flow needs Bun >= $need (found ${found:-none}): run \`bun upgrade\`"
+    return 1
+  fi
+  echo "--- bun $found (needs >= $need)"
+
+  # 2. The tools the e2e tests start. The suite has no skip for a missing one:
+  # the tests fail, or (agent-browser) every `run` is BLOCKED by its doctor.
+  for t in tmux ffmpeg agent-browser; do
+    if command -v "$t" >/dev/null 2>&1; then echo "--- $t: $(command -v "$t") (its tests run)"; else missing+=("$t"); fi
+  done
+  if [ "${#missing[@]}" -gt 0 ]; then
+    fail "bendit-flow's tests need ${missing[*]} on PATH (brew/apt install tmux ffmpeg; npm i -g agent-browser): the suite does not skip them"
+    return 1
+  fi
+  # Tests commit in throwaway repos.
+  if [ -z "$(git config user.email 2>/dev/null)" ] || [ -z "$(git config user.name 2>/dev/null)" ]; then
+    fail "git has no user.name/user.email: bendit-flow's tests commit in temp repos"; return 1
+  fi
+
+  # 3. Install, typecheck, lint (the workspace's own scripts, run inside it).
+  flow_run() {  # flow_run <label> <command...> -- in $FLOW, output kept, whole on failure, tail on success
+    local label="$1" lg="$OUT/flow-$1.log" r t0=$SECONDS; shift
+    echo "--- $label: $*"
+    ( cd "$FLOW" && "$@" ) >"$lg" 2>&1; r=$?
+    if [ "$r" -ne 0 ]; then strip_ansi "$lg"; fail "$label exited $r"; else strip_ansi "$lg" | tail -3; fi
+    echo "    $label: $((SECONDS - t0))s"
+    return "$r"
+  }
+  flow_run install bun install --frozen-lockfile || return 1
+  flow_run typecheck bun run typecheck || rc=1
+  flow_run lint bun run lint || rc=1
+
+  # 4. Tests, one root at a time so a failure names its package.
+  for root in "$FLOW"/packages/*/; do roots+=("packages/$(basename "$root")"); done
+  roots+=(skills hooks)
+  for root in "${roots[@]}"; do
+    n="$(find "$FLOW/$root" -name '*.test.*' -not -path '*/node_modules/*' | wc -l | tr -d ' ')"
+    if [ "$n" -eq 0 ]; then echo "--- $root: no test files, nothing to run"; continue; fi
+    log="$OUT/flow-test-$(echo "$root" | tr / -).log"
+    echo "--- bun test $root ($n test files)"
+    ( cd "$FLOW" && bun test --parallel --timeout 20000 "./$root" ) >"$log" 2>&1; n=$?
+    pass="$(count_of "$log" pass)"; fail_n="$(count_of "$log" fail)"; skip="$(count_of "$log" skip)"
+    tp=$((tp + pass)); tf=$((tf + fail_n)); ts=$((ts + skip)); ran=$((ran + 1))
+    echo "    $root: $pass pass, $fail_n fail, $skip skip"
+    strip_ansi "$log" | grep -E '\(skip\)' | sed 's/^/    skipped by the suite itself: /'
+    if [ "$n" -ne 0 ] || [ "$fail_n" -ne 0 ]; then strip_ansi "$log" | grep -E '^\(fail\)|^error:|^# Unhandled' | sort -u | head -40; fail "bun test $root: exit $n, $fail_n failed"; rc=1
+    elif [ "$pass" -eq 0 ]; then fail "bun test $root has test files but ran 0 tests"; rc=1; fi
+  done
+  # scripts/ (the release scripts, run under Bun and again under node), hooks under node, python.
+  log="$OUT/flow-test-scripts-bun.log"; echo "--- bun test scripts"
+  ( cd "$FLOW" && bun run test:scripts:bun ) >"$log" 2>&1; n=$?
+  pass="$(count_of "$log" pass)"; fail_n="$(count_of "$log" fail)"; skip="$(count_of "$log" skip)"
+  tp=$((tp + pass)); tf=$((tf + fail_n)); ts=$((ts + skip)); ran=$((ran + 1))
+  echo "    scripts (bun): $pass pass, $fail_n fail, $skip skip"
+  if [ "$n" -ne 0 ] || [ "$fail_n" -ne 0 ] || [ "$pass" -eq 0 ]; then strip_ansi "$log" | grep -E '^\(fail\)|^error:|^# Unhandled' | sort -u | head -40; fail "bun test scripts: exit $n, $fail_n failed"; rc=1; fi
+  for t in test:scripts test:hooks; do
+    log="$OUT/flow-$(echo "$t" | tr : -).log"; echo "--- $t (node --test)"
+    ( cd "$FLOW" && bun run "$t" ) >"$log" 2>&1; n=$?
+    pass="$(strip_ansi "$log" | sed -nE 's/^(ℹ|#) pass //p' | tail -1)"; fail_n="$(strip_ansi "$log" | sed -nE 's/^(ℹ|#) fail //p' | tail -1)"; skip="$(strip_ansi "$log" | sed -nE 's/^(ℹ|#) skipped //p' | tail -1)"
+    echo "    $t: ${pass:-0} pass, ${fail_n:-0} fail, ${skip:-0} skip"
+    if [ "$n" -ne 0 ] || [ "${fail_n:-0}" -ne 0 ] || [ "${pass:-0}" -eq 0 ]; then strip_ansi "$log" | grep -E '^not ok|^# fail' | head -20; fail "$t: exit $n"; rc=1; fi
+  done
+  log="$OUT/flow-test-python.log"; echo "--- test:python"
+  ( cd "$FLOW" && bun run test:python ) >"$log" 2>&1; n=$?
+  strip_ansi "$log" | grep -E '^Ran |^OK|^FAILED|passed|failed' | sed 's/^/    /'
+  if [ "$n" -ne 0 ]; then strip_ansi "$log" | tail -30; fail "test:python: exit $n"; rc=1; fi
+
+  echo "flow: bun test over $ran roots: $tp pass, $tf fail, $ts skip; $((SECONDS - start))s in all"
+  if [ "$tp" -eq 0 ]; then fail "bendit-flow ran no bun tests, so NOTHING was tested"; rc=1; fi
+  return $rc
+}
+
+# The time limit of a stage run beside shell: the suites' own (default 240 s),
+# except flow, whose test roots add up to minutes.
+stage_limit() { if [ "$1" = flow ]; then echo "${BENDIT_CI_FLOW_TIMEOUT:-1200}"; else echo "${BENDIT_CI_SUITE_TIMEOUT:-240}"; fi; }
+
 # A stage run beside shell: this file again, told to run just that one stage
 # and print only its own output (no headers: the parent prints those).
 if [ -n "${BENDIT_CI_STAGE_CHILD:-}" ]; then
-  case "${1:-}" in shell|imports|privacy|validate) [ "$#" -eq 1 ] || exit 2 ;; *) echo "unknown stage: ${1:-}" >&2; exit 2 ;; esac
+  case "${1:-}" in shell|imports|privacy|validate|flow) [ "$#" -eq 1 ] || exit 2 ;; *) echo "unknown stage: ${1:-}" >&2; exit 2 ;; esac
   "stage_$1"; exit $?
 fi
 
-stages=("$@"); [ "${#stages[@]}" -gt 0 ] || stages=(shell imports privacy validate)
+stages=("$@"); [ "${#stages[@]}" -gt 0 ] || stages=(shell imports privacy validate flow)
 for st in "${stages[@]}"; do
-  case "$st" in shell|imports|privacy|validate) ;; *) echo "unknown stage: $st" >&2; exit 2 ;; esac
+  case "$st" in shell|imports|privacy|validate|flow) ;; *) echo "unknown stage: $st" >&2; exit 2 ;; esac
 done
 # result <stage> <exit code> -- its result line, and remember a failure
 result() {
   case "$2" in
     0) echo "=== $1: ok" ;;
-    124) fail "stage $1 timed out after ${BENDIT_CI_SUITE_TIMEOUT:-240}s (killed)"; echo "=== $1: FAILED"; failed+=("$1") ;;
+    124) fail "stage $1 timed out after $(stage_limit "$1")s (killed)"; echo "=== $1: FAILED"; failed+=("$1") ;;
     *) echo "=== $1: FAILED"; failed+=("$1") ;;
   esac
 }
@@ -323,7 +442,7 @@ else
   i=0
   for st in "${stages[@]}"; do
     if [ "$st" != shell ]; then
-      BENDIT_CI_STAGE_CHILD=1 python3 "$OUT/runsuite.py" "${BENDIT_CI_SUITE_TIMEOUT:-240}" "$OUT/stage-$i.log" "$$" \
+      BENDIT_CI_STAGE_CHILD=1 python3 "$OUT/runsuite.py" "$(stage_limit "$st")" "$OUT/stage-$i.log" "$$" \
         bash "$SELF" "$st" </dev/null &
       STAGE_PIDS+=("$!"); spid[$i]=$!
     fi

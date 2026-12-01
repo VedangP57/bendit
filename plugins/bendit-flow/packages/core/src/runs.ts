@@ -1017,15 +1017,16 @@ export const requestApproval = async (
   }
   const issue = await findArtifactFileIssue(runDirOf(run.cwd, run.name), { name: path, path });
   if (issue !== undefined) return { ok: false, error: issue.message };
-  // No one reviews in this run: the file counts as approved, and nothing waits.
-  if (!step.value.policies.interaction) {
+  // Only a run started with --auto-approve counts the file as approved with no one looking. Any
+  // other run waits for a person, interaction off or not: the run page's Approve still works.
+  if (step.value.policies.autoApprove === true) {
     const nodeId = step.value.node.id;
     const applied = await appendRunEvent(storage, run, {
       type: "policy.applied",
       source: "orchestrate",
       nodeId,
       nodeRunId,
-      payload: { policy: "interaction", effect: "auto-approved", nodeId, path },
+      payload: { policy: "autoApprove", effect: "auto-approved", nodeId, path },
     });
     return applied.ok ? { ok: true, value: { nodeRunId, path, autoApproved: true } } : applied;
   }

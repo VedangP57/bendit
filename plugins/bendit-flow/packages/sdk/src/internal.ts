@@ -81,6 +81,10 @@ export {
   stringifyYaml,
 } from "./files.ts";
 export {
+  isOptIn,
+  launchOptIns,
+  OPT_IN_FLAGS,
+  type OptInName,
   type PolicyLayers,
   parsePolicyFlags,
   resolvePolicies,

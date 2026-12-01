@@ -11,7 +11,14 @@ import {
   requireRun,
   spawnInteractive,
 } from "@bendit-flow/sdk";
-import { isCompiled, parsePolicyFlags, VERSION, withStorage } from "@bendit-flow/sdk/internal";
+import {
+  isCompiled,
+  isOptIn,
+  OPT_IN_FLAGS,
+  parsePolicyFlags,
+  VERSION,
+  withStorage,
+} from "@bendit-flow/sdk/internal";
 import { folderSlug, type RunPick, startError } from "@bendit-flow/server";
 import type { BenditFlowClient } from "@bendit-flow/server/client";
 import { Command, type CommandUnknownOpts } from "@commander-js/extra-typings";
@@ -197,10 +204,13 @@ const remoteTarget = (workflow: string, opts: RunOptions): Result<RunTarget> => 
   return { ok: true, value: { project: opts.project, workflow, ...config } };
 };
 
-// One `--NAME <value>` option per policy, with its help text, for parsePolicyFlags to read.
+// One `--NAME <value>` option per policy, with its help text, for parsePolicyFlags to read. An
+// opt-in is a bare switch instead (--auto-approve), which commander hands over as true.
 export const addPolicyOptions = (command: CommandUnknownOpts): void => {
   for (const name of POLICY_NAMES) {
-    command.option(`--${name} <value>`, PoliciesSchema.shape[name].description ?? name);
+    const help = PoliciesSchema.shape[name].description ?? name;
+    if (isOptIn(name)) command.option(`--${OPT_IN_FLAGS[name]}`, `opt-in: ${help}`);
+    else command.option(`--${name} <value>`, help);
   }
 };
 

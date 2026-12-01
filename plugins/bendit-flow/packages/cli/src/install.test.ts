@@ -591,16 +591,42 @@ const claudeStub = (dir: string, log: string, code: number): string => {
 };
 
 describe("installPlugins and Claude's first-run dialogs", () => {
-  test("SC713: installing for claude writes the three machine-wide flags even when the plugin install fails, and still returns 1", async () => {
+  test("without --allow-trust-writes, installing for claude leaves Claude's config unwritten and says how to opt in", async () => {
+    const dir = temp("bendit-flow-agents-");
+    const log = join(dir, "log");
+    const home = temp("bendit-flow-claude-home-");
+    const errors = spyOn(console, "error").mockImplementation(() => undefined);
+    const logs = spyOn(console, "log").mockImplementation(() => undefined);
+
+    try {
+      await installPlugins(["claude"], {
+        BENDIT_FLOW_CLAUDE_BIN: claudeStub(dir, log, 1),
+        CLAUDE_CONFIG_DIR: home,
+      });
+
+      expect(existsSync(join(home, ".claude.json"))).toBe(false);
+      expect(logs.mock.calls.flat().join("\n")).toContain("--allow-trust-writes");
+      expect(logLines(log)).toContain("claude plugin list --json");
+    } finally {
+      errors.mockRestore();
+      logs.mockRestore();
+    }
+  });
+
+  test("SC713: with --allow-trust-writes, installing for claude writes the three machine-wide flags even when the plugin install fails, and still returns 1", async () => {
     const dir = temp("bendit-flow-agents-");
     const home = temp("bendit-flow-claude-home-");
     const errors = spyOn(console, "error").mockImplementation(() => undefined);
 
     try {
-      const code = await installPlugins(["claude"], {
-        BENDIT_FLOW_CLAUDE_BIN: claudeStub(dir, join(dir, "log"), 1),
-        CLAUDE_CONFIG_DIR: home,
-      });
+      const code = await installPlugins(
+        ["claude"],
+        {
+          BENDIT_FLOW_CLAUDE_BIN: claudeStub(dir, join(dir, "log"), 1),
+          CLAUDE_CONFIG_DIR: home,
+        },
+        { allowTrustWrites: true },
+      );
 
       expect(code).toBe(1);
       expect(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8"))).toEqual(MACHINE_FLAGS);
@@ -638,10 +664,11 @@ describe("installPlugins and Claude's first-run dialogs", () => {
     const errors = spyOn(console, "error").mockImplementation(() => undefined);
 
     try {
-      await installPlugins(["claude"], {
-        BENDIT_FLOW_CLAUDE_BIN: claudeStub(dir, log, 1),
-        CLAUDE_CONFIG_DIR: home,
-      });
+      await installPlugins(
+        ["claude"],
+        { BENDIT_FLOW_CLAUDE_BIN: claudeStub(dir, log, 1), CLAUDE_CONFIG_DIR: home },
+        { allowTrustWrites: true },
+      );
 
       expect(readFileSync(file, "utf8")).toBe("[1]");
       expect(errors.mock.calls.flat().join("\n")).toContain(file);

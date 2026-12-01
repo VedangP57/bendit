@@ -311,10 +311,34 @@ nodes:
       expect(await approvalRequests(run.home)).toEqual([]);
     });
 
-    test("SC518: with interaction off, await-approval approves at once, records policy.applied, and done then completes the node", async () => {
+    test("with interaction off and no --auto-approve, await-approval waits for a person like any run", async () => {
       const policies: SavedPolicies = {
         values: { interaction: false, learning: true },
         sources: { interaction: "cli" },
+      };
+      const run = await startedRun(ONE_AGENT, undefined, { policies });
+      const next = parseStep(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);
+      mkdirSync(join(runDirOf(run.repo, "feat-x"), "artifacts"), { recursive: true });
+      writeFileSync(join(runDirOf(run.repo, "feat-x"), "artifacts", "design.md"), "# Design\n");
+
+      const reply = awaitApproval(run, next.nodeRunId, "artifacts/design.md");
+
+      expect(reply.code).toBe(0);
+      expect(JSON.parse(reply.stdout)).toEqual({
+        nodeRunId: next.nodeRunId,
+        path: "artifacts/design.md",
+      });
+      expect((await stateIn(run.home)).nodeRuns.plan?.awaitingApproval).toBeDefined();
+      expect((await stateIn(run.home)).autoApproved ?? []).toEqual([]);
+      expect(await approvalRequests(run.home)).toHaveLength(1);
+      const events = await eventsOf(run.home);
+      expect(events.filter((event) => event.type === "policy.applied")).toEqual([]);
+    });
+
+    test("SC518: with interaction off and --auto-approve, await-approval approves at once, records policy.applied, and done then completes the node", async () => {
+      const policies: SavedPolicies = {
+        values: { interaction: false, learning: true, autoApprove: true },
+        sources: { interaction: "cli", autoApprove: "cli" },
       };
       const run = await startedRun(ONE_AGENT, undefined, { policies });
       const next = parseStep(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);
@@ -336,7 +360,7 @@ nodes:
         expect.objectContaining({
           nodeRunId: next.nodeRunId,
           payload: {
-            policy: "interaction",
+            policy: "autoApprove",
             effect: "auto-approved",
             nodeId: "plan",
             path: "artifacts/design.md",
@@ -392,10 +416,10 @@ nodes:
       expect(await approvalRequests(run.home)).toEqual([]);
     });
 
-    test("SC714: with interaction off, await-approval still builds artifacts/plan.html before auto-approving it", async () => {
+    test("SC714: with --auto-approve, await-approval still builds artifacts/plan.html before auto-approving it", async () => {
       const policies: SavedPolicies = {
-        values: { interaction: false, learning: true },
-        sources: { interaction: "cli" },
+        values: { interaction: false, learning: true, autoApprove: true },
+        sources: { interaction: "cli", autoApprove: "cli" },
       };
       const run = await startedRun(ONE_AGENT, undefined, { policies });
       const next = parseStep(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);

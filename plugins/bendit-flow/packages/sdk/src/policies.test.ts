@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  OPT_IN_FLAGS,
   type PolicyLayers,
   parsePolicyFlags,
   readPolicies,
@@ -95,5 +96,46 @@ describe("parsePolicyFlags", () => {
     if (parsed.ok) throw new Error("expected --interaction maybe to be refused");
     expect(parsed.error).toContain("--interaction maybe");
     expect(parsed.error).toContain("must be true or false");
+  });
+});
+
+describe("opt-ins for unattended runs", () => {
+  test("auto-approve, trust writes and project MCP are off unless named, and a plain run carries none of them", () => {
+    const plain = resolvePolicies({});
+    expect(readPolicies(plain).autoApprove).toBeUndefined();
+    expect(readPolicies(plain).allowTrustWrites).toBeUndefined();
+    expect(readPolicies(plain).allowProjectMcp).toBeUndefined();
+    expect(Object.keys(plain.sources)).toEqual(["interaction", "learning"]);
+  });
+
+  test("--auto-approve, --allow-trust-writes and --allow-project-mcp are bare flags the CLI layer turns on", () => {
+    const flags = { autoApprove: true, allowTrustWrites: true, allowProjectMcp: true };
+    const parsed = parsePolicyFlags(flags);
+    expect(parsed).toEqual({ ok: true, value: flags });
+    if (!parsed.ok) return;
+    expect(resolvePolicies({ cli: parsed.value })).toEqual({
+      values: {
+        interaction: true,
+        learning: true,
+        autoApprove: true,
+        allowTrustWrites: true,
+        allowProjectMcp: true,
+      },
+      sources: {
+        interaction: "default",
+        learning: "default",
+        autoApprove: "cli",
+        allowTrustWrites: "cli",
+        allowProjectMcp: "cli",
+      },
+    });
+  });
+
+  test("OPT_IN_POLICIES names the three, with their kebab-case flags", () => {
+    expect(OPT_IN_FLAGS).toEqual({
+      autoApprove: "auto-approve",
+      allowTrustWrites: "allow-trust-writes",
+      allowProjectMcp: "allow-project-mcp",
+    });
   });
 });

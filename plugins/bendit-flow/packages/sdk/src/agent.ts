@@ -84,6 +84,11 @@ export type LaunchOptions = Readonly<{
   // a plugin folder to load for this session only (Claude's --plugin-dir); set for runs started
   // from source so the agent reads the repo's skills
   pluginDir?: string | undefined;
+  // the run's --allow-trust-writes: Claude's trust and first-run flags may be written into its
+  // config, and Codex may start with --dangerously-bypass-hook-trust
+  allowTrustWrites?: boolean;
+  // the run's --allow-project-mcp: an unattended Claude turns on every project .mcp.json server
+  allowProjectMcp?: boolean;
 }>;
 
 export type RunRequest<T = string> = {

@@ -87,24 +87,35 @@ export const installAll = async (agents: readonly WorkflowAgent[], env: Env): Pr
   return 1;
 };
 
-// Runs start Claude in panes nobody watches, so its one-time dialogs are answered at install.
-const answerDialogs = async (env: Env): Promise<void> => {
+// Runs start Claude in panes nobody watches, so its one-time dialogs can be answered at install,
+// but only when the person asks: the flags hide Claude's onboarding and auto-mode notices in every
+// project on the machine.
+const answerDialogs = async (env: Env, allowTrustWrites: boolean): Promise<void> => {
+  if (!allowTrustWrites) {
+    console.log(
+      "Claude's first-run dialogs were left for you to answer in Claude. To have bendit-flow answer them in ~/.claude.json, run: bendit-flow plugin install --allow-trust-writes",
+    );
+    return;
+  }
   const answered = await answerClaudeDialogs({ ...process.env, ...env });
   if (!answered.ok) console.error(`Claude's first-run dialogs stay unanswered: ${answered.error}`);
 };
+
+export type InstallOptions = Readonly<{ allowTrustWrites?: boolean }>;
 
 // A bare call that finds no agent is not a failure: install.sh runs it on every machine, and a
 // binary without an agent is still a working install.
 export const installPlugins = async (
   named: readonly WorkflowAgent[] | undefined,
   env: Env,
+  options: InstallOptions = {},
 ): Promise<number> => {
   const agents = named ?? agentsOnPath(env);
   if (agents.length === 0) {
     console.log("No claude or codex found. Install one, then run: bendit-flow plugin install");
     return 0;
   }
-  if (agents.includes("claude")) await answerDialogs(env);
+  if (agents.includes("claude")) await answerDialogs(env, options.allowTrustWrites === true);
   return installAll(agents, env);
 };
 
@@ -132,9 +143,15 @@ export const pluginCommand = () =>
     new Command("install")
       .description("Install the plugin at this binary's version, or move an installed one to it")
       .addOption(agentOption("claude or codex; repeat for both; default: every one found on PATH"))
-      .action(async ({ agent }) => {
+      .option(
+        "--allow-trust-writes",
+        "also mark Claude's first-run dialogs answered in ~/.claude.json (machine-wide)",
+      )
+      .action(async ({ agent, allowTrustWrites }) => {
         if (!isCompiled) return fail(DEV_PLUGIN);
         await writeRemoteShortcut(realpathSync(process.execPath));
-        process.exitCode = await installPlugins(agent, process.env);
+        process.exitCode = await installPlugins(agent, process.env, {
+          allowTrustWrites: allowTrustWrites === true,
+        });
       }),
   );

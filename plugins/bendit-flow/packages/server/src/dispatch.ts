@@ -1,7 +1,7 @@
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { DoctorReportSchema, type notifierHooks } from "@bendit-flow/core";
 import { type ILogger, POLICY_NAMES, type Result } from "@bendit-flow/sdk";
-import { parsePolicyFlags, type UserEntry } from "@bendit-flow/sdk/internal";
+import { isOptIn, parsePolicyFlags, type UserEntry } from "@bendit-flow/sdk/internal";
 import * as z from "zod";
 import { apiErrorText, type BenditFlowClient } from "./client.ts";
 import { dropGitHubToken, sessionSecret, signValue, tokenAlive } from "./identity.ts";
@@ -420,7 +420,13 @@ const COMMANDS: readonly ChatCommand[] = [
       name: { type: "string" },
       config: { type: "string" },
       input: { type: "string", multiple: true },
-      ...Object.fromEntries(POLICY_NAMES.map((name) => [name, { type: "string" } as const])),
+      // The opt-ins are for the person at the CLI; a chat command cannot turn one on.
+      ...Object.fromEntries(
+        POLICY_NAMES.filter((name) => !isOptIn(name)).map((name) => [
+          name,
+          { type: "string" } as const,
+        ]),
+      ),
     },
     run: startRun,
   },

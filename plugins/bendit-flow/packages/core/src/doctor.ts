@@ -21,11 +21,12 @@ import {
   noopLogger,
   type Outcome,
   ok,
+  type PolicyLayer,
   type Result,
   type Samskara,
   warn,
 } from "@bendit-flow/sdk";
-import { checkSqliteVersion, sqliteVersion } from "@bendit-flow/sdk/internal";
+import { checkSqliteVersion, OPT_IN_FLAGS, sqliteVersion } from "@bendit-flow/sdk/internal";
 import * as z from "zod";
 import { findMissingNotifierKeys } from "./notifier.ts";
 import { pickNotifier } from "./notifier-subscriber.ts";
@@ -182,6 +183,34 @@ export const buildSamskaraCheck = (workflowSamskara: Samskara | undefined): Chec
   run: (context) => checkSamskaraUpload(context, workflowSamskara),
 });
 
+// Each opt-in that lets an unattended run do what a person would otherwise agree to. On in the
+// config or the workflow, it is on for every run they start, so the doctor warns.
+const checkOptIns = async (
+  context: CheckContext,
+  workflowPolicies: PolicyLayer | undefined,
+): Promise<Outcome> => {
+  const config = await readConfig(context);
+  const layers = [
+    ["config", config.ok ? config.value.config.policies : undefined],
+    ["workflow", workflowPolicies],
+  ] as const;
+  const on = layers.flatMap(([where, policies]) =>
+    Object.entries(OPT_IN_FLAGS).flatMap(([name, flag]) =>
+      policies?.[name as keyof typeof OPT_IN_FLAGS] === true ? [`${flag} (${where})`] : [],
+    ),
+  );
+  return on.length === 0 ? ok("none on") : warn(`on: ${on.join(", ")}`);
+};
+
+export const buildOptInCheck = (workflowPolicies: PolicyLayer | undefined): Check => ({
+  name: "opt-ins",
+  fix: [
+    "remove autoApprove, allowTrustWrites and allowProjectMcp from the config's and the workflow's policies",
+    "pass --auto-approve, --allow-trust-writes or --allow-project-mcp to the one bendit-flow run that needs it",
+  ],
+  run: (context) => checkOptIns(context, workflowPolicies),
+});
+
 // bendit-flow.db needs SQLite 3.38; macOS ships it with the system, Linux with bendit-flow's own bun.
 export const checkSqlite = (found: string): Outcome => {
   const checked = checkSqliteVersion(found);
@@ -191,11 +220,12 @@ export const checkSqlite = (found: string): Outcome => {
 // The rows for bendit-flow's built-in subscribers, from a workflow's blocks when there is one; bendit-flow run and
 // bendit-flow doctor both add them, so the two agree on what blocks a run.
 export const builtInChecks = (
-  plan: Pick<WorkflowPlan, "notifier" | "samskara"> | undefined,
+  plan: Pick<WorkflowPlan, "notifier" | "samskara" | "policies"> | undefined,
   env: RunEnv,
 ): readonly Check[] => [
   buildNotifierCheck(plan?.notifier, env),
   buildSamskaraCheck(plan?.samskara),
+  buildOptInCheck(plan?.policies),
 ];
 
 export const CHECKS: readonly Check[] = [

@@ -48,6 +48,7 @@ import {
   devPluginDir,
   foldModelSwitch,
   type ISessionStore,
+  launchOptIns,
   type RunDraft,
   resolvePolicies,
   resolveTiers,
@@ -277,6 +278,7 @@ export const launchRun = async (
       orchestrateArgv: orchestrateArgv(),
       ...tierLaunch(tiers === null ? null : (tiers.models[tiers.default] ?? null)),
       ...(permissionMode === undefined ? {} : { permissionMode }),
+      ...launchOptIns(policies),
     })
     .catch(async (error: unknown) => {
       await deps.storage.runs.removeRun(id);
@@ -575,6 +577,7 @@ const relaunchRun = async (
     continueSession: { id: session.sessionId, terminalName: run.terminal },
     ...tierLaunch(current),
     ...(run.permissionMode === undefined ? {} : { permissionMode: run.permissionMode }),
+    ...launchOptIns(run.policies),
   });
   // The run is left as it was: removing it, as a failed start does, would lose it.
   if (!launched.ok) {

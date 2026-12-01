@@ -20,7 +20,8 @@ import {
 } from "./claude.ts";
 import { claudeSettings } from "./claude-hooks.ts";
 
-const SESSION_KEYS = { skipAutoPermissionPrompt: true, enableAllProjectMcpServers: true };
+// What an unattended launch always carries; enableAllProjectMcpServers only with --allow-project-mcp.
+const SESSION_KEYS = { skipAutoPermissionPrompt: true };
 
 describe("claudeArgs", () => {
   test("SC1: every option present puts the flags in order with prompt last", () => {
@@ -63,10 +64,21 @@ describe("claudeArgs", () => {
     expect(settings).not.toHaveProperty("enableAllProjectMcpServers");
   });
 
-  test("SC706: a launch with only a prompt carries --settings with skipAutoPermissionPrompt and enableAllProjectMcpServers", () => {
+  test("SC706: an unattended launch with only a prompt answers the auto-mode notice, and turns on no project MCP server", () => {
     const args = claudeArgs({ prompt: "go", unattended: true });
     expect(args).toEqual(["--settings", expect.any(String), "go"]);
     expect(JSON.parse(args[1] ?? "")).toEqual(SESSION_KEYS);
+    expect(JSON.parse(args[1] ?? "")).not.toHaveProperty("enableAllProjectMcpServers");
+  });
+
+  test("only --allow-project-mcp lets an unattended launch turn on every project .mcp.json server", () => {
+    const args = claudeArgs({ prompt: "go", unattended: true, allowProjectMcp: true });
+    expect(JSON.parse(args[1] ?? "")).toEqual({
+      ...SESSION_KEYS,
+      enableAllProjectMcpServers: true,
+    });
+    const attended = claudeArgs({ prompt: "go", allowProjectMcp: true });
+    expect(attended).toEqual(["go"]);
   });
 
   test("SC24 — a hook command adds Claude settings with the Stop hook before the prompt", () => {
@@ -316,14 +328,27 @@ describe("claudeProvider.launch", () => {
     expect(spec?.argv.at(-1)).toBe("/bendit-flow:orchestrate --resume demo");
     expect(minted).toEqual([]);
   });
-  test("SC708: a launched session's Claude config holds all six flags before the pane starts, and the pane's argv carries both session keys", async () => {
+  test("without --allow-trust-writes, a launch and a relaunch leave Claude's config unwritten", async () => {
+    const home = mkdtempSync(join(tmpdir(), "bendit-flow-claude-home-"));
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "bendit-flow-claude-cwd-")));
+    const host = fakeHost();
+    const provider = claudeProvider({ host, newId: () => "s1" });
+
+    const launched = await provider.launch({ cwd, env: { CLAUDE_CONFIG_DIR: home } });
+    await provider.relaunch(host.find("%3"), "s-2", { cwd, env: { CLAUDE_CONFIG_DIR: home } });
+
+    expect(launched.ok).toBe(true);
+    expect(readConfig(home)).toBeUndefined();
+  });
+
+  test("SC708: with --allow-trust-writes, a launched session's Claude config holds all six flags before the pane starts, and the pane's argv carries the session key", async () => {
     const home = mkdtempSync(join(tmpdir(), "bendit-flow-claude-home-"));
     const cwd = realpathSync(mkdtempSync(join(tmpdir(), "bendit-flow-claude-cwd-")));
     const seen: unknown[] = [];
     const host = fakeHost({ onStart: () => seen.push(readConfig(home)) });
     const provider = claudeProvider({ host, newId: () => "s1" });
 
-    await provider.launch({ cwd, env: { CLAUDE_CONFIG_DIR: home } });
+    await provider.launch({ cwd, env: { CLAUDE_CONFIG_DIR: home }, allowTrustWrites: true });
 
     expect(seen).toEqual([sixFlags(cwd)]);
     const [call] = host.calls;
@@ -332,14 +357,18 @@ describe("claudeProvider.launch", () => {
     expect(JSON.parse(settings)).toMatchObject(SESSION_KEYS);
   });
 
-  test("SC708: a relaunched session's Claude config holds all six flags before the pane respawns", async () => {
+  test("SC708: with --allow-trust-writes, a relaunched session's Claude config holds all six flags before the pane respawns", async () => {
     const home = mkdtempSync(join(tmpdir(), "bendit-flow-claude-home-"));
     const cwd = realpathSync(mkdtempSync(join(tmpdir(), "bendit-flow-claude-cwd-")));
     const seen: unknown[] = [];
     const host = fakeHost({ onStart: () => seen.push(readConfig(home)) });
     const provider = claudeProvider({ host, newId: () => "unused" });
 
-    await provider.relaunch(host.find("%3"), "s-new", { cwd, env: { CLAUDE_CONFIG_DIR: home } });
+    await provider.relaunch(host.find("%3"), "s-new", {
+      cwd,
+      env: { CLAUDE_CONFIG_DIR: home },
+      allowTrustWrites: true,
+    });
 
     expect(seen).toEqual([sixFlags(cwd)]);
   });
@@ -391,13 +420,17 @@ describe("claudeProvider.relaunch", () => {
     ]);
     expect((await argvOf()).slice(0, 3)).toEqual(["claude", "--session-id", "s-1"]);
   });
-  test("trusts the folder it respawns in", async () => {
+  test("with --allow-trust-writes, trusts the folder it respawns in", async () => {
     const home = mkdtempSync(join(tmpdir(), "bendit-flow-claude-home-"));
     const cwd = realpathSync(mkdtempSync(join(tmpdir(), "bendit-flow-claude-cwd-")));
     const host = fakeHost();
     const provider = claudeProvider({ host, newId: () => "unused" });
 
-    await provider.relaunch(host.find("%3"), "s-1", { cwd, env: { CLAUDE_CONFIG_DIR: home } });
+    await provider.relaunch(host.find("%3"), "s-1", {
+      cwd,
+      env: { CLAUDE_CONFIG_DIR: home },
+      allowTrustWrites: true,
+    });
 
     expect(readFileSync(join(home, ".claude.json"), "utf8")).toContain(JSON.stringify(cwd));
   });

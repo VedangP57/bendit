@@ -634,6 +634,36 @@ describe("comment routes", () => {
     expect(await statusesOf(storage, "r-off")).toEqual([]);
   });
 
+  test("a run with interaction off still takes the person's approval of the file it waits on, and nothing else", async () => {
+    const { post, runDir, storage } = await setup();
+    put(runDir, "artifacts/design.md", "# d");
+    const design: NodeRun = {
+      nodeRunId: "n1",
+      nodeType: "agent",
+      status: "running",
+      startedAt: null,
+      completedAt: null,
+      artifacts: [],
+      awaitingApproval: "artifacts/design.md",
+    };
+    await putState(storage, "r-named", { ...seedState(runDir, { design }), policies: offPolicies });
+    const approve = { file: "artifacts/design.md", kind: "approve", text: "Approved" };
+
+    const mixed = await post("/runs/r-named/comments", { comments: [approve, draft] });
+    expect(mixed.status).toBe(409);
+    expect(await statusesOf(storage)).toEqual([]);
+
+    const approved = await post("/runs/r-named/comments", { comments: [approve] });
+    expect(approved.status).toBe(201);
+    expect((await storage.comments.list("r-named")).map((c) => c.kind)).toEqual(["approve"]);
+  });
+
+  test("the run page shows the Approve button on a waiting file even when the run takes no comments", async () => {
+    const { get } = await setup();
+    const page = await (await get("/runs/r-named")).text();
+    expect(page).toContain('$("#approveBtn").hidden = !file.awaitingApproval;');
+  });
+
   test("SC320 (SC530): a reply on a run whose interaction policy is off is refused with 409, and the thread is left as it was", async () => {
     const { post, storage, cwd } = await setup();
     await seedRun(storage, { ...runRecord("r-off", cwd, "off"), policies: offPolicies });

@@ -18,8 +18,8 @@ import { refuseOnCrash } from "./common.ts";
 const ARGV = ["/b", "/o.ts"];
 
 describe("codexArgs", () => {
-  test("SC7: launch argv has the bypass flag, the three hook overrides for codex, and the prompt last", () => {
-    const args = codexArgs({ orchestrateArgv: ARGV, prompt: "go" });
+  test("SC7: with --allow-trust-writes, launch argv has the bypass flag, the three hook overrides for codex, and the prompt last", () => {
+    const args = codexArgs({ orchestrateArgv: ARGV, prompt: "go", allowTrustWrites: true });
 
     expect(args[0]).toBe("--dangerously-bypass-hook-trust");
     expect(args.at(-1)).toBe("go");
@@ -38,6 +38,12 @@ describe("codexArgs", () => {
     expect(overrides[2]).toContain("'record-guard'");
     expect(overrides[2]).toContain("'record-resumed'");
     expect(overrides[2]).not.toContain("bash-antipatterns");
+  });
+
+  test("without --allow-trust-writes no argv carries --dangerously-bypass-hook-trust", () => {
+    for (const options of [{ prompt: "go" }, { orchestrateArgv: ARGV, prompt: "go" }]) {
+      expect(codexArgs(options)).not.toContain("--dangerously-bypass-hook-trust");
+    }
   });
 
   test("a safety hook's command refuses the call when it crashes; an advisory one's does not", () => {
@@ -65,11 +71,10 @@ describe("codexArgs", () => {
   });
 
   test("SC7: model, effort and developer instructions appear only when given", () => {
-    expect(codexArgs({ prompt: "go" })).toEqual(["--dangerously-bypass-hook-trust", "go"]);
+    expect(codexArgs({ prompt: "go" })).toEqual(["go"]);
     expect(
       codexArgs({ model: "gpt-5", effort: "high", systemPrompt: 'be "terse"', prompt: "go" }),
     ).toEqual([
-      "--dangerously-bypass-hook-trust",
       "-m",
       "gpt-5",
       "-c",
@@ -246,14 +251,27 @@ describe("codexProvider.launch", () => {
     expect(created.spec).toMatchObject({
       name: "u1",
       cwd: "/repo",
-      argv: [
-        "codex-x",
-        "--dangerously-bypass-hook-trust",
-        "-c",
-        'projects={"/repo"={trust_level="trusted"}}',
-        "go",
-      ],
+      argv: ["codex-x", "-c", 'projects={"/repo"={trust_level="trusted"}}', "go"],
     });
+  });
+
+  test("a launch carrying bendit-flow's hooks is refused without --allow-trust-writes, since Codex would skip them; nothing starts", async () => {
+    const created: Created = {};
+    const provider = codexProvider({ host: fakeHost(created), newId: () => "u1" });
+
+    const launched = await provider.launch({ cwd: "/repo", prompt: "go", orchestrateArgv: ARGV });
+    const pane = screenPane("");
+    const relaunched = await provider.relaunch(pane.pane, "s1", {
+      cwd: "/repo",
+      orchestrateArgv: ARGV,
+    });
+
+    for (const result of [launched, relaunched]) {
+      expect(result.ok).toBe(false);
+      expect(result.ok ? "" : String(result.error)).toContain("--allow-trust-writes");
+    }
+    expect(created.spec).toBeUndefined();
+    expect(pane.calls).toEqual([]);
   });
 
   test("SC13: the status bar runs the orchestrate script's statusline for the run in the launch env", async () => {
@@ -264,6 +282,7 @@ describe("codexProvider.launch", () => {
       cwd: "/repo",
       env: { BENDIT_FLOW_RUN_ID: "r-9" },
       orchestrateArgv: ["bun", "/o/orchestrate.ts"],
+      allowTrustWrites: true,
     });
 
     expect(created.spec?.statusLine).toEqual([
@@ -298,6 +317,7 @@ describe("codexProvider.launch", () => {
       prompt: "$orchestrate --resume demo",
       env: { BENDIT_FLOW_RUN_ID: "r-9" },
       orchestrateArgv: ARGV,
+      allowTrustWrites: true,
       continueSession: { id: "t-1", terminalName: "codex-demo-3c4d" },
     });
 
@@ -377,13 +397,7 @@ describe("codexProvider pane control", () => {
         "respawn",
         {
           cwd: "/repo",
-          argv: [
-            "codex-x",
-            "--dangerously-bypass-hook-trust",
-            "-c",
-            'projects={"/repo"={trust_level="trusted"}}',
-            "go",
-          ],
+          argv: ["codex-x", "-c", 'projects={"/repo"={trust_level="trusted"}}', "go"],
           env: {},
         },
       ],

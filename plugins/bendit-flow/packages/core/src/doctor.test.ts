@@ -17,6 +17,7 @@ import {
 import { checkSqliteVersion, sqliteVersion } from "@bendit-flow/sdk/internal";
 import {
   buildNotifierCheck,
+  buildOptInCheck,
   buildSamskaraCheck,
   CHECKS,
   checkSqlite,
@@ -742,5 +743,32 @@ describe("the samskara-upload row", () => {
     const row = await rowFor({}, { enabled: true }, READY);
 
     expect(row).toMatchObject({ status: "ok", detail: "on, v0.5.0 paired" });
+  });
+});
+
+describe("the opt-ins row", () => {
+  const rowFor = async (config: object, workflow: Parameters<typeof buildOptInCheck>[0]) => {
+    const root = realpathSync(await mkdtemp(join(tmpdir(), "doctor-opt-ins-")));
+    const path = join(root, "orchestrate.config.json");
+    await writeFile(path, JSON.stringify({ version: 2, ...config }));
+    return evaluate(buildOptInCheck(workflow), { root, exec: fakeExec({}), config: path });
+  };
+
+  test("no opt-in anywhere is ok", async () => {
+    expect(await rowFor({}, undefined)).toMatchObject({ name: "opt-ins", status: "ok" });
+    expect(await rowFor({ policies: { interaction: false } }, {})).toMatchObject({
+      status: "ok",
+    });
+  });
+
+  test("each opt-in the config or the workflow turns on is a WARN that names it and where", async () => {
+    const row = await rowFor(
+      { policies: { autoApprove: true, allowProjectMcp: true } },
+      { allowTrustWrites: true },
+    );
+    expect(row).toMatchObject({ name: "opt-ins", status: "warn" });
+    expect(row.detail).toContain("auto-approve (config)");
+    expect(row.detail).toContain("allow-project-mcp (config)");
+    expect(row.detail).toContain("allow-trust-writes (workflow)");
   });
 });

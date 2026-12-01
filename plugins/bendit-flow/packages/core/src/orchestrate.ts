@@ -37,6 +37,7 @@ import {
   devPluginDir,
   foldModelSwitch,
   isOpen,
+  launchOptIns,
   memoryStorage,
   openExistingStorage,
   openStorage,
@@ -763,7 +764,12 @@ const loadHelperRun = async (
     return undefined;
   }
   const permissionMode = linked?.permissionMode;
-  return { run, log, provider, modeLaunch: permissionMode === undefined ? {} : { permissionMode } };
+  // A relaunch keeps the opt-ins the run started with, and gains none.
+  const modeLaunch = {
+    ...(permissionMode === undefined ? {} : { permissionMode }),
+    ...launchOptIns(linked?.policies),
+  };
+  return { run, log, provider, modeLaunch };
 };
 
 const contextCommand = () =>

@@ -620,7 +620,8 @@ function renderHead() {
   modeBtn.setAttribute("aria-pressed", String(commentMode && ok));
   $("#globalBtn").hidden = !(commentMode && ok);
   $("#docPane").classList.toggle("commenting", commentMode && ok);
-  $("#approveBtn").hidden = readOnly || !file.awaitingApproval;
+  // A run that takes no comments still waits for approval unless it was started with --auto-approve.
+  $("#approveBtn").hidden = !file.awaitingApproval;
 }
 
 function emptyState(starting) {

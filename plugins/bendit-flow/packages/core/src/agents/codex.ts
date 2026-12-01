@@ -32,7 +32,7 @@ import { realpathOr } from "./trust.ts";
 
 type CodexArgOptions = Pick<
   LaunchOptions,
-  "model" | "effort" | "systemPrompt" | "prompt" | "orchestrateArgv"
+  "model" | "effort" | "systemPrompt" | "prompt" | "orchestrateArgv" | "allowTrustWrites"
 > &
   Readonly<{ trustedFolder?: string }>;
 
@@ -62,10 +62,11 @@ const trustFlags = (folder: string | undefined): string[] =>
     ? []
     : configFlags([`projects={${JSON.stringify(folder)}={trust_level="trusted"}}`]);
 
-// Codex skips untrusted hooks, and the bendit-flow hooks arrive as -c overrides. The flag also covers
-// hooks in the repo's own .codex/ config.
+// Codex skips untrusted hooks, and the bendit-flow hooks arrive as -c overrides. The bypass flag
+// also trusts every hook in the repo's own .codex/ config, so it is passed only when the run was
+// started with --allow-trust-writes; without it a launch that carries hooks is refused (codexHooksRefusal).
 export const codexArgs = (options: CodexArgOptions): string[] => [
-  "--dangerously-bypass-hook-trust",
+  ...(options.allowTrustWrites === true ? ["--dangerously-bypass-hook-trust"] : []),
   ...(options.orchestrateArgv !== undefined
     ? configFlags(codexHookOverrides(options.orchestrateArgv))
     : []),
@@ -73,6 +74,17 @@ export const codexArgs = (options: CodexArgOptions): string[] => [
   ...trustFlags(options.trustedFolder),
   ...(options.prompt !== undefined ? [options.prompt] : []),
 ];
+
+// Without the bypass flag Codex would skip bendit-flow's safety hooks and run unguarded, so a
+// launch that carries them is refused instead.
+const codexHooksRefusal = (options: LaunchOptions): Result<never> | undefined =>
+  options.orchestrateArgv !== undefined && options.allowTrustWrites !== true
+    ? {
+        ok: false,
+        error:
+          "codex runs bendit-flow's safety hooks only with --dangerously-bypass-hook-trust, which also trusts the repo's own .codex hooks: start the run with --allow-trust-writes to allow it",
+      }
+    : undefined;
 
 export const codexRunArgs = <T>(request: RunRequest<T>, schemaFile?: string): string[] => [
   "exec",
@@ -211,6 +223,8 @@ export const codexProvider = ({
     const terminalName = continueSession?.terminalName ?? newId();
     const session = continueSession === undefined ? [] : ["resume", continueSession.id];
     const sessionLog = log.child({ terminalName });
+    const refused = codexHooksRefusal(options);
+    if (refused !== undefined) return refused;
     const statusLine = statusLineOf(options);
     const trustedFolder = await realpathOr(options.cwd);
     const created = await host.create({
@@ -236,6 +250,8 @@ export const codexProvider = ({
     if (options.resume === true) {
       return { ok: false, error: "codex cannot resume a session in its pane" };
     }
+    const refused = codexHooksRefusal(options);
+    if (refused !== undefined) return refused;
     const trustedFolder = await realpathOr(options.cwd);
     const spec = {
       cwd: options.cwd,

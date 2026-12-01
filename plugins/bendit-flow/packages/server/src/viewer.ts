@@ -589,7 +589,9 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       }
       return inRunQueue(id, async () => {
         const state = await readStateOrNull(deps.storage, id);
-        if (!takesComments(page, state)) return refuseUnattended(c);
+        // An unattended run takes no comments, but its waits still need a person's approval.
+        const approvalsOnly = drafts.every((d) => d.kind === "approve");
+        if (!takesComments(page, state) && !approvalsOnly) return refuseUnattended(c);
         const awaited = new Set(findAwaitedFiles(state));
         const unawaited = approved.find((file) => !awaited.has(file));
         if (unawaited !== undefined) {

@@ -155,12 +155,15 @@ export type ClaudeArgOptions = Readonly<{
   pluginDir?: string | undefined;
   // Set only for a pane no one watches; a human-run claude must not auto-approve a repo's .mcp.json.
   unattended?: boolean;
+  // the run's --allow-project-mcp: only then does an unattended pane turn on the repo's MCP servers
+  allowProjectMcp?: boolean;
 }>;
 
 // A plugin folder loads as bendit-flow@inline, and Claude keeps an installed bendit-flow@bendit on beside
 // it, so the installed one is turned off; a run session also turns bendit@bendit on (claudeSettings). Claude reads only the last --settings, hence one object.
-// The first two keys answer the auto-mode warning and the project .mcp.json prompt, since no one
-// watches the pane; only an unattended launch carries them.
+// An unattended launch answers the auto-mode warning, since no one watches the pane. The project
+// .mcp.json prompt is answered yes (every server the repo names starts) only when the run was
+// started with --allow-project-mcp: a repo's MCP server is code from the repo.
 const sessionSettings = (options: ClaudeArgOptions): Record<string, unknown> => {
   const run =
     options.orchestrateArgv === undefined ? undefined : claudeSettings(options.orchestrateArgv);
@@ -169,8 +172,9 @@ const sessionSettings = (options: ClaudeArgOptions): Record<string, unknown> => 
     ...(options.pluginDir !== undefined ? { "bendit-flow@bendit": false } : {}),
   };
   return {
-    ...(options.unattended === true
-      ? { skipAutoPermissionPrompt: true, enableAllProjectMcpServers: true }
+    ...(options.unattended === true ? { skipAutoPermissionPrompt: true } : {}),
+    ...(options.unattended === true && options.allowProjectMcp === true
+      ? { enableAllProjectMcpServers: true }
       : {}),
     ...run,
     ...(Object.keys(enabledPlugins).length > 0 ? { enabledPlugins } : {}),
@@ -284,7 +288,7 @@ export const claudeProvider = ({
       model: options.model,
       permissionMode: options.permissionMode,
     };
-    await trustLaunchFolder(options, sessionLog);
+    if (options.allowTrustWrites === true) await trustLaunchFolder(options, sessionLog);
     const created = await host.create({
       name: terminalName,
       cwd: options.cwd,
@@ -310,7 +314,8 @@ export const claudeProvider = ({
       argv: [binary, ...session, ...claudeArgs({ ...options, unattended: true })],
       env: options.env ?? {},
     };
-    await trustLaunchFolder(options, log.child({ sessionId }));
+    if (options.allowTrustWrites === true)
+      await trustLaunchFolder(options, log.child({ sessionId }));
     return respawnAgent("claude", terminal, spec, log.child({ sessionId }));
   };
 

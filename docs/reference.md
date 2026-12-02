@@ -647,36 +647,59 @@ with no tests, and changes to only tests or only code, are judged as before.
   is new. A changed test that is already committed does not need RED evidence.
 - *A failing run* is recorded by `--mark` on `PostToolUseFailure` (not an
   interrupt) only when all of these hold:
-  - the command is one simple command: optional `cd <dir> &&` prefixes and
-    `VAR=value` words, redirections allowed, and no `;`, `|`, `||`, `&`, `$`,
-    backquote or subshell;
+  - the command is one simple command: optional `cd <dir> &&` prefixes, no
+    `VAR=value` word at all (`PYTHONHOME=`, `NODE_OPTIONS=` or `GOFLAGS=` can
+    stop the runner from starting), no redirection but `>/dev/null`,
+    `2>/dev/null`, `&>/dev/null` and `2>&1` (a redirect to a file can fail
+    before anything runs), and no `;`, `|`, `||`, `&`, `$`, backquote or
+    subshell;
   - it runs a recognised test runner, optionally behind a wrapper that passes
     the exit code through (`npx`, `bunx`, `pnpm exec`/`dlx`, `yarn exec`,
     `yarn <runner>`, `npm exec`, `uv run`, `poetry run`, `pipenv run`,
     `bundle exec`). An interpreter counts only as a runner: `python -m pytest`
-    or `python -m unittest` (and only when that python can import the module:
-    without pytest, `python -m pytest` exits 1 having run nothing) and
-    `node --test`. Refused anywhere in the command: an inline program (`-c`,
-    `-e`, `--eval`, `-p`, `--print`, `-r`, `--require`, `--import`,
-    `--loader`), another `-m` module, `go test -exec`, and pytest's `-p`, `-c`,
-    `-o`, `--pyargs`, `--rootdir`, `--confcutdir`, `--config-file`;
+    or `python -m unittest`, and `node --test`. Refused anywhere in the
+    command, alone or as `flag=value`: an inline program (`-c`, `-e`,
+    `--eval`, `-p`, `--print`, `-r`, `--require`, `--import`, `--loader`),
+    another `-m` module, `go test -exec`, pytest's `-p`, `-c`, `-o` (also in a
+    short-option cluster), `--pyargs`, `--rootdir`, `--confcutdir`,
+    `--config-file` and `--override-ini`, and jest's or vitest's `-c`/`--config`,
+    `--globalSetup`, `--setupFiles(AfterEnv)`, `-t`/`--testNamePattern`, the
+    `--testPath*` filters, `--root`, `--dir`, `--project` and the like;
     `bash|sh|zsh <file>` counts only with a `.sh`/`.bash`/`.zsh` test file as
     its one word and no option;
   - its target is exactly one existing test file and no other existing path
     (a pytest node id `file::name` or `file:line` counts as the file), or for
     `go test <dir>` one folder, whose `*_test.go` files are all marked, or for
     `cargo test --test <name>` `tests/<name>.rs`;
-  - the payload states the exit code, and it is that runner's own "tests
-    failed" code:
+  - the payload states the exit code, it is that runner's own "tests failed"
+    code, and the command's output (the `PostToolUseFailure` `error` text and
+    any `tool_response` stdout/stderr, its last 64 KB) holds that runner's own
+    failure text, naming at least one failure:
 
-    | runner | tests failed |
-    |---|---|
-    | pytest, `python -m unittest`, `go test`, jest, vitest, `node --test`, `bun test`, `deno test`, bats, rspec, a shell test script | 1 |
-    | `cargo test` | 101 |
+    | runner | tests failed | failure text (a line matching) |
+    |---|---|---|
+    | pytest | 1 | `N failed` (`== 1 failed, 2 passed in 0.1s ==`) |
+    | `python -m unittest` | 1 | `FAILED (failures=N` or `FAILED (errors=N` |
+    | `go test` | 1 | `--- FAIL: ` |
+    | jest | 1 | `Tests: ... N failed` |
+    | vitest | 1 | `Tests  N failed` |
+    | `node --test` | 1 | `# fail N` or `ℹ fail N` |
+    | `bun test` | 1 | ` N fail` |
+    | `deno test` | 1 | `FAILED | ... N failed` |
+    | bats | 1 | `not ok N` |
+    | rspec | 1 | `N examples, M failures` |
+    | a shell test script | 1 | `FAIL`, `not ok` or `N failed` |
+    | `cargo test` | 101 | `test result: FAILED.` |
 
     Any other code (pytest 2-5: interrupted, internal error, usage error, no
-    tests collected), no stated code, or an unrecognised runner (mocha,
-    `npm test`, a bare `python3 test_x.py`) is not a failing run.
+    tests collected), no stated code, output without that text (a runner
+    that never started: `python -m pytest` with no pytest prints "No module
+    named pytest"), or an unrecognised runner (mocha, `npm test`, a bare
+    `python3 test_x.py`) is not a failing run. The hooks execute nothing the
+    command names: they read its text and the payload only. That
+    `PostToolUseFailure` carries the command's output in `error` is taken
+    from Claude Code's docs and not yet seen live; if it does not, no failing
+    run is recorded and such a turn needs a skip reason.
 
   The file must exist when the command ends, and the mark stores its content
   hash: editing the test after its failing run voids the mark, so it must be
@@ -694,9 +717,10 @@ with no tests, and changes to only tests or only code, are judged as before.
   both run by hand inside a command with a made-up id (the Bash guard refuses
   the spellings it can read), a background job that writes after its command
   returned, and a program that also rewrites the log of resolved commands.
-  A runner's own configuration (a `conftest.py`, a jest or vitest config, a
-  plugin a config file names) can make a run exit with the "tests failed" code
-  without running the test; jest and vitest also exit 1 when no test matched;
+  A repo's own runner configuration (a `conftest.py`, `pytest.ini`, a jest or
+  vitest config file, a plugin a config names) or a stand-in runner binary
+  the agent wrote (on `PATH`, or named by path such as `.venv/bin/pytest`) can
+  print the failure text and exit with the code without running the test;
   and a test that fails for the wrong reason (a typo in it) counts. A
   production change known only as uncertain (a shell write git could not
   attribute) does not trigger the requirement, and a committed test moved

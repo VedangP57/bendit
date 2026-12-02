@@ -101,7 +101,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -2101,17 +2100,21 @@ def _record_unusable(sid: str):
 #
 # HOW A FAILING RUN IS RECORDED. --mark, on PostToolUseFailure for a Bash call
 # that was not interrupted, records a failing mark only when ALL of these hold:
-#   * the command is ONE simple command: optional `cd <dir> &&` prefixes and
-#     VAR=value words, redirections allowed, and no `;`, `|`, `||`, `&`, `$`,
-#     backquote, subshell or newline anywhere;
+#   * the command is ONE simple command: optional `cd <dir> &&` prefixes, NO
+#     VAR=value word (PYTHONHOME, NODE_OPTIONS or GOFLAGS can stop the runner
+#     from starting), no redirection but >/dev/null, 2>/dev/null, &>/dev/null
+#     and 2>&1 (a redirect to a file can fail before the command runs), and no
+#     `;`, `|`, `||`, `&`, `$`, backquote, subshell or newline anywhere;
 #   * it runs a RECOGNISED TEST RUNNER (RUNNERS below; a wrapper that passes the
 #     exit code through -- npx, bunx, pnpm/yarn/npm exec, uv/poetry/pipenv run,
 #     bundle exec -- may come first). An interpreter counts only as such a
-#     runner: `python -m pytest|unittest` (and only when that python can
-#     import the module: a missing pytest exits 1 too), `node --test`; no inline program
-#     (-c, -e, --eval, -p, --print, -r/--require/--import), no other -m module,
-#     no pytest -p/-c/-o/--pyargs/--rootdir/--confcutdir/--config-file, no
-#     `go test -exec`. `bash|sh|zsh <file>`
+#     runner: `python -m pytest|unittest`, `node --test`. Refused in any
+#     spelling, alone or as `flag=value`: an inline program (-c, -e, --eval,
+#     -p, --print, -r/--require/--import/--loader), another -m module, `go test
+#     -exec`, pytest -p/-c/-o (also in a short cluster)/--pyargs/--rootdir/
+#     --confcutdir/--config-file/--override-ini, and jest/vitest -c/--config,
+#     --globalSetup, --setupFiles(AfterEnv), -t/--testNamePattern, the
+#     --testPath* filters, --root/--dir/--project and the like. `bash|sh|zsh <file>`
 #     counts only with the test file as its one word and no option;
 #   * the runner's TARGET is exactly ONE existing test file (a pytest node id
 #     `file::name` or `file:line` counts as the file), and no other existing
@@ -2121,7 +2124,19 @@ def _record_unusable(sid: str):
 #     failed" code (RUNNERS: pytest, unittest, go test, jest, vitest, node
 #     --test, bun test, deno test, bats, rspec and a shell test script: 1;
 #     cargo test: 101). Any other code (pytest 2-5: interrupted, internal
-#     error, usage, no tests), an unknown code or an unknown runner is not RED.
+#     error, usage, no tests), an unknown code or an unknown runner is not RED;
+#   * the call's output -- the PostToolUseFailure `error` text and any
+#     tool_response stdout/stderr, its last 64 KB -- holds that runner's OWN
+#     failure text (RUNNERS: pytest "N failed", unittest "FAILED (failures=",
+#     go "--- FAIL:", jest "Tests: ... N failed", vitest "Tests  N failed",
+#     node "# fail N", bun " N fail", deno "FAILED | ... N failed", bats
+#     "not ok N", rspec "N examples, M failures", cargo "test result: FAILED.",
+#     a shell test script "FAIL"/"not ok"/"N failed"; N >= 1). A runner that
+#     never started (python -m pytest with no pytest: "No module named
+#     pytest") prints none. That output is what Claude Code hands the hook,
+#     taken from its docs, not seen live.
+# The hook EXECUTES NOTHING the agent named: no probe of the interpreter, no
+# --version; it reads the command's text and the payload only.
 # The mark stores the test file's content hash: if the test file is edited
 # after the run, the mark no longer counts and it must be seen failing again.
 #
@@ -2140,11 +2155,12 @@ def _record_unusable(sid: str):
 # NOT COVERED, as for the rest of the tamper check: --pre and --mark both run by
 # hand inside a call with a made-up id and a failing payload (the Bash guard
 # refuses the spellings it can read); a background job that writes after its
-# call returned; a program that also rewrites the done log. A runner's own
-# configuration (a conftest.py, a jest/vitest config, a pytest plugin named
-# in a config file) can still make a run exit with the "tests failed" code
-# without running the test, and a test that fails for the wrong reason (a
-# typo in the test) counts. A production change known only as UNCERTAIN (a
+# call returned; a program that also rewrites the done log. A repo's own
+# runner configuration (a conftest.py, pytest.ini, a jest/vitest config file,
+# a plugin a config names) or a stand-in runner binary the agent wrote (on
+# PATH, or named by path: `.venv/bin/pytest`) can print the failure text and
+# exit with the code without running the test; and a test that fails for the
+# wrong reason (a typo in the test) counts. A production change known only as UNCERTAIN (a
 # shell write git could not attribute) does not trigger the requirement, and
 # a committed test moved with `git mv` counts as new. jest and vitest also
 # exit 1 when no test matched, so an option that filters every test out can
@@ -2154,14 +2170,41 @@ TEST_DIRS = {'test', 'tests', '__tests__', 'spec', 'specs', 'testdata', 'test-da
 _TEST_NAME = re.compile(
     r'^(?:test_.+\.py|.+_test\.(?:py|go|rb)|.+_spec\.rb|.+\.(?:test|spec)\.[A-Za-z0-9]+'
     r'|.+(?:Test|Tests|Spec)\.(?:java|kt|kts|swift|php|cs|scala))$')
-# runner -> the exit code that means "tests ran and some failed".
-RUNNERS = {'pytest': 1, 'unittest': 1, 'go test': 1, 'jest': 1, 'vitest': 1, 'node --test': 1,
-           'bun test': 1, 'deno test': 1, 'bats': 1, 'rspec': 1, 'shell': 1, 'cargo test': 101}
+# runner -> (the exit code that means "tests ran and some failed", the text
+# the runner itself prints when a test failed, searched in the last
+# OUTPUT_SCAN characters of the call's output, line by line).
+RUNNERS = {
+    'pytest': (1, r'\b[1-9]\d* failed\b'),                                  # "== 1 failed, 2 passed in 0.1s =="
+    'unittest': (1, r'^FAILED \((?:failures|errors)=[1-9]'),                  # "FAILED (failures=1)"
+    'go test': (1, r'^\s*--- FAIL: '),                                        # "--- FAIL: TestAdd (0.00s)"
+    'jest': (1, r'^Tests:\s.*\b[1-9]\d* failed\b'),                           # "Tests:       1 failed, 1 total"
+    'vitest': (1, r'^\s*Tests\s+[1-9]\d* failed\b'),                          # " Tests  1 failed | 2 passed (3)"
+    'node --test': (1, r'^(?:#|\u2139) fail [1-9]\d*\s*$'),                    # "# fail 1" / "i fail 1"
+    'bun test': (1, r'^\s*[1-9]\d* fail\s*$'),                                # " 1 fail"
+    'deno test': (1, r'^FAILED \|.*\b[1-9]\d* failed\b'),                      # "FAILED | 0 passed | 1 failed"
+    'bats': (1, r'^not ok \d+'),                                              # "not ok 1 adds"
+    'rspec': (1, r'^\d+ examples?, [1-9]\d* failures?\b'),                     # "3 examples, 1 failure"
+    'shell': (1, r'^\s*(?:FAIL|not ok)\b|\b[1-9]\d* failed\b'),               # "  FAIL  case" / "2 passed, 1 failed"
+    'cargo test': (101, r'^test result: FAILED\.'),                           # "test result: FAILED. 0 passed; 1 failed"
+}
+OUTPUT_SCAN = 64 * 1024
 _WRAPPERS = (('npx',), ('bunx',), ('pnpm', 'exec'), ('pnpm', 'dlx'), ('yarn', 'exec'), ('npm', 'exec'),
              ('uv', 'run'), ('poetry', 'run'), ('pipenv', 'run'), ('bundle', 'exec'))
+# Flags refused anywhere in the command, alone or as `flag=value`.
 _INLINE = {'-c', '-e', '--eval', '-p', '--print', '-r', '--require', '--import', '--loader',
            '--experimental-loader', '-exec', '--exec'}
-_PYTEST_BAD = ('--pyargs', '--rootdir', '--confcutdir', '--config-file', '--override-ini')
+_PYTEST_BAD = {'--pyargs', '--rootdir', '--confcutdir', '--config-file', '--override-ini'}
+# jest/vitest: another config, setup code, or a filter that can leave no test
+# to run (both exit 1 when nothing matched).
+_JS_BAD = {'-c', '--config', '--globalSetup', '--globalTeardown', '--setupFiles', '--setupFilesAfterEnv',
+           '-t', '--testNamePattern', '--testPathPattern', '--testPathPatterns', '--testPathIgnorePatterns',
+           '--testMatch', '--testRegex', '--roots', '--rootDir', '--root', '--dir', '--project', '--projects',
+           '--environment', '--testEnvironment', '--filter', '--selectProjects', '--shard'}
+
+
+def _flag_in(words, flags) -> bool:
+    """Does any word spell one of `flags`, alone or as `flag=value`?"""
+    return any(w.split('=', 1)[0] in flags for w in words if w.startswith('-'))
 _VERSIONED = re.compile(r'^(?:python|python3|pypy3?)(?:\.\d+)*$')
 _ASSIGN = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
 _REDIRECTS = {'>', '>>', '<', '>&', '<&', '&>', '&>>', '>|'}
@@ -2195,51 +2238,38 @@ def _one_run(cmd: str, cwd: str):
     except ValueError:
         return None
     segs, cur = [], []
-    for t in toks:
+    i = 0
+    while i < len(toks):
+        t = toks[i]
         if t == '&&':
             segs.append(cur)
             cur = []
-        elif t and all(c in '();<>|&' for c in t) and t not in _REDIRECTS:
+        elif t in _REDIRECTS:
+            # Only redirections that cannot fail and send nothing anywhere:
+            # >/dev/null, 2>/dev/null, &>/dev/null, 2>&1. A redirect to a file
+            # can fail (the shell exits 1 without running the command).
+            nxt = toks[i + 1] if i + 1 < len(toks) else ''
+            if not ((t in ('>', '&>') and nxt == '/dev/null') or (t == '>&' and nxt == '1')):
+                return None
+            if t != '&>' and cur and cur[-1] in ('1', '2'):
+                cur.pop()          # the fd number in `2>`, not an argument
+            i += 2
+            continue
+        elif t and all(c in '();<>|&' for c in t):
             return None
         else:
             cur.append(t)
+        i += 1
     segs.append(cur)
     here = cwd
     for seg in segs[:-1]:
         if len(seg) != 2 or seg[0] != 'cd':
             return None
         here = os.path.join(here, os.path.expanduser(seg[1]))
-    argv, skip = [], False
-    for t in segs[-1]:
-        if skip:
-            skip = False
-            continue
-        if t in _REDIRECTS:
-            skip = True       # the redirect's target is not an argument
-            continue
-        argv.append(t)
-    while argv and _ASSIGN.match(argv[0]):
-        argv.pop(0)
-    if not argv:
-        return None
+    argv = list(segs[-1])
+    if not argv or _ASSIGN.match(argv[0]):
+        return None    # VAR=value can stop the runner from starting (PYTHONHOME, NODE_OPTIONS, GOFLAGS)
     return here, argv
-
-
-def _module_found(python: str, module: str, here: str) -> bool:
-    """Can `python`, started in `here`, import `module`? `python -m pytest`
-    with no pytest installed exits 1 -- pytest's own "tests failed" code --
-    without running anything, so that run must not count."""
-    exe = python if os.sep in python else shutil.which(python)
-    if not exe:
-        return False
-    try:
-        p = subprocess.run([exe, '-c', 'import importlib.util, sys; '
-                            'sys.exit(0 if importlib.util.find_spec(sys.argv[1]) else 3)', module],
-                           cwd=here, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=3)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return p.returncode == 0
 
 
 def _runner(argv: list, here: str = '.'):
@@ -2259,12 +2289,10 @@ def _runner(argv: list, here: str = '.'):
     if not argv:
         return None
     head, rest = os.path.basename(argv[0]), argv[1:]
-    if any(w in _INLINE or w.startswith(('--eval=', '--print=', '--require=', '--import=')) for w in rest):
+    if _flag_in(rest, _INLINE):
         return None
     if _VERSIONED.match(head):
         if len(rest) >= 2 and rest[0] == '-m' and rest[1] in ('pytest', 'unittest'):
-            if not _module_found(argv[0], rest[1], here):
-                return None
             head, rest = rest[1], rest[2:]
         else:
             return None           # a script, -c, or another -m: not a test runner
@@ -2272,13 +2300,15 @@ def _runner(argv: list, here: str = '.'):
         # a plugin (-p), another config (-c, --config-file, -o) or a module path
         # (--pyargs) can decide what runs; a short-option cluster holding p, c or
         # o is refused too.
-        if any(w.split('=', 1)[0] in _PYTEST_BAD
-               or (w.startswith('-') and not w.startswith('--') and set(w[1:]) & set('pco'))
-               for w in rest):
+        if _flag_in(rest, _PYTEST_BAD) or any(
+                w.startswith('-') and not w.startswith('--') and set(w.split('=', 1)[0][1:]) & set('pco')
+                for w in rest):
             return None
         return 'pytest', rest
     if head == 'unittest':
         return 'unittest', rest
+    if head in ('jest', 'vitest') and _flag_in(rest, _JS_BAD):
+        return None
     if head in ('jest', 'bats', 'rspec'):
         return head, rest
     if head == 'vitest':
@@ -2358,6 +2388,22 @@ def _exit_code(payload):
     return None
 
 
+def _call_output(payload) -> str:
+    """What the failed call printed, as far as the payload says: the
+    PostToolUseFailure `error` text and any string output fields of
+    tool_response. Only the last OUTPUT_SCAN characters."""
+    parts = []
+    err = payload.get('error')
+    if isinstance(err, str):
+        parts.append(err)
+    tr = payload.get('tool_response')
+    if isinstance(tr, dict):
+        parts += [tr[k] for k in ('stdout', 'stderr', 'output') if isinstance(tr.get(k), str)]
+    elif isinstance(tr, str):
+        parts.append(tr)
+    return '\n'.join(parts)[-OUTPUT_SCAN:]
+
+
 def _record_red(payload, sid: str, tid: str) -> None:
     """--mark, after this Bash call's snapshot was resolved cleanly: a failing
     mark for each test file a failed single test run names."""
@@ -2373,8 +2419,11 @@ def _record_red(payload, sid: str, tid: str) -> None:
         return
     runner, tests = found
     code = _exit_code(payload)
-    if code is None or code != RUNNERS.get(runner):
+    want, text = RUNNERS[runner]
+    if code is None or code != want:
         return        # not that runner's "tests failed" code: it may never have run the test
+    if not re.search(text, _call_output(payload), re.M):
+        return        # the runner never said a test failed: it may not have started
     lines = []
     now = time.time()
     for root, rel in tests:
@@ -2480,8 +2529,9 @@ def _red_text(root: Path, how: str, gap, reachable: Path) -> str:
             f'command whose one target is that file (for example `{_red_example(t)}`; no `;`, `|`, `||`, '
             f'`&` or `$` in it, no -c or -e), at a point where its tests fail: '
             f'with the production change set aside, or before writing it. bendit records a run that '
-            f'exits with the runner\'s "tests failed" code (1 for most runners); editing the test '
-            f'afterwards voids it. Then end the turn again.\n'
+            f'exits with the runner\'s "tests failed" code (1 for most runners) and prints the '
+            f'runner\'s own failure summary; no VAR=value prefix and no redirect to a file (2>&1 is '
+            f'fine). Editing the test afterwards voids it. Then end the turn again.\n'
             f'If a failing run does not apply (the test pins behaviour that already worked), say why '
             f'to the user and record it:\n'
             f'  echo "<one-line reason>" > {shlex.quote(str(reachable))}')

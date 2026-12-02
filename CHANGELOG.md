@@ -91,7 +91,8 @@ own data.
   in the session; otherwise it refuses and says how to record a failing run
   or a skip reason. A failing run is one run of a recognised test runner on
   that one file, ending with the runner's own "tests failed" code (1, or 101
-  for cargo), bound to the test's content (an edit voids it), recorded from
+  for cargo) and failure summary in its output, bound to the test's content
+  (an edit voids it), recorded from
   `PostToolUseFailure` in the session
   index (`red/<session>`), which the guards refuse to write and the tamper
   check watches as append-only. Turns with only tests, only code, or no tests

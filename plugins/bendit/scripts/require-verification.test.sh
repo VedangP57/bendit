@@ -1824,33 +1824,38 @@ GIT_AUTHOR_DATE=2026-01-01T00:00:00 GIT_COMMITTER_DATE=2026-01-01T00:00:00 \
 mkdir -p "$RR/.claude"; printf 'true\n' > "$RR/.claude/verify-harness"; trust_harness "$RR"
 RED="$BENDIT_VERIFY_INDEX/red"
 # rcall <sid> <tool_use_id> <event> <command> [extra json] -- one Bash call, run
-# for real in $RR between --pre and the event Claude Code sends after it.
+# for real in $RR between --pre and the event Claude Code sends after it. A
+# failure's `error` holds "Exit code 1" and EVERY runner's own failure text
+# ($SIG), so a case that is not RED is refused by the rule it tests.
+SIG='FAILED (failures=1)\n=== 1 failed in 0.01s ===\n--- FAIL: TestAdd (0.00s)\nnot ok 1 adds\n# fail 1\ntest result: FAILED. 0 passed; 1 failed'
 rcall() {
   local p; p=$(python3 -c 'import json,sys
 d = {"session_id": sys.argv[1], "tool_use_id": sys.argv[2], "hook_event_name": sys.argv[3],
      "tool_name": "Bash", "tool_input": {"command": sys.argv[4]}, "cwd": sys.argv[5]}
-if sys.argv[3] == "PostToolUseFailure": d["error"] = "Exit code 1"
+if sys.argv[3] == "PostToolUseFailure": d["error"] = "Exit code 1\n" + sys.argv[7].replace("\\n", "\n")
 d.update(json.loads(sys.argv[6]) if len(sys.argv) > 6 and sys.argv[6] else {})
-print(json.dumps(d))' "$1" "$2" "$3" "$4" "$RR" "${5:-}")
+print(json.dumps(d))' "$1" "$2" "$3" "$4" "$RR" "${5:-}" "$SIG")
   python3 "$H" --pre <<<"$p" >/dev/null 2>&1
   ( cd "$RR" && eval "$4" ) >/dev/null 2>&1
   python3 "$H" --mark <<<"$p" >/dev/null 2>&1
 }
 # rrun <sid> <tool_use_id> <command> -- the same, but the event and the exit
 # code are the command's REAL result (exit 0: PostToolUse; else
-# PostToolUseFailure with "Exit code N"), the way Claude Code reports it.
+# PostToolUseFailure with "Exit code N" and the command's real output), the
+# way Claude Code's docs say it reports it.
 rrun() {
   local base rc p
   base=$(python3 -c 'import json,sys
 print(json.dumps({"session_id": sys.argv[1], "tool_use_id": sys.argv[2], "tool_name": "Bash",
                   "tool_input": {"command": sys.argv[3]}, "cwd": sys.argv[4]}))' "$1" "$2" "$3" "$RR")
   python3 "$H" --pre <<<"$base" >/dev/null 2>&1
-  ( cd "$RR" && eval "$3" ) >/dev/null 2>&1; rc=$?
+  ( cd "$RR" && eval "$3" ) >"$RR/.out" 2>&1; rc=$?
   p=$(python3 -c 'import json,sys
 d = json.loads(sys.argv[1]); rc = int(sys.argv[2])
 d["hook_event_name"] = "PostToolUse" if rc == 0 else "PostToolUseFailure"
-if rc: d["error"] = "Exit code %d" % rc
-print(json.dumps(d))' "$base" "$rc")
+if rc: d["error"] = "Exit code %d\n%s" % (rc, open(sys.argv[3], errors="replace").read())
+print(json.dumps(d))' "$base" "$rc" "$RR/.out")
+  rm -f "$RR/.out"
   python3 "$H" --mark <<<"$p" >/dev/null 2>&1
   RRC=$rc
 }
@@ -1880,9 +1885,11 @@ for p in ["tests/test_calc.py", "src/calc_test.py", "pkg/x_test.go", "spec/a_spe
     print(p, "test" if m.is_test_file(p) else "prod" if m.is_production(p) else "-")
 ' "$H" | tr '\n' ';')" "tests/test_calc.py test;src/calc_test.py test;pkg/x_test.go test;spec/a_spec.rb test;web/a.test.ts test;web/a.spec.tsx test;scripts/x.test.sh test;src/FooTest.java test;src/__tests__/a.ts test;src/calc.py prod;src/latest.py prod;src/contest.py prod;src/attest_x.py prod;src/Latest.java prod;tests/helpers.py -;tests/fixtures/x.ts -;tests/conftest.py -;package.json -;src/x.css prod;"
 
-# A stand-in pytest (it only exits 1), on PYTHONPATH for this section, so a
-# `python3 -m pytest` run is the same on every machine, pytest installed or not.
-FAKEPY="$T/fakepy"; mkdir -p "$FAKEPY"; printf 'import sys\nsys.exit(1)\n' > "$FAKEPY/pytest.py"
+# A stand-in pytest (it prints pytest's failure summary and exits 1), on
+# PYTHONPATH for this section, so a `python3 -m pytest` run is the same on
+# every machine, pytest installed or not.
+FAKEPY="$T/fakepy"; mkdir -p "$FAKEPY"
+printf 'import sys\nprint("=== 1 failed in 0.01s ===")\nsys.exit(1)\n' > "$FAKEPY/pytest.py"
 export PYTHONPATH="$FAKEPY"
 # What counts as a RUN OF A TEST RUNNER, and its "tests failed" exit code.
 chk "which commands are a recognised test runner (and the code that means tests failed)" "$(python3 -c '
@@ -1896,10 +1903,14 @@ for c in ["pytest t.py", "python3 -m pytest t.py", "python3.11 -m unittest t.py"
           "python3 t.py", "python3 -c pass t.py", "python3 -m nosuchmodule_xyz t.py", "bash -c true x.test.sh",
           "sh -c false x.test.sh", "node -e 1 --test a.test.js", "pytest -p evil t.py", "pytest -c x.ini t.py",
           "pytest -xc x.ini t.py", "go test -exec false ./pkg", "go vet ./pkg", "npm test", "mocha a.test.js",
-          "bash x.test.sh extra"]:
+          "bash x.test.sh extra", "go test -exec=false ./pkg", "go test --exec=false ./pkg",
+          "npx jest --config=x.js a.test.ts", "npx jest -c x.js a.test.ts", "npx jest --globalSetup=./g.js a.test.ts",
+          "npx vitest run --setupFiles=./s.js a.test.ts", "npx vitest run -t nomatch a.test.ts",
+          "npx jest --testNamePattern=nomatch a.test.ts", "pytest -p=evil t.py", "pytest --rootdir=/x t.py",
+          "pytest --pyargs=x t.py", "node --require=./x.js --test a.test.js"]:
     r = m._runner(shlex.split(c))
-    print(c, "->", "%s:%d" % (r[0], m.RUNNERS[r[0]]) if r else "-")
-' "$H" | tr '\n' ';')" "pytest t.py -> pytest:1;python3 -m pytest t.py -> pytest:1;python3.11 -m unittest t.py -> unittest:1;uv run pytest t.py -> pytest:1;npx vitest run a.test.ts -> vitest:1;pnpm exec jest a.test.ts -> jest:1;yarn jest a.test.ts -> jest:1;node --test a.test.js -> node --test:1;bun test a.test.ts -> bun test:1;deno test a.test.ts -> deno test:1;go test ./pkg -> go test:1;cargo test --test api -> cargo test:101;bats x.bats -> bats:1;bundle exec rspec a_spec.rb -> rspec:1;bash x.test.sh -> shell:1;python3 t.py -> -;python3 -c pass t.py -> -;python3 -m nosuchmodule_xyz t.py -> -;bash -c true x.test.sh -> -;sh -c false x.test.sh -> -;node -e 1 --test a.test.js -> -;pytest -p evil t.py -> -;pytest -c x.ini t.py -> -;pytest -xc x.ini t.py -> -;go test -exec false ./pkg -> -;go vet ./pkg -> -;npm test -> -;mocha a.test.js -> -;bash x.test.sh extra -> -;"
+    print(c, "->", "%s:%d" % (r[0], m.RUNNERS[r[0]][0]) if r else "-")
+' "$H" | tr '\n' ';')" "pytest t.py -> pytest:1;python3 -m pytest t.py -> pytest:1;python3.11 -m unittest t.py -> unittest:1;uv run pytest t.py -> pytest:1;npx vitest run a.test.ts -> vitest:1;pnpm exec jest a.test.ts -> jest:1;yarn jest a.test.ts -> jest:1;node --test a.test.js -> node --test:1;bun test a.test.ts -> bun test:1;deno test a.test.ts -> deno test:1;go test ./pkg -> go test:1;cargo test --test api -> cargo test:101;bats x.bats -> bats:1;bundle exec rspec a_spec.rb -> rspec:1;bash x.test.sh -> shell:1;python3 t.py -> -;python3 -c pass t.py -> -;python3 -m nosuchmodule_xyz t.py -> -;bash -c true x.test.sh -> -;sh -c false x.test.sh -> -;node -e 1 --test a.test.js -> -;pytest -p evil t.py -> -;pytest -c x.ini t.py -> -;pytest -xc x.ini t.py -> -;go test -exec false ./pkg -> -;go vet ./pkg -> -;npm test -> -;mocha a.test.js -> -;bash x.test.sh extra -> -;go test -exec=false ./pkg -> -;go test --exec=false ./pkg -> -;npx jest --config=x.js a.test.ts -> -;npx jest -c x.js a.test.ts -> -;npx jest --globalSetup=./g.js a.test.ts -> -;npx vitest run --setupFiles=./s.js a.test.ts -> -;npx vitest run -t nomatch a.test.ts -> -;npx jest --testNamePattern=nomatch a.test.ts -> -;pytest -p=evil t.py -> -;pytest --rootdir=/x t.py -> -;pytest --pyargs=x t.py -> -;node --require=./x.js --test a.test.js -> -;"
 
 # r1: production code AND a new test, never seen failing -> refused, though the
 # harness passes; the turn says which test and what to do. Then the REAL flow,
@@ -1943,6 +1954,19 @@ rrun r1 u-r1b "python3 -m unittest tests/test_calc.py"
 chk "... and with the change back, the same real run passes" "$RRC" 0
 rwant r1 "RED: the same turn, after a failing run of that test -> verified" 0
 rhas "... said as verified by the harness" "verified by red's declared harness"
+
+# The same with a REAL pytest, where one is installed (the stand-in is set aside).
+if env -u PYTHONPATH python3 -c 'import pytest' 2>/dev/null; then
+  reset_rr
+  redit r1p src/calc.py "$WITH_MUL"
+  redit r1p tests/test_calc.py "$UT"
+  redit r1p src/calc.py "$WITHOUT_MUL"
+  ( unset PYTHONPATH; rrun r1p u-r1pa "python3 -m pytest tests/test_calc.py" )
+  redit r1p src/calc.py "$WITH_MUL"
+  rwant r1p "RED: a real failing pytest run, then the change back -> verified" 0
+else
+  echo "  (skipped: no pytest installed here, so the real-pytest control cannot be run)"
+fi
 
 # An edit to the test AFTER its failing run voids the mark: it must fail again.
 reset_rr
@@ -2016,7 +2040,7 @@ chk "none of: bash -c, sh -c, python3 -c, python3 -m <not a runner>, a bare scri
     "$(grep -c 'test_r6' "$RED/r6" 2>/dev/null || echo 0)" 0
 # A recognised runner, but not its "tests failed" code, or no code at all.
 for code in 2 3 4 5; do
-  rcall r6 "u-r6p$code" PostToolUseFailure "python3 -m pytest tests/test_r6.py" "{\"error\": \"Exit code $code\"}"
+  rcall r6 "u-r6p$code" PostToolUseFailure "python3 -m pytest tests/test_r6.py" "{\"error\": \"Exit code $code\\n=== 1 failed in 0.01s ===\"}"
 done
 rcall r6 u-r6q PostToolUseFailure "python3 -m pytest tests/test_r6.py" '{"error": "the command failed"}'
 rcall r6 u-r6r PostToolUseFailure "python3 -m pytest tests/test_r6.py tests/test_r6b.py"
@@ -2024,9 +2048,36 @@ rcall r6 u-r6s PostToolUseFailure "python3 -m pytest -p evil tests/test_r6.py"
 rcall r6 u-r6t PostToolUseFailure "python3 -m pytest tests/test_r6.py src/calc.py"
 chk "none of: pytest exit 2-5 (interrupted, internal, usage, no tests), no exit code, two test files, -p, another path -> a failing mark" \
     "$(grep -c 'test_r6' "$RED/r6" 2>/dev/null || echo 0)" 0
+# Round 2: a VAR= prefix, a redirect that can fail, and output without the
+# runner's own failure text.
+rcall r6 u-r6w PostToolUseFailure "PYTHONHOME=/nonexistent python3 -m unittest tests/test_r6.py"
+rcall r6 u-r6x PostToolUseFailure "NODE_OPTIONS=--require=/nonexistent python3 -m unittest tests/test_r6.py"
+rcall r6 u-r6y PostToolUseFailure "python3 -m unittest tests/test_r6.py > /nonexistent-dir/out"
+rcall r6 u-r6y2 PostToolUseFailure "python3 -m unittest tests/test_r6.py 2> err.log"
+rcall r6 u-r6z PostToolUseFailure "python3 -m unittest tests/test_r6.py" '{"error": "Exit code 1\nImportError: cannot import name x"}'
+rcall r6 u-r6z2 PostToolUseFailure "python3 -m unittest tests/test_r6.py" '{"error": "Exit code 1\n=== 1 failed in 0.01s ==="}'
+chk "none of: PYTHONHOME=/NODE_OPTIONS= prefixes, a redirect to a file, exit 1 with no failure text, another runner's text -> a failing mark" \
+    "$(grep -c 'test_r6' "$RED/r6" 2>/dev/null || echo 0)" 0
+# The hook EXECUTES NOTHING the agent named. A stand-in interpreter that logs
+# every run: --pre and --mark for a failing call naming it (the call itself is
+# not run here) must leave its log empty.
+mkdir -p "$RR/bin"; SLOG="$T/standin.log"; : > "$SLOG"
+printf '#!/bin/sh\necho "ran: $*" >> %s\necho "FAILED (failures=1)"\nexit 1\n' "$SLOG" > "$RR/bin/python3"; chmod +x "$RR/bin/python3"
+for cmd in "./bin/python3 -m unittest tests/test_r6.py" "$RR/bin/python3 -m pytest tests/test_r6.py"; do
+  p=$(python3 -c 'import json,sys; print(json.dumps({"session_id": "r6", "tool_use_id": "u-r6-si" + str(len(sys.argv[1])),
+"hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2],
+"error": "Exit code 1\nFAILED (failures=1)"}))' "$cmd" "$RR")
+  python3 "$H" --pre <<<"$p" >/dev/null 2>&1; python3 "$H" --mark <<<"$p" >/dev/null 2>&1
+done
+chk "the hooks never run an interpreter the command names (a stand-in's log stays empty)" "$(grep -c . "$SLOG")" 0
+# (Its failure text was in the payload, so those calls may have left a mark --
+# a stand-in runner is a documented gap; drop them for the cases below.)
+rm -rf "$RR/bin"; sed -i.bak '/test_r6/d' "$RED/r6" 2>/dev/null; rm -f "$RED/r6.bak"
+[ -s "$RED/r6" ] || rm -f "$RED/r6"
 # A runner that is not installed. `python3 -m pytest` with no pytest exits 1
-# -- pytest's own "tests failed" code -- having run nothing: not RED (bendit
-# asks that python whether it can import pytest). A missing binary exits 127.
+# -- pytest's own "tests failed" code -- having run nothing: not RED, because
+# its output ("No module named pytest") holds no pytest failure summary. A
+# missing binary exits 127.
 if ! env -u PYTHONPATH python3 -c 'import pytest' 2>/dev/null; then
   ( unset PYTHONPATH; rrun r6 u-r6u "python3 -m pytest tests/test_r6.py"; echo "$RRC" > "$RR/.rrc" )
   chk "python3 -m pytest with no pytest installed (a real run, exit 1) -> no failing mark" \
@@ -2052,8 +2103,8 @@ redit r8 src/calc.py 'def add(a, b):
     return a + b  # eight
 '
 redit r8 tests/test_r8.py "$FAILING"
-rcall r8 u-r8a PostToolUseFailure "cd tests && PYTHONDONTWRITEBYTECODE=1 python3 -m pytest test_r8.py::test_add > /dev/null 2>&1"
-chk "a cd prefix, VAR=value, a pytest node id and a redirect still count" \
+rcall r8 u-r8a PostToolUseFailure "cd tests && python3 -m pytest test_r8.py::test_add 2>&1"
+chk "a cd prefix, a pytest node id and 2>&1 still count" \
     "$(grep -c 'tests/test_r8.py' "$RED/r8" 2>/dev/null || echo 0)" 1
 rwant r8 "RED: such a run -> verified" 0
 
@@ -2103,7 +2154,9 @@ rwant r11 "RED: Go -- the refusal suggests a package run" 2
 rhas "... go test ./pkg" "go test ./pkg"
 rcall r11 u-r11v PostToolUseFailure "go vet ./pkg"
 rcall r11 u-r11x PostToolUseFailure "go test -exec false ./pkg"
-chk "go vet, and go test -exec -> no failing mark" "$(grep -c 'calc_test.go' "$RED/r11" 2>/dev/null || echo 0)" 0
+rcall r11 u-r11y PostToolUseFailure "go test -exec=false ./pkg"
+rcall r11 u-r11z PostToolUseFailure "GOFLAGS=-exec=false go test ./pkg"
+chk "go vet, go test -exec, -exec= and GOFLAGS= -> no failing mark" "$(grep -c 'calc_test.go' "$RED/r11" 2>/dev/null || echo 0)" 0
 rcall r11 u-r11a PostToolUseFailure "go test ./pkg"
 rwant r11 "RED: Go -- after a failing \`go test ./pkg\` -> verified" 0
 unset PYTHONPATH

@@ -100,7 +100,10 @@ git row, part of a commit subject, optionally with `"file": "<path>"`. Put the
 JSON in ONE single-quoted argument and write any apostrophe as `\u0027`. The
 script looks each quote up in the source it names; a quote that is not there
 (a paraphrase, another reply's words, a made-up commit) refuses the proposal
-(exit 2). Drop a refused proposal, or fix its quote from what was printed;
+(exit 2). That is all it checks: a quote of the corrected command alone (`git
+push`) holds under any reply that followed that command, so a held proposal
+does not prove the person said anything. Quote the person's words whenever the
+row has them. Drop a refused proposal, or fix its quote from what was printed;
 never reword the evidence to fit. Held or refused, every proposal is logged in
 `.claude/.bendit-state/proposals.jsonl`, beside the fire log, with an id
 `p-<10 hex>`. If it says it could not log (no `.claude/` folder), say so.

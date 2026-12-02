@@ -57,8 +57,9 @@ person approve it, or record a skip reason.
   file next to production code, and no failing run of that test was recorded.
   Run that test file on its own with its test runner (for example
   `python3 -m pytest <file>`), as one command whose one target is that file,
-  at a point where its tests fail (with the production change set aside), and
-  do not edit the test afterwards; then end the turn again. If a failing run
+  with no `VAR=value` prefix and no redirect to a file (`2>&1` is fine), at a
+  point where its tests fail (with the production change set aside), and do
+  not edit the test afterwards; then end the turn again. If a failing run
   does not apply, record a skip reason.
 
 ## If the repo has no harness

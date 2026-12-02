@@ -409,7 +409,8 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   code and adds a new test file, a passing check ends the turn only if bendit
   saw that test, as it is now, fail earlier in the session: one run of a
   recognised test runner (pytest, unittest, go test, jest, vitest and others)
-  on that file, ending with the runner's own "tests failed" exit code. Tests
+  on that file, ending with the runner's own "tests failed" exit code and
+  failure summary. Tests
   are recognised by their names
   (`test_*.py`, `*.test.ts`, `*_test.go` and the like), "new" means not yet
   committed, and a skip reason still ends the turn. It relies on Claude Code

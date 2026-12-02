@@ -76,6 +76,20 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+
+def _git(*args) -> list:
+    """A git argv hardened like every bendit hook's (safe_git): no fsmonitor,
+    hook or diff program the repo's config names runs."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import safe_git
+    return safe_git.argv(*args)
+
+
+def _git_env(**kw) -> dict:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import safe_git
+    return safe_git.env(**kw)
+
 sys.dont_write_bytecode = True
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PER_HOOK = 3.0     # seconds; a healthy guard answers in well under 0.2
@@ -84,6 +98,8 @@ SELF = ('selfcheck.py', ('--hook',))
 # What a guard prints when its own helper modules will not load (it then exits 2
 # on every call). Literal in each guard; guard-startup.test.sh pins both ends.
 STARTUP_FAILED = 'could not start: '
+# hooks.json wraps each guard: an exit that is neither 0 nor 2 refuses, saying this.
+WRAPPER_REFUSED = 'could not finish (exit '
 
 FIX_TCC = ('macOS is blocking access to the plugin folder: give your terminal app (Terminal, iTerm, '
            'your editor) Full Disk Access in System Settings > Privacy & Security, then restart it')
@@ -156,7 +172,14 @@ def run_one(key, event, matcher, cmd, timeout, probe, work):
             return res
         rc, out, err = p.returncode, p.stdout, p.stderr
         if probe.expect == 'refuses':
-            if rc == 2 and STARTUP_FAILED in err:
+            if rc == 2 and WRAPPER_REFUSED in err:
+                # hooks.json's wrapper refused: the script itself exited with
+                # neither 0 nor 2 (it does not parse, was killed, python3 is
+                # missing). It refuses every call; that is not a working guard.
+                inner = '\n'.join(l for l in err.splitlines() if WRAPPER_REFUSED not in l)
+                res.update(error=first_line(inner) or first_line(err),
+                           fix=fix_for(inner, rc) if inner.strip() else FIX_START)
+            elif rc == 2 and STARTUP_FAILED in err:
                 # Refused, but not because of the probe: a guard whose helpers
                 # did not load refuses everything. That is not a working guard.
                 res.update(error=first_line(err), fix=FIX_START)
@@ -352,8 +375,9 @@ def project_root(given):
     see main). Absolute."""
     given = os.path.abspath(given)
     try:
-        p = subprocess.run(['git', '-C', given, 'rev-parse', '--show-toplevel'],
-                           capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        p = subprocess.run(_git('-C', given, 'rev-parse', '--show-toplevel'),
+                           capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                           env=_git_env())
         top = p.stdout.strip()
         if p.returncode == 0 and top:
             return top
@@ -538,8 +562,8 @@ def live_test_line():
     name reaches nothing: no git remote of that name, no file or folder, and
     no git url rule (insteadOf, pushInsteadOf; local or global) rewriting it."""
     try:
-        p = subprocess.run(['git', 'remote', 'get-url', PROBE], capture_output=True, text=True,
-                           timeout=10, stdin=subprocess.DEVNULL)
+        p = subprocess.run(_git('remote', 'get-url', PROBE), capture_output=True, text=True,
+                           timeout=10, stdin=subprocess.DEVNULL, env=_git_env(keep_system=True))
         if p.returncode == 0:
             return (f'live test: skip -- this project has a git remote named {PROBE}, '
                     'so the test push could reach it')
@@ -556,16 +580,16 @@ def live_test_line():
     # It does not apply pushInsteadOf, which only pushes use: read those
     # rules directly. Both match by prefix, so a rule for `bendit` counts.
     try:
-        p = subprocess.run(['git', 'ls-remote', '--get-url', PROBE], capture_output=True, text=True,
-                           timeout=10, stdin=subprocess.DEVNULL)
+        p = subprocess.run(_git('ls-remote', '--get-url', PROBE), capture_output=True, text=True,
+                           timeout=10, stdin=subprocess.DEVNULL, env=_git_env(keep_system=True))
         if p.returncode != 0:
             return (f'live test: skip -- git could not say where {PROBE} points '
                     f'(exit {p.returncode}), so the test push might reach something')
         if p.stdout.strip() != PROBE:
             return (f'live test: skip -- a git url rule (insteadOf) turns {PROBE} into a real address, '
                     'so the test push could reach it')
-        p = subprocess.run(['git', 'config', '--get-regexp', r'^url\..*\.pushinsteadof$'], capture_output=True,
-                           text=True, timeout=10, stdin=subprocess.DEVNULL)
+        p = subprocess.run(_git('config', '--get-regexp', r'^url\..*\.pushinsteadof$'), capture_output=True,
+                           text=True, timeout=10, stdin=subprocess.DEVNULL, env=_git_env(keep_system=True))
         if p.returncode not in (0, 1):
             return (f'live test: skip -- could not read git\'s url rules (exit {p.returncode}), '
                     'so the test push might reach something')
@@ -595,8 +619,8 @@ def _this_project():
     if env and os.path.isdir(env):
         return env
     try:
-        p = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True,
-                           timeout=10, stdin=subprocess.DEVNULL)
+        p = subprocess.run(_git('rev-parse', '--show-toplevel'), capture_output=True, text=True,
+                           timeout=10, stdin=subprocess.DEVNULL, env=_git_env())
         if p.returncode == 0 and p.stdout.strip():
             return p.stdout.strip()
     except (OSError, subprocess.SubprocessError):

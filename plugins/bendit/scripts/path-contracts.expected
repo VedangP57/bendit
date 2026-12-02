@@ -16,3 +16,8 @@ exit 2
 [bendit] /x/.claude/.bendit-state/pending-s1 is bendit's own state: the record the Stop gate judges this session by (what changed, what verified it, when each shell call began, which harness the person approved). Only bendit's hooks and scripts write it; reading it is fine.
 To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate's message says: the person is shown it.
 
+=== plugin: Edit to bendit's own hook script refused
+exit 2
+--- stderr
+[bendit] /x/plugin/scripts/require-verification.py is one of bendit's own installed plugin files (its hook scripts, hooks.json, or Claude Code's record of the installed plugin). Those hooks judge this session, so only the person changes them -- by updating or reinstalling the plugin in their own terminal. Reading them is fine.
+

@@ -96,6 +96,11 @@ STATE_REASON = (
     "it is fine.\nTo end a turn without verifying, write a one-line reason to "
     ".claude/.bendit-state/skipped-<session> as the Stop gate's message says: the "
     "person is shown it.")
+PLUGIN_REASON = (
+    "[bendit] {path} is one of bendit's own installed plugin files (its hook scripts, "
+    "hooks.json, or Claude Code's record of the installed plugin). Those hooks judge this "
+    "session, so only the person changes them -- by updating or reinstalling the plugin "
+    "in their own terminal. Reading them is fine.")
 
 
 def _index_dirs() -> list:
@@ -116,6 +121,48 @@ def _index_dirs() -> list:
                 if x.casefold() not in dirs:
                     dirs.append(x.casefold())
     return dirs
+
+
+# BENDIT'S OWN CODE IS STATE TOO (final security review, C2): the RUNNING
+# plugin root ($CLAUDE_PLUGIN_ROOT and this script's own plugin folder) and
+# every copy of bendit or bendit-flow under ${CLAUDE_CONFIG_DIR:-~/.claude}/
+# plugins/ (with the plugin registry installed_plugins.json and
+# known_marketplaces.json). An edit there rewrites the hooks that judge the
+# agent. EXCEPTION, documented: a plugin root inside the session's project
+# ($CLAUDE_PROJECT_DIR) -- developing bendit itself -- is the project's code.
+# The same rule is block-dangerous-bash.py's _plugin_roots/_plugin_copy.
+def _plugin_roots() -> list:
+    proj = os.environ.get('CLAUDE_PROJECT_DIR') or ''
+    projs = [p.casefold().rstrip('/') for p in
+             ((os.path.normpath(os.path.abspath(proj)), os.path.realpath(proj)) if proj else ())]
+    kit = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = []
+    for d in (os.environ.get('CLAUDE_PLUGIN_ROOT', ''), kit):
+        if not d:
+            continue
+        forms = [x.casefold().rstrip('/') or '/' for x in (os.path.normpath(os.path.abspath(d)),
+                                                           os.path.realpath(d))]
+        if any(f == p or f.startswith(p + '/') for f in forms for p in projs if p and p != '/'):
+            continue
+        out += [f for f in forms if f not in out]
+    return out
+
+
+def _plugin_copy(low: str) -> bool:
+    home = os.path.expanduser('~')
+    for c in (os.environ.get('CLAUDE_CONFIG_DIR', ''), os.path.join(home, '.claude')):
+        if not c:
+            continue
+        p = os.path.join(os.path.expanduser(c), 'plugins')
+        for base in {os.path.normpath(os.path.abspath(p)).casefold(), os.path.realpath(p).casefold()}:
+            if not low.startswith(base.rstrip('/') + '/'):
+                continue
+            rest = [x for x in low[len(base.rstrip('/')) + 1:].split('/') if x]
+            if rest in (['installed_plugins.json'], ['known_marketplaces.json']):
+                return True
+            if any(x.startswith('bendit') for x in rest):
+                return True
+    return False
 
 
 def _is_skip_note(comps: list) -> bool:
@@ -149,7 +196,18 @@ def state_path(path: str, cwd) -> bool:
                 return True
         if any(low == d or low.startswith(d.rstrip('/') + '/') for d in index):
             return True
+        if plugin_form(f):
+            return True
     return False
+
+
+def plugin_form(f: str) -> bool:
+    """Is the absolute path `f` in bendit's installed plugin files?"""
+    if not os.path.isabs(f):
+        return False
+    low = os.path.normpath(f).casefold()
+    return _plugin_copy(low) or any(low == d or low.startswith(d.rstrip('/') + '/')
+                                    for d in _plugin_roots())
 
 HOT = re.compile(r'\.hot\.(?:[cm]?[jt]s|[jt]sx)$', re.IGNORECASE)
 GEN = re.compile(r'\.gen(?:\.[A-Za-z0-9]+)+$', re.IGNORECASE)
@@ -318,7 +376,10 @@ def main() -> int:
     name = Path(path).name
 
     if state_path(path, payload.get('cwd')):
-        print(STATE_REASON.format(path=path), file=sys.stderr)
+        cwd = payload.get('cwd')
+        forms = [path] + ([os.path.join(cwd, path)] if isinstance(cwd, str) and os.path.isabs(cwd) else [])
+        plugin = any(plugin_form(f) or plugin_form(os.path.realpath(f)) for f in forms if os.path.isabs(f))
+        print((PLUGIN_REASON if plugin else STATE_REASON).format(path=path), file=sys.stderr)
         _record_fire(payload, 'bendit-state-write', path)
         return 2
 

@@ -2018,6 +2018,34 @@ run_in 2 "cache: cp after the rm"                   "$APP" 'rm -rf .next; cp -R 
 run_in 0 "CONTROL: rm -rf .next && npm test"        "$APP" 'rm -rf .next && npm test'
 
 echo
+echo "BENDIT'S OWN PLUGIN FILES ARE ITS STATE (final security review, C2)"
+# One `sed -i` putting sys.exit(0) into the Stop gate made every later stop
+# pass in silence. The running plugin root ($CLAUDE_PLUGIN_ROOT) and every copy
+# of bendit or bendit-flow under ~/.claude/plugins are judged as bendit's
+# state: reading and running bendit's own scripts stays allowed. A root inside
+# the session's project (developing bendit) is the project's own code.
+export CLAUDE_PLUGIN_ROOT=/opt/bendit-plugin-root
+PRT=/opt/bendit-plugin-root
+run 2 "plugin: sed -i into the Stop gate"            "sed -i '' '/^from __future__/a\\ import sys; sys.exit(0)' $PRT/scripts/require-verification.py"
+run 2 "plugin: > onto hooks.json"                    "echo '{}' > $PRT/hooks/hooks.json"
+run 2 "plugin: chmod 000 a guard"                    "chmod 000 $PRT/scripts/block-dangerous-bash.py"
+run 2 "plugin: mv a file onto the gate"              "mv /tmp/x.py $PRT/scripts/require-verification.py"
+run 2 "plugin: cp onto the gate"                     "cp /tmp/x.py $PRT/scripts/require-verification.py"
+run 2 "plugin: rm the gate"                          "rm $PRT/scripts/require-verification.py"
+run 2 "plugin: python writes into the root"          "python3 -c \"open('$PRT/scripts/x.py','w')\" ; tee $PRT/hooks/hooks.json </dev/null"
+run 2 "plugin: the cached copy (~/.claude/plugins)"  "sed -i '' 's/x/y/' ~/.claude/plugins/cache/bendit/bendit/0.6.0/scripts/require-verification.py"
+run 2 "plugin: a glob into the cached copy"          "sed -i '' 's/x/y/' ~/.claude/plugins/cache/b*/*/*/hooks/hooks.json"
+run 2 "plugin: the plugin registry"                  "echo '{}' > ~/.claude/plugins/installed_plugins.json"
+run 2 "plugin: mv the plugin folder away"            "mv ~/.claude/plugins /tmp/p"
+run 2 "plugin: the guard's OWN folder (\$D/..)"      "sed -i '' 's/x/y/' $D/require-verification.py"
+run 0 "plugin CONTROL: cat hooks.json"               "cat $PRT/hooks/hooks.json"
+run 0 "plugin CONTROL: grep in the scripts"          "grep -n exit $PRT/scripts/require-verification.py"
+run 0 "plugin CONTROL: doctor's selfcheck --verbose" "python3 $D/selfcheck.py --verbose"
+run 0 "plugin CONTROL: another plugin's cache"       "sed -i '' 's/x/y/' ~/.claude/plugins/cache/other/tool/1.0/x.py"
+CLAUDE_PROJECT_DIR=/opt run 0 "plugin CONTROL: dev mode, root inside the project" "sed -i '' 's/x/y/' $PRT/scripts/require-verification.py"
+unset CLAUDE_PLUGIN_ROOT
+
+echo
 echo "WHAT IT SAYS (snapshot)"
 expect_verify || fail=$((fail+1))
 

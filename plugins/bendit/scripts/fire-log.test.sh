@@ -263,12 +263,14 @@ chk "a new fires.jsonl is created owner-only (0600)" \
 echo; echo "fire_log.py ITSELF IS BROKEN: STILL EXIT 2, STDERR BYTE-IDENTICAL"
 # A copy of the plugin's scripts with fire_log.py replaced. The guards import it
 # inside a net, after the decision, with stdout and stderr held.
+# The copy sits in a plugin folder of its own ($T/kits/<name>/scripts): a plugin
+# root is bendit's state (C2), so it must not be a folder above the test project.
 copy_with() {  # copy_with <dir> <fire_log body>
   mkdir -p "$1" && cp "$SD"/*.py "$1/" && printf '%s' "$2" >"$1/fire_log.py"
 }
-copy_with "$T/syntax" $'def record(:\n'
-copy_with "$T/noisy"  $'import sys\nsys.stderr.write("noise on stderr\\n")\nprint("noise on stdout")\ndef record(*a):\n    print("more noise"); raise SystemExit(0)\ndef project_root(*a):\n    return "/"\n'
-copy_with "$T/exits"  $'raise SystemExit(0)\n'
+copy_with "$T/kits/syntax/scripts" $'def record(:\n'
+copy_with "$T/kits/noisy/scripts"  $'import sys\nsys.stderr.write("noise on stderr\\n")\nprint("noise on stdout")\ndef record(*a):\n    print("more noise"); raise SystemExit(0)\ndef project_root(*a):\n    return "/"\n'
+copy_with "$T/kits/exits/scripts"  $'raise SystemExit(0)\n'
 python3 "$SD/features.py" set "$P" ls-guard on "ls is a formatter" >/dev/null || bad "features.py set"
 python3 "$SD/features.py" set "$NG" ls-guard on "ls is a formatter" >/dev/null || bad "features.py set"
 # Each guard's refusal, payload built for a project; baseline in $NG (no git
@@ -285,7 +287,7 @@ for g in block-dangerous-bash block-zsh-wordsplit block-ls-parsing path-contract
   GUARD_ENV="SHELL=/bin/zsh" guard "$SD/$g.py" "$(refusal $g "$NG")" "$T/base-$g" >/dev/null
   for v in syntax noisy exits; do
     : >"$LOG"
-    code="$(GUARD_ENV="SHELL=/bin/zsh" guard "$T/$v/$g.py" "$(refusal $g "$P")" "$T/v")"
+    code="$(GUARD_ENV="SHELL=/bin/zsh" guard "$T/kits/$v/scripts/$g.py" "$(refusal $g "$P")" "$T/v")"
     if [ "$code" = 2 ] && [ -s "$T/v.err" ] && cmp -s "$T/v.err" "$T/base-$g.err" && [ ! -s "$T/v.out" ] && [ "$(lines "$LOG")" = 0 ]
     then ok "$g, fire_log.py that $v: exit 2, same stderr, empty stdout, no log"
     else bad "$g, fire_log.py that $v" "exit $code; stderr: $(head -c 200 "$T/v.err")"; fi
@@ -302,7 +304,7 @@ PCLOG="$PC/.claude/.bendit-state/fires.jsonl"
 guard "$SD/block-primary-checkout.py" "$(write_payload "$PC/app.py" 'x = 1' "$PC")" "$T/base-pcg" >/dev/null
 for v in syntax noisy exits; do
   rm -f "$PCLOG"
-  code="$(guard "$T/$v/block-primary-checkout.py" "$(write_payload "$PC/app.py" 'x = 1' "$PC")" "$T/v")"
+  code="$(guard "$T/kits/$v/scripts/block-primary-checkout.py" "$(write_payload "$PC/app.py" 'x = 1' "$PC")" "$T/v")"
   if [ "$code" = 2 ] && [ -s "$T/v.err" ] && cmp -s "$T/v.err" "$T/base-pcg.err" && [ ! -s "$T/v.out" ] && [ "$(lines "$PCLOG")" = 0 ]
   then ok "block-primary-checkout, fire_log.py that $v: exit 2, same stderr, empty stdout, no log"
   else bad "block-primary-checkout, fire_log.py that $v" "exit $code; stderr: $(head -c 200 "$T/v.err")"; fi
@@ -386,12 +388,12 @@ done
 echo; echo "A SLOW LOG GIVES UP AT 1.5 s: THE REFUSAL STANDS, WELL INSIDE THE 10 s HOOK TIMEOUT"
 # fire_log.py as shipped, with preview_of made slow: one variant sleeps, one
 # spins in Python. record()'s alarm must cut both off.
-copy_with "$T/sleeps" "$(cat "$SD/fire_log.py")"$'\nimport time\ndef preview_of(_t):\n    time.sleep(30)\n'
-copy_with "$T/spins"  "$(cat "$SD/fire_log.py")"$'\ndef preview_of(_t):\n    while True:\n        pass\n'
+copy_with "$T/kits/sleeps/scripts" "$(cat "$SD/fire_log.py")"$'\nimport time\ndef preview_of(_t):\n    time.sleep(30)\n'
+copy_with "$T/kits/spins/scripts"  "$(cat "$SD/fire_log.py")"$'\ndef preview_of(_t):\n    while True:\n        pass\n'
 for v in sleeps spins; do
   : >"$LOG"
   t0=$(python3 -c 'import time;print(time.time())')
-  code="$(guard "$T/$v/block-dangerous-bash.py" "$(bash_payload "$RM" "$P")" "$T/v")"
+  code="$(guard "$T/kits/$v/scripts/block-dangerous-bash.py" "$(bash_payload "$RM" "$P")" "$T/v")"
   el=$(python3 -c 'import sys,time;print("%.1f" % (time.time() - float(sys.argv[1])))' "$t0")
   if [ "$code" = 2 ] && cmp -s "$T/v.err" "$T/base-block-dangerous-bash.err" && [ ! -s "$T/v.out" ] \
      && python3 -c 'import sys; sys.exit(not float(sys.argv[1]) < 4)' "$el"

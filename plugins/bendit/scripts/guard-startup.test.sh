@@ -163,6 +163,59 @@ sys.exit(pc.run())' "$SD/path-contracts.py" "$exc" >/dev/null 2>"$T/pc.err"
   has "  and says the guard failed" "the path-contracts guard itself failed" "$(cat "$T/pc.err")"
 done
 
+echo; echo "hooks.json: A GUARD OR THE STOP GATE THAT CANNOT FINISH REFUSES (final security review, C2)"
+# Python's own crash net cannot catch a script that does not parse, a SIGKILL,
+# os._exit(0) or a missing interpreter: Claude Code reads any exit but 2 as a
+# NON-blocking error, so the call ran unguarded and a Stop gate broken by one
+# sed let the turn end. hooks.json now wraps each guard and the Stop gate: an
+# exit that is neither 0 nor 2 refuses (2). The command is run exactly as
+# hooks.json has it, through sh -c, against a plugin COPY.
+hookcmd() {  # hookcmd <event> <needle>: the hooks.json command that names needle
+  "$PY" -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+for g in d["hooks"][sys.argv[2]]:
+    for h in g["hooks"]:
+        if sys.argv[3] in h["command"]:
+            print(h["command"]); sys.exit(0)
+sys.exit(1)' "$KIT/hooks/hooks.json" "$1" "$2"; }
+W="$T/wrap"; rm -rf "$W"; mkdir -p "$W"; cp -R "$KIT/hooks" "$KIT/scripts" "$W/"; rm -rf "$W/scripts/__pycache__"
+for g in block-dangerous-bash block-zsh-wordsplit block-ls-parsing path-contracts block-primary-checkout block-flow-home; do
+  cmd=$(hookcmd PreToolUse "/scripts/$g.py\"") || { bad "$g: hooks.json names it"; continue; }
+  cp "$KIT/scripts/$g.py" "$W/scripts/$g.py"
+  CLAUDE_PLUGIN_ROOT="$W" sh -c "$cmd" <<<"$(pl 'echo hi')" >/dev/null 2>"$T/w.err"
+  chk "$g CONTROL: intact, an ordinary call -> exit 0" "$?" 0
+  printf 'def broken(:\n' > "$W/scripts/$g.py"
+  CLAUDE_PLUGIN_ROOT="$W" sh -c "$cmd" <<<"$(pl 'echo hi')" >/dev/null 2>"$T/w.err"
+  chk "$g does not parse -> the wrapper refuses (exit 2)" "$?" 2
+  has "  ...and names the guard" "$g.py could not finish" "$(cat "$T/w.err")"
+  printf 'import os\nos._exit(0)\n' > "$W/scripts/$g.py"
+  CLAUDE_PLUGIN_ROOT="$W" sh -c "$cmd" <<<"$(pl 'echo hi')" >/dev/null 2>&1
+  chk "$g CONTROL: os._exit(0) is still exit 0 (a wrapper cannot see inside)" "$?" 0
+  printf 'import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n' > "$W/scripts/$g.py"
+  CLAUDE_PLUGIN_ROOT="$W" sh -c "$cmd" <<<"$(pl 'echo hi')" >/dev/null 2>&1
+  chk "$g killed (SIGKILL) -> refused (exit 2)" "$?" 2
+  cp "$KIT/scripts/$g.py" "$W/scripts/$g.py"
+done
+# selfcheck must not read the wrapper's refusal as the guard working.
+printf 'import os\nos._exit(1)\n' > "$W/scripts/block-dangerous-bash.py"
+out="$(PYTHONDONTWRITEBYTECODE=1 "$PY" "$W/scripts/selfcheck.py" 2>&1)"
+row="$(printf '%s\n' "$out" | grep -E "^block-dangerous-bash\.py +\|" || true)"
+has "selfcheck: a guard that exits 1 silently (the wrapper refuses everything) is OFF, not ok" "| OFF" "$row"
+cp "$KIT/scripts/block-dangerous-bash.py" "$W/scripts/block-dangerous-bash.py"
+stopcmd=$(hookcmd Stop "require-verification.py") || bad "Stop: hooks.json names the gate"
+stoppl() { printf '{"session_id":"wrap1","cwd":"%s","stop_hook_active":%s}' "$T/outside" "$1"; }
+BENDIT_VERIFY_INDEX="$T/idx" CLAUDE_PLUGIN_ROOT="$W" sh -c "$stopcmd" <<<"$(stoppl false)" >/dev/null 2>&1
+chk "Stop CONTROL: the intact gate, nothing to judge -> exit 0" "$?" 0
+printf 'def broken(:\n' > "$W/scripts/require-verification.py"
+BENDIT_VERIFY_INDEX="$T/idx" CLAUDE_PLUGIN_ROOT="$W" sh -c "$stopcmd" <<<"$(stoppl false)" >"$T/w.out" 2>"$T/w.err"
+chk "Stop gate does not parse -> the first stop is refused (exit 2)" "$?" 2
+has "  ...said as UNKNOWN" "could not run (exit 1)" "$(cat "$T/w.err")"
+BENDIT_VERIFY_INDEX="$T/idx" CLAUDE_PLUGIN_ROOT="$W" sh -c "$stopcmd" <<<"$(stoppl true)" >"$T/w.out" 2>"$T/w.err"
+chk "Stop gate does not parse, a REPEAT stop -> let through (no trap) ..." "$?" 0
+has "  ...and the PERSON is told (systemMessage)" '"systemMessage": "[bendit] the Stop gate could not run (exit 1)' "$(cat "$T/w.out")"
+"$PY" -c 'import json,sys; json.loads(open(sys.argv[1]).read())' "$T/w.out" 2>/dev/null
+chk "  ...as valid JSON" "$?" 0
+
 echo
 echo "guard-startup: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

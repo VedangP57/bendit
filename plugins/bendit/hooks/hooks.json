@@ -6,17 +6,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-dangerous-bash.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-dangerous-bash.py\"; c=$?; [ \"$c\" -eq 0 ] || [ \"$c\" -eq 2 ] || { echo \"[bendit] block-dangerous-bash.py could not finish (exit $c), so this call is refused (fail closed). Run /bendit:doctor.\" >&2; c=2; }; exit \"$c\"",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-zsh-wordsplit.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-zsh-wordsplit.py\"; c=$?; [ \"$c\" -eq 0 ] || [ \"$c\" -eq 2 ] || { echo \"[bendit] block-zsh-wordsplit.py could not finish (exit $c), so this call is refused (fail closed). Run /bendit:doctor.\" >&2; c=2; }; exit \"$c\"",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-ls-parsing.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-ls-parsing.py\"; c=$?; [ \"$c\" -eq 0 ] || [ \"$c\" -eq 2 ] || { echo \"[bendit] block-ls-parsing.py could not finish (exit $c), so this call is refused (fail closed). Run /bendit:doctor.\" >&2; c=2; }; exit \"$c\"",
             "timeout": 10
           },
           {
@@ -31,7 +31,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/path-contracts.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/path-contracts.py\"; c=$?; [ \"$c\" -eq 0 ] || [ \"$c\" -eq 2 ] || { echo \"[bendit] path-contracts.py could not finish (exit $c), so this call is refused (fail closed). Run /bendit:doctor.\" >&2; c=2; }; exit \"$c\"",
             "timeout": 10
           },
           {
@@ -46,12 +46,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-primary-checkout.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-primary-checkout.py\"; c=$?; [ \"$c\" -eq 0 ] || [ \"$c\" -eq 2 ] || { echo \"[bendit] block-primary-checkout.py could not finish (exit $c), so this call is refused (fail closed). Run /bendit:doctor.\" >&2; c=2; }; exit \"$c\"",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-flow-home.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-flow-home.py\"; c=$?; [ \"$c\" -eq 0 ] || [ \"$c\" -eq 2 ] || { echo \"[bendit] block-flow-home.py could not finish (exit $c), so this call is refused (fail closed). Run /bendit:doctor.\" >&2; c=2; }; exit \"$c\"",
             "timeout": 10
           }
         ]
@@ -61,7 +61,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/path-contracts.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/path-contracts.py\"; c=$?; [ \"$c\" -eq 0 ] || [ \"$c\" -eq 2 ] || { echo \"[bendit] path-contracts.py could not finish (exit $c), so this call is refused (fail closed). Run /bendit:doctor.\" >&2; c=2; }; exit \"$c\"",
             "timeout": 10
           }
         ]
@@ -71,7 +71,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-flow-home.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-flow-home.py\"; c=$?; [ \"$c\" -eq 0 ] || [ \"$c\" -eq 2 ] || { echo \"[bendit] block-flow-home.py could not finish (exit $c), so this call is refused (fail closed). Run /bendit:doctor.\" >&2; c=2; }; exit \"$c\"",
             "timeout": 10
           }
         ]
@@ -126,7 +126,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/require-verification.py\"",
+            "command": "i=$(cat); printf '%s' \"$i\" | python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/require-verification.py\"; c=$?; [ \"$c\" -eq 0 ] || [ \"$c\" -eq 2 ] && exit \"$c\"; if printf '%s' \"$i\" | grep -q '\"stop_hook_active\"[[:space:]]*:[[:space:]]*true'; then echo \"{\\\"systemMessage\\\": \\\"[bendit] the Stop gate could not run (exit $c), so whether this turn's code was verified is UNKNOWN. Run /bendit:doctor.\\\"}\"; exit 0; fi; echo \"[bendit] the Stop gate could not run (exit $c), so whether this turn's code was verified is UNKNOWN; this stop is refused once (fail closed). Verify the change, and tell the person to run /bendit:doctor.\" >&2; exit 2",
             "timeout": 360
           }
         ]

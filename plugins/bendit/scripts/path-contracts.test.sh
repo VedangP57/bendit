@@ -177,6 +177,33 @@ print(any("NotebookEdit" in e["matcher"].split("|") and any("path-contracts.py" 
 expect_capture "hot: allocation refused" python3 "$H" <<< "$(w /x/particles.hot.ts 'const v = new Vec3()')"
 expect_capture "gen: refused outright"   python3 "$H" <<< "$(w /x/types.gen.ts 'export type A = 1')"
 expect_capture "state: Write to bendit's own state refused" python3 "$H" <<< "$(e Write /x/.claude/.bendit-state/pending-s1)"
+
+# BENDIT'S OWN PLUGIN FILES (final security review, C2): one sed into the Stop
+# gate made every later stop pass in silence. The running plugin root
+# ($CLAUDE_PLUGIN_ROOT, and this script's own plugin folder) and every copy of
+# bendit or bendit-flow under ~/.claude/plugins (or $CLAUDE_CONFIG_DIR/plugins),
+# with the plugin registry, are bendit's state. A plugin root inside the
+# session's project (developing bendit itself) is the project's own code.
+PR="$ST/plugin-root"; mkdir -p "$PR/scripts" "$PR/hooks"
+PC="$ST/home/.claude/plugins"; mkdir -p "$PC/cache/bendit/bendit/0.6.0/scripts" "$PC/cache/other/tool/1.0"
+px() { env HOME="$ST/home" BENDIT_VERIFY_INDEX="$ST/idx" BENDIT_CONFIG_DIR="$ST/cfg" XDG_CACHE_HOME= \
+         XDG_CONFIG_HOME= CLAUDE_PLUGIN_ROOT="$PR" "$@" python3 "$H" >/dev/null 2>&1; echo $?; }
+chk "plugin: Edit the Stop gate in \$CLAUDE_PLUGIN_ROOT is refused" "$(e Edit "$PR/scripts/require-verification.py" | px)" "2"
+chk "plugin: Write its hooks.json is refused"                       "$(e Write "$PR/hooks/hooks.json" | px)" "2"
+chk "plugin: NotebookEdit under it is refused"                      "$(e NotebookEdit "$PR/x.ipynb" | px)" "2"
+chk "plugin: this script's OWN plugin folder is refused too"        "$(e Edit "$SD/require-verification.py" | px)" "2"
+chk "plugin: a copy under ~/.claude/plugins/cache/bendit is refused" "$(e Write "$PC/cache/bendit/bendit/0.6.0/scripts/x.py" | px)" "2"
+chk "plugin: a bendit-flow copy there is refused"                   "$(e Write "$PC/marketplaces/bendit/plugins/bendit-flow/x.ts" | px)" "2"
+chk "plugin: the registry installed_plugins.json is refused"        "$(e Write "$PC/installed_plugins.json" | px)" "2"
+chk "plugin: under \$CLAUDE_CONFIG_DIR/plugins is refused"          "$(e Write "$ST/cfgdir/plugins/cache/bendit/b/1/hooks/hooks.json" | px CLAUDE_CONFIG_DIR="$ST/cfgdir")" "2"
+chk "plugin: a relative path from a cwd inside the root"            "$(e Edit scripts/require-verification.py "$PR" | px)" "2"
+chk "plugin CONTROL: another plugin's cache is not bendit's"        "$(e Write "$PC/cache/other/tool/1.0/x.py" | px)" "0"
+chk "plugin CONTROL: a project file is allowed"                     "$(e Write "$ST/repo/src/app.py" | px)" "0"
+chk "plugin CONTROL: dev mode -- the root INSIDE the project is the project's code" \
+    "$(e Edit "$PR/scripts/require-verification.py" | px CLAUDE_PROJECT_DIR="$ST")" "0"
+chk "plugin CONTROL: dev mode does not open the installed copies"   "$(e Write "$PC/cache/bendit/bendit/0.6.0/scripts/x.py" | px CLAUDE_PROJECT_DIR="$ST")" "2"
+expect_capture "plugin: Edit to bendit's own hook script refused" env HOME="$ST/home" CLAUDE_PLUGIN_ROOT=/x/plugin \
+    python3 "$H" <<< "$(e Edit /x/plugin/scripts/require-verification.py)"
 rm -rf "$ST"
 echo
 echo "WHAT IT SAYS (snapshot)"

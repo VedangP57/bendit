@@ -34,7 +34,9 @@ PREFIXES = ('[bendit]', 'BLOCKED by bendit')
 # `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/x.py" --flag` -> ('x.py', ('--flag',)).
 # A trailing `|| <fallback>` (the SessionStart entry has one, so it can still
 # speak when python3 cannot start) is not part of what runs the script.
-_CMD = re.compile(r'/scripts/([\w.-]+)"?((?:\s+--?[\w-]+)*)\s*(?:\|\|.*)?$', re.S)
+# A guard's or the Stop gate's command is wrapped (`...; c=$?; ... exit "$c"`,
+# hooks.json): the tail after `;` or `||` is the wrapper, not the script's args.
+_CMD = re.compile(r'/scripts/([\w.-]+)"?((?:\s+--?[\w-]+)*)\s*(?:(?:\|\||;).*)?$', re.S)
 
 
 def hook_key(command):

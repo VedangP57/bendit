@@ -21,6 +21,7 @@ Bugs earlier versions of guards like this one had, each now pinned by a test:
 """
 import bisect
 import fnmatch
+import functools
 import glob
 import itertools
 import io
@@ -1680,10 +1681,13 @@ class _Git:
         left = self.deadline - time.monotonic()
         if left <= 0:
             raise _GitCannotTell('git took too long to answer')
-        env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_OPTIONAL_LOCKS='0',
-                   GIT_PAGER='cat', LC_ALL='C')
+        # HARDENED (safe_git): no fsmonitor or diff program the repo names
+        # runs; the system config stays visible (the push reads it).
+        import safe_git
+        env = safe_git.env(keep_system=True, keep_config_env=True)
+        env['LC_ALL'] = 'C'
         try:
-            r = subprocess.run(['git'] + self.opts + args, cwd=self.cwd, env=env,
+            r = subprocess.run(safe_git.argv(*self.opts, *args, read_hooks_path=True), cwd=self.cwd, env=env,
                                input=stdin.encode(), stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, timeout=left)
         except subprocess.TimeoutExpired:
@@ -1835,7 +1839,7 @@ def _lost_rows(g, new, old):
         rows = [ln.split('\t', 3) for ln in log.splitlines() if ln.count('\t') >= 3]
         if code != 0 or len(rows) != len(lost):
             raise _GitCannotTell(f'git log could not read the {len(lost)} commits the push would discard')
-    code, log = g.run(['log', '--merges', '--cc', '--no-color', '--no-ext-diff',
+    code, log = g.run(['log', '--merges', '--cc', '--no-color', '--no-ext-diff', '--no-textconv',
                        '--format=%x01%h%x09%ae%x09%an%x09%s', f'{new}..{old}'])
     if code != 0:
         raise _GitCannotTell(f'git log --merges exited {code}')
@@ -2493,7 +2497,8 @@ STATE_WRITE_REASON = ('[bendit] .claude/.bendit-state/ and bendit\'s per-user st
                       'and scripts write them. Reading them with cat, head, tail, ls, grep or jq '
                       'is fine. To end a turn without verifying, write a one-line reason to '
                       '.claude/.bendit-state/skipped-<session> as the Stop gate says: the '
-                      'person is shown it')
+                      'person is shown it. bendit\'s installed plugin files (its hook scripts '
+                      'and hooks.json) are guarded the same way')
 _STATE_DIR = '.bendit-state'
 _INDEX_DIR = 'verify-sessions'
 _STATE_TEXT = re.compile(r'\.bendit-state|verify-sessions|trusted-harnesses\.json|'
@@ -2540,6 +2545,71 @@ def _state_roots():
                 if x not in out:
                     out.append(x)
     return out
+
+
+# BENDIT'S OWN CODE IS STATE TOO (final security review, C2). One `sed -i`
+# putting `sys.exit(0)` into the Stop gate made every later stop pass in
+# silence; a broken hooks.json switches every guard off. So the RUNNING plugin
+# root -- $CLAUDE_PLUGIN_ROOT and this script's own plugin folder -- and every
+# copy of bendit (or bendit-flow) under Claude Code's plugin folder
+# (${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/**/bendit*, with the plugin
+# registry installed_plugins.json and known_marketplaces.json) are judged as
+# bendit's state: reading them and running bendit's own scripts stays fine;
+# writing, moving or deleting them is refused. EXCEPTION, documented: a plugin
+# root inside the session's project ($CLAUDE_PROJECT_DIR) -- developing bendit
+# itself with --plugin-dir -- is the project's own code, not guarded.
+@functools.lru_cache(maxsize=None)   # the environment does not change in one run
+def _plugin_roots():
+    """The running plugin root(s), casefolded, minus one inside the project."""
+    proj = os.environ.get('CLAUDE_PROJECT_DIR') or ''
+    projs = [p.casefold().rstrip('/') for p in
+             ((os.path.normpath(os.path.abspath(proj)), os.path.realpath(proj)) if proj else ())]
+    kit = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = []
+    for d in (os.environ.get('CLAUDE_PLUGIN_ROOT', ''), kit):
+        if not d:
+            continue
+        forms = [x.casefold().rstrip('/') or '/' for x in (os.path.normpath(os.path.abspath(d)),
+                                                           os.path.realpath(d))]
+        if any(f == p or f.startswith(p + '/') for f in forms for p in projs if p and p != '/'):
+            continue
+        out += [f for f in forms if f not in out]
+    return out
+
+
+@functools.lru_cache(maxsize=None)   # the environment does not change in one run
+def _plugin_bases():
+    """Claude Code's plugin folder(s), casefolded."""
+    home = os.path.expanduser('~')
+    out = []
+    for c in (os.environ.get('CLAUDE_CONFIG_DIR', ''), os.path.join(home, '.claude')):
+        if c:
+            p = os.path.join(os.path.expanduser(c), 'plugins')
+            for x in (os.path.normpath(os.path.abspath(p)), os.path.realpath(p)):
+                x = x.casefold().rstrip('/')
+                if x not in out:
+                    out.append(x)
+    return out
+
+
+def _plugin_copy(low: str, ancestors: bool) -> bool:
+    """Is the casefolded absolute path `low` a copy of bendit (or bendit-flow)
+    under Claude Code's plugin folder, or its plugin registry?"""
+    for base in _plugin_bases():
+        if ancestors and base.startswith(low.rstrip('/') + '/'):
+            return True
+        if low == base:
+            return ancestors
+        if not low.startswith(base + '/'):
+            continue
+        rest = [x for x in low[len(base) + 1:].split('/') if x]
+        if rest in (['installed_plugins.json'], ['known_marketplaces.json']):
+            return True
+        for comp in rest:
+            if comp.startswith('bendit') or _comp_is(comp, 'bendit') or (
+                    _GLOB_CHARS.search(comp) and fnmatch.fnmatchcase('bendit-flow', comp)):
+                return True
+    return False
 
 
 def _code_trees():
@@ -2603,7 +2673,9 @@ def _state_form(form: str, ancestors: bool) -> bool:
                 return True
         if os.path.isabs(c):
             low = os.path.normpath(c).casefold().rstrip('/') or '/'
-            for d in roots:
+            if _plugin_copy(low, ancestors):
+                return True
+            for d in roots + _plugin_roots():
                 if low == d or low.startswith(d.rstrip('/') + '/'):
                     return True
                 if ancestors and d.startswith(low.rstrip('/') + '/'):

@@ -642,7 +642,9 @@ such as `z` or `j` run earlier in the command, can make a cache delete land in
 another folder.
 
 The test suite feeds it more than 360 commands and snapshots every message
-([`block-dangerous-bash.expected`](../plugins/bendit/scripts/block-dangerous-bash.expected)).
+([`block-dangerous-bash.expected`](../plugins/bendit/scripts/block-dangerous-bash.expected),
+and the force-with-lease cases in
+[`block-dangerous-bash-lease.expected`](../plugins/bendit/scripts/block-dangerous-bash-lease.expected)).
 An adversarial review of v0.2.0 tried 64 bypasses: 11 of the 64 were blocked
 before the fixes, 49 of the 64 after.
 

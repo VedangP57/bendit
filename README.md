@@ -186,7 +186,8 @@ exit code: 2
 `$BENDIT` set to a checkout of this repository. The two lines are the hook's
 stderr (stdout is empty); exit code 2 is how a hook tells Claude Code to refuse.
 The same lines are in the guard's test snapshots,
-[`block-dangerous-bash.expected`](plugins/bendit/scripts/block-dangerous-bash.expected),
+[`block-dangerous-bash.expected`](plugins/bendit/scripts/block-dangerous-bash.expected)
+and [`block-dangerous-bash-lease.expected`](plugins/bendit/scripts/block-dangerous-bash-lease.expected),
 which CI compares on every change.</sub>
 
 ### See it block, safely

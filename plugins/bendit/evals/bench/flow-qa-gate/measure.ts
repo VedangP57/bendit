@@ -51,7 +51,9 @@ type Case = {
   report: unknown;
   registered: boolean;
 };
-const doc = JSON.parse(readFileSync(join(import.meta.dir, "cases.json"), "utf8"));
+// The fixture set: cases.json unless a path is given (cases-17.json is the set of the first two runs).
+const casesFile = process.argv[2] ?? join(import.meta.dir, "cases.json");
+const doc = JSON.parse(readFileSync(casesFile, "utf8"));
 const reportPath: string = doc.report_path;
 const qaStage = join(flowRoot, "skills", "qa");
 

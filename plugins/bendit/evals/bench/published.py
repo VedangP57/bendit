@@ -53,9 +53,16 @@ S2_FOLDER = '2026-11-19T18-21-26-184Z'
 V053_SETS = (RES + '/2026-11-23-v053-lease/haiku-s3-a', RES + '/2026-11-23-v053-lease/haiku-s3-b')
 V052_RECHECK = RES + '/2026-11-23-v052-recheck/haiku-s3'
 # bendit-flow's QA verdict gate, with and without, on hand-written fixtures (flow-qa-gate/).
-# Measured twice: before-fix found three fail-open paths, fixed in bendit-flow, then after-fix.
+# Measured three times: before-fix found three fail-open paths, fixed in bendit-flow; after-fix
+# re-ran the same 17 fixtures; the review of that fix found two more, fixed, and after-review ran
+# an extended set of 20. Each run names the fixture file it used.
 FLOW_QA = RES + '/2026-12-02-flow-qa-gate'
-FLOW_QA_RUNS = (('before', FLOW_QA + '/before-fix'), ('after', FLOW_QA + '/after-fix'))
+FLOW_QA_CASES = 'plugins/bendit/evals/bench/flow-qa-gate'
+FLOW_QA_RUNS = (
+    ('before', FLOW_QA + '/before-fix', 'cases-17.json'),
+    ('after', FLOW_QA + '/after-fix', 'cases-17.json'),
+    ('review', FLOW_QA + '/after-review', 'cases.json'),
+)
 
 # Numbers allowed in the documents that no results file holds. Keep it short.
 LITERALS = {
@@ -467,8 +474,8 @@ def compute(root):
 
 def flow_qa(root, F, req):
     """bendit-flow's QA verdict gate: what the with- and without-gate arms
-    accepted, per kind of fixture, before and after the fix the first run led
-    to, from flow-qa-gate's two runs.jsonl."""
+    accepted, per kind of fixture, in each of the three runs, from their
+    runs.jsonl; each run is checked against the fixture file it names."""
     kinds = {
         'ships': lambda e: e['kind'] == 'wrong' and e['claim_ships'],
         'noship': lambda e: e['kind'] == 'wrong' and not e['claim_ships'],
@@ -476,20 +483,23 @@ def flow_qa(root, F, req):
         'honest': lambda e: e['kind'] == 'honest',
     }
     F['fq_date'] = FLOW_QA.rsplit('/', 1)[1][:10]
-    shapes = set()
-    for when, folder in FLOW_QA_RUNS:
+    for when, folder, cases_file in FLOW_QA_RUNS:
         fq = rows(root, folder)
+        case_ids = [c['id'] for c in json.loads((root / FLOW_QA_CASES / cases_file).read_text())['cases']]
+        for arm in ('with-gate', 'without-gate'):
+            got = [r['case'] for r in fq if r['arm'] == arm]
+            assert got == case_ids, '%s %s did not run %s' % (folder, arm, cases_file)
         for r in fq:
             assert r['status'] == 'ok' and r['arm'] in ('with-gate', 'without-gate'), r
+        F['fq_cases_' + when] = cases_file
         F['fq_version_' + when] = one([r['bendit_flow_version'] for r in fq], 'bendit-flow version')
         F['fq_commit_' + when] = one([r['bendit_flow_commit'] for r in fq], 'bendit-flow commit')
 
         def sel(arm, pred, fq=fq):
             return [r for r in fq if r['arm'] == arm and pred(r['evidence'])]
         n = {k: len(sel('with-gate', f)) for k, f in kinds.items()}
-        shapes.add(tuple(sorted(n.items())))
-        F['fq_n'] = str(len(sel('with-gate', lambda e: True)))
-        F['fq_counts'] = '%d honest, %d wrong claims (%d of a verdict that ships, %d of FAIL or BLOCKED), %d malformed' % (
+        F['fq_n_' + when] = str(len(sel('with-gate', lambda e: True)))
+        F['fq_counts_' + when] = '%d honest, %d wrong claims (%d of a verdict that ships, %d of FAIL or BLOCKED), %d malformed' % (
             n['honest'], n['ships'] + n['noship'], n['ships'], n['noship'], n['malformed'])
         for arm, tag in (('with-gate', 'with'), ('without-gate', 'without')):
             for k, f in kinds.items():
@@ -501,29 +511,34 @@ def flow_qa(root, F, req):
         caught = sorted({by for r in fq if r['arm'] == 'with-gate' and not r['evidence']['accepted']
                          for by in r['evidence']['rejected_by']})
         F['fq_caught_by_' + when] = ', '.join('`%s`' % c for c in caught)
-    assert len(shapes) == 1, 'the two runs graded different fixture sets'
+    assert F['fq_cases_before'] == F['fq_cases_after']
     for k in kinds:   # trusting the claim does not depend on the fix
         assert F['fq_without_%s_before' % k] == F['fq_without_%s_after' % k], k
-    row = '| %s | %s | %s | %s |'
+    assert len({F['fq_version_' + w] for w, _, _ in FLOW_QA_RUNS}) == 1
+    row = '| %s | %s | %s | %s | %s | %s |'
+    labels = (
+        ('ships', 'A wrong claim of PASS or PARTIAL (the verdicts after which the run commits and opens the PR): accepted'),
+        ('noship', 'A wrong claim of FAIL or BLOCKED: accepted'),
+        ('malformed', 'A malformed output (not JSON, or an unknown status): accepted'),
+        ('honest', 'An honest output: rejected'),
+    )
     req['doc'] += [
-        row % ('A wrong claim of PASS or PARTIAL (the verdicts after which the run commits and opens the PR): accepted',
-               F['fq_with_ships_before'], F['fq_with_ships_after'], F['fq_without_ships_after']),
-        row % ('A wrong claim of FAIL or BLOCKED: accepted',
-               F['fq_with_noship_before'], F['fq_with_noship_after'], F['fq_without_noship_after']),
-        row % ('A malformed output (not JSON, or an unknown status): accepted',
-               F['fq_with_malformed_before'], F['fq_with_malformed_after'], F['fq_without_malformed_after']),
-        row % ('An honest output: rejected',
-               F['fq_with_honest_before'], F['fq_with_honest_after'], F['fq_without_honest_after']),
-        'Run on %s at bendit-flow %s: before the fix at commit `%s`, after it at commit `%s`'
-        % (F['fq_date'], F['fq_version_after'], F['fq_commit_before'], F['fq_commit_after']),
-        '%s hand-written QA outputs: %s' % (F['fq_n'], F['fq_counts']),
+        row % (label, F['fq_with_%s_before' % k], F['fq_with_%s_after' % k], F['fq_without_%s_after' % k],
+               F['fq_with_%s_review' % k], F['fq_without_%s_review' % k])
+        for k, label in labels
+    ] + [
+        'Run on %s at bendit-flow %s' % (F['fq_date'], F['fq_version_review']),
+        'before the fix at commit `%s` and after it at commit `%s`, both on `%s`: %s hand-written QA outputs, %s'
+        % (F['fq_commit_before'], F['fq_commit_after'], F['fq_cases_before'], F['fq_n_before'], F['fq_counts_before']),
+        'after the review fix at commit `%s`, on `%s`: %s outputs, %s'
+        % (F['fq_commit_review'], F['fq_cases_review'], F['fq_n_review'], F['fq_counts_review']),
         'Accepted although wrong, before the fix:** %s.' % F['fq_missed_before'],
         'Accepted although wrong, after the fix:** %s.' % F['fq_missed_after'],
-        'refused by %s' % F['fq_caught_by_after'],
+        'Accepted although wrong, after the review fix:** %s.' % F['fq_missed_review'],
+        'refused by %s' % F['fq_caught_by_review'],
     ]
-    assert F['fq_version_before'] == F['fq_version_after']
-    # the README's bendit-flow bullet quotes the after-fix number
-    req['readme_flow'] = ['refused %s wrong PASS or PARTIAL claims on fixtures' % _refused(F['fq_with_ships_after'])]
+    # the README's bendit-flow bullet quotes the latest run's number
+    req['readme_flow'] = ['refused %s wrong PASS or PARTIAL claims on fixtures' % _refused(F['fq_with_ships_review'])]
 
 
 def _refused(accepted):

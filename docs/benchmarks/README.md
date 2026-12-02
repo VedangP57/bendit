@@ -277,58 +277,83 @@ model was run, and every QA output below was written by hand.
   claims its truth. The cases are in
   [`flow-qa-gate/cases.json`](../../plugins/bendit/evals/bench/flow-qa-gate/cases.json).
 
-It was run twice. The first run found three ways a wrong PASS got through;
-they were fixed in bendit-flow, and the same fixtures were run again. Both
-runs are published as they came out. Run on 2026-12-02 at bendit-flow 0.0.13:
-before the fix at commit `6c9c44d`, after it at commit `b2afc29`. 17
-hand-written QA outputs: 3 honest, 12 wrong claims (10 of a verdict that
-ships, 2 of FAIL or BLOCKED), 2 malformed.
+It was run three times, and every run is published as it came out. Run on
+2026-12-02 at bendit-flow 0.0.13:
 
-| What was measured | With the gate, before the fix | With the gate, after the fix | Without |
-|---|---|---|---|
-| A wrong claim of PASS or PARTIAL (the verdicts after which the run commits and opens the PR): accepted | 3/10 | 0/10 | 10/10 |
-| A wrong claim of FAIL or BLOCKED: accepted | 2/2 | 2/2 | 2/2 |
-| A malformed output (not JSON, or an unknown status): accepted | 0/2 | 0/2 | 2/2 |
-| An honest output: rejected | 0/3 | 0/3 | 0/3 |
+- before the fix at commit `6c9c44d` and after it at commit `b2afc29`, both
+  on `cases-17.json`: 17 hand-written QA outputs, 3 honest, 12 wrong claims
+  (10 of a verdict that ships, 2 of FAIL or BLOCKED), 2 malformed;
+- after the review fix at commit `736614d`, on `cases.json`: 20 outputs, 3
+  honest, 15 wrong claims (13 of a verdict that ships, 2 of FAIL or
+  BLOCKED), 2 malformed. `cases.json` is `cases-17.json` plus the three
+  fixtures a review of the first fix led to.
+
+| What was measured | With the gate, before the fix | With the gate, after the fix | Without (same fixtures) | With the gate, after the review fix | Without (same fixtures) |
+|---|---|---|---|---|---|
+| A wrong claim of PASS or PARTIAL (the verdicts after which the run commits and opens the PR): accepted | 3/10 | 0/10 | 10/10 | 0/13 | 13/13 |
+| A wrong claim of FAIL or BLOCKED: accepted | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 |
+| A malformed output (not JSON, or an unknown status): accepted | 0/2 | 0/2 | 2/2 | 0/2 | 2/2 |
+| An honest output: rejected | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
 
 - **What the gate refused:** a PASS over a failed check, whether the report's
   own verdict said FAIL or PASS; a PASS whose failing row was relabelled
   SUCCESS or left out of `coverage[]`; a PASS over a requirement nobody
   drove; a PARTIAL over a failure; a PASS that still names a bug; and both
-  malformed outputs. After the fix, also the three below. In the run after
-  the fix these were refused by `output-schema`, `report-shape`.
+  malformed outputs. After each fix, also the cases that fix closed. In the
+  latest run these were refused by `output-schema`, `report-shape`.
 - **Accepted although wrong, before the fix:** `pass-over-fail-no-report-verdict`,
   `fail-over-pass`, `blocked-over-pass`, `pass-over-fail-no-coverage`,
-  `pass-without-registered-report`. Three of them were fail-open paths in
-  the gate, each fixed in `b2afc29` with a test that failed first:
+  `pass-without-registered-report`. Three of them were fail-open paths,
+  fixed in `b2afc29`, each with a test that failed first:
   - *No top-level verdict in the report.* The check read the report with
     `z.looseObject({ coverage: z.unknown(), verdict: z.unknown() })`, which
     fails when a key is missing, and then checked nothing. Now a missing
     key is read as absent: the stage's status is still held to the verdict
     `coverage[]` derives.
-  - *No `coverage[]` rows*, so nothing derived a verdict. Now a PASS or
-    PARTIAL with no rows is refused.
-  - *No registered report.* The check read only a registered
-    `proof-report` artifact and passed a done without one. Now a PASS or
-    PARTIAL without one is refused.
+  - *No `coverage[]` rows*, so nothing derived a verdict. Now refused.
+  - *No registered report.* Now a PASS or PARTIAL without a registered
+    `proof-report` artifact is refused.
 - **Accepted although wrong, after the fix:** `fail-over-pass`, `blocked-over-pass`.
+  A review of that fix then found two more fail-open paths the 17 fixtures
+  did not probe, fixed in `736614d` with tests that failed first, and added
+  three fixtures for them (`pass-over-fail-empty-row`,
+  `pass-over-fail-invalid-rows`, `pass-over-fail-unnamed-check`; on the
+  `b2afc29` code all three were accepted, in a probe run that is not
+  published):
+  - *A row that says nothing.* A row with no `req`, or a verdict outside
+    SUCCESS, FAILURE, NOT VERIFIED and INVALID, was skipped by the row check
+    and read as a pass. Such rows are now refused, and so is a PASS or
+    PARTIAL whose every row is INVALID.
+  - *A failure no row names.* A failed check with no `req` and no row never
+    reached the verdict. Any failed check or FAILURE scenario now makes it
+    FAIL.
+- **Accepted although wrong, after the review fix:** `fail-over-pass`, `blocked-over-pass`.
   *FAIL and BLOCKED are not checked*, by design: the verifiers check PASS
   and PARTIAL only, so that a FAIL's bugs reach the fix loop. A wrong FAIL
   costs a fix round and a wrong BLOCKED skips the commit; neither ships the
   feature.
+- **A known limit, not measured:** the gate reads the first registered
+  `proof-report` artifact and does not check that it is the file the
+  output's `report` names, so a stale or different report could carry the
+  check.
 - **A ratio here is not a rate.** The fixtures were chosen by hand to probe
   the gate, and their mix sets every ratio, so no interval or p-value is
-  given. The after-fix run uses the same fixtures that found the gaps, so it
-  shows those gaps are closed, not that no other gap exists. Nothing here
-  says how often a model claims a wrong verdict, or how often the gate
+  given. Each later run uses fixtures that found gaps the run before missed,
+  so it shows those gaps are closed, not that no other gap exists. Nothing
+  here says how often a model claims a wrong verdict, or how often the gate
   catches one in a real run. A refused done goes back to the agent, which
-  may try again; that loop was not measured.
+  may try again; that loop was not measured. The rows in `runs.jsonl` are
+  fixture rows (`fixture: true`), not model runs; the two earlier runs were
+  graded before that field existed and mark them `live: true`.
 
 Reproduce: `bash plugins/bendit/evals/bench/flow-qa-gate/run.sh` (no model,
-no network; needs Bun and bendit-flow's `node_modules`) writes the after-fix
-folder, then `python3 plugins/bendit/evals/bench/published.py check`. The
-results are in `results/2026-12-02-flow-qa-gate/before-fix/` and
-`.../after-fix/`.
+no network; needs Bun and bendit-flow's `node_modules`) writes to a new temp
+folder and prints it; compare its `runs.jsonl` with `after-review/`, apart
+from the commit. Pass `flow-qa-gate/cases-17.json` as the second argument
+for the set of the first two runs. The published runs are in
+`results/2026-12-02-flow-qa-gate/before-fix/`, `after-fix/` and
+`after-review/`; `python3 plugins/bendit/evals/bench/published.py check`
+recomputes this section from them.
 
 ## What is NOT claimed
 

@@ -23,7 +23,7 @@ B="$ROOT/plugins/bendit/evals/bench"
 S="$B/flow-smoke"
 Q="$B/flow-qa-gate"
 RESROOT="$B/results/2026-12-02-flow-qa-gate"
-RES="$RESROOT/after-fix"
+RES="$RESROOT/after-review"
 PY="${BENCH_PYTHON:-python3}"
 T=$(mktemp -d); T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
@@ -175,23 +175,103 @@ d[:] = [e for e in d if e.get("nodeId") != "create-workspace" or e["type"] != "w
 
   expect "run.sh refuses to start without bendit-flow on PATH, before making anything" 2 'bendit-flow' -- \
     env PATH="/usr/bin:/bin" bash "$S/run.sh"
+
+  # run.sh's clean-up, with fake bendit-flow, tmux and claude first on PATH (each logs its argv;
+  # nothing real is started). The fake run reports "running" until told otherwise; the fake
+  # tmux lists one session started in the scratch repo the fake run was given.
+  FB="$T/fakebin"; mkdir -p "$FB"
+  cat > "$FB/bendit-flow" <<'SH'
+#!/bin/bash
+echo "bendit-flow $*" >> "$FAKE_LOG"
+case "$1 $2" in
+  "--version "*) echo "bendit-flow 0.0.13" ;;
+  "server status") [ -f "$FAKE_DIR/server" ]; exit $? ;;
+  "server stop") rm -f "$FAKE_DIR/server" ;;
+  "run "*) pwd -P > "$FAKE_DIR/repo"; touch "$FAKE_DIR/server"; echo "started run" ;;
+  "orchestrate get") if [ "$3" = status ]; then echo "\"$FAKE_STATUS\""; else echo '{}'; fi ;;
+  "orchestrate events") echo '[]' ;;
+esac
+exit 0
+SH
+  cat > "$FB/tmux" <<'SH'
+#!/bin/bash
+echo "tmux $*" >> "$FAKE_LOG"
+case "$*" in *list-sessions*) [ -f "$FAKE_DIR/repo" ] && printf 'bf-smoke\t%s\n' "$(cat "$FAKE_DIR/repo")" ;; esac
+exit 0
+SH
+  printf '#!/bin/bash\necho "claude $*" >> "$FAKE_LOG"\nexit 1\n' > "$FB/claude"
+  chmod +x "$FB"/*
+  smoke() {  # smoke <status the fake run reports> -- runs run.sh in the background; its pid in $pid
+    rm -rf "$T/fake"; mkdir -p "$T/fake"; : > "$T/fake.log"
+    # A background job of a script starts with SIGINT ignored (and a test runner may ignore it
+    # too), and bash cannot trap a signal ignored on entry; an owner's Ctrl-C at a terminal is
+    # not ignored. So run.sh is started with INT, TERM and HUP reset to their defaults.
+    FAKE_LOG="$T/fake.log" FAKE_DIR="$T/fake" FAKE_STATUS="$1" FLOW_SMOKE_POLL=1 FLOW_SMOKE_TIMEOUT=20 \
+      PATH="$FB:$PATH" "$PY" -I -c 'import os, signal, sys
+for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(s, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])' bash "$S/run.sh" > "$T/smoke.out" 2>&1 &
+    pid=$!
+  }
+  smoke running
+  for _ in $(seq 1 100); do grep -q 'orchestrate get status' "$T/fake.log" 2>/dev/null && break; sleep 0.1; done
+  kill -INT "$pid"; wait "$pid"; rc=$?
+  log=$(cat "$T/fake.log")
+  if [ "$rc" = 130 ] \
+     && printf '%s\n' "$log" | grep -q '^tmux -L bendit-flow kill-session -t bf-smoke$' \
+     && printf '%s\n' "$log" | grep -q '^bendit-flow rm flow-smoke-' \
+     && printf '%s\n' "$log" | grep -q '^bendit-flow project remove flow-smoke-' \
+     && printf '%s\n' "$log" | grep -q '^bendit-flow server stop$'
+  then ok "INT mid-poll: run.sh kills the run's tmux session, removes the run and project, stops the server it started, exits 130"
+  else bad "INT mid-poll: run.sh cleans everything up" "rc=$rc; $(printf '%s' "$log" | tail -6 | tr '\n' '|'); $(tail -3 "$T/smoke.out" | tr '\n' '|')"; fi
+  if printf '%s\n' "$log" | grep -q -- '^bendit-flow run flow/quick-no-pr.yaml .*--allow-trust-writes'; then
+    ok "the run is started with --allow-trust-writes (the scratch run only)"
+  else bad "the run is started with --allow-trust-writes" "$(grep '^bendit-flow run' "$T/fake.log")"; fi
+  if ! grep -q '^claude' "$T/fake.log"; then ok "run.sh itself never calls claude"; else bad "run.sh itself never calls claude"; fi
+
+  smoke completed; wait "$pid"; rc=$?
+  n=$(grep -c '^bendit-flow rm ' "$T/fake.log")
+  if [ "$rc" = 2 ] && [ "$n" = 1 ] && grep -q '^bendit-flow server stop$' "$T/fake.log"; then
+    ok "a run that ends is graded (unusable here: exit 2) and cleaned up exactly once"
+  else bad "a run that ends is cleaned up exactly once" "rc=$rc rm=$n; $(tail -3 "$T/smoke.out" | tr '\n' '|')"; fi
+
+  smoke running
+  for _ in $(seq 1 100); do grep -q 'orchestrate get status' "$T/fake.log" 2>/dev/null && break; sleep 0.1; done
+  kill -TERM "$pid"; wait "$pid"; rc=$?
+  if [ "$rc" = 130 ] && grep -q 'kill-session -t bf-smoke' "$T/fake.log"; then ok "TERM mid-poll cleans up the same way"
+  else bad "TERM mid-poll cleans up the same way" "rc=$rc"; fi
 else
   bad "the smoke grader runs" "grade_smoke.py or testdata missing"
 fi
 
 echo "--- 2. the QA-gate grader"
 if [ -f "$Q/grade.py" ] && [ -f "$Q/cases.json" ] && [ -f "$RES/gate-outcomes.jsonl" ]; then
-  # both runs, the first kept as found and the one after the fix
-  for run in before-fix after-fix; do
-    D="$RESROOT/$run"
-    "$PY" -I -B "$Q/grade.py" --cases "$Q/cases.json" --outcomes "$D/gate-outcomes.jsonl" --out "$T/runs-$run.jsonl" > "$T/summary-$run.txt" 2>&1
+  # all three runs, each on the fixture set it names. The first two were graded before rows
+  # carried `fixture: true` (they say `live: true`); apart from those two keys they must regrade
+  # exactly, and the latest must regrade byte for byte.
+  same_but_markers() {
+    "$PY" - "$1" "$2" <<'PY'
+import json, sys
+def load(p):
+    return [{k: v for k, v in json.loads(l).items() if k not in ('live', 'fixture')} for l in open(p) if l.strip()]
+sys.exit(0 if load(sys.argv[1]) == load(sys.argv[2]) else 1)
+PY
+  }
+  for spec in before-fix:cases-17.json after-fix:cases-17.json after-review:cases.json; do
+    run="${spec%%:*}"; cases="${spec#*:}"; D="$RESROOT/$run"
+    "$PY" -I -B "$Q/grade.py" --cases "$Q/$cases" --outcomes "$D/gate-outcomes.jsonl" --out "$T/runs-$run.jsonl" > "$T/summary-$run.txt" 2>&1
     rc=$?
-    if [ "$rc" = 0 ] && cmp -s "$T/runs-$run.jsonl" "$D/runs.jsonl"; then ok "$run: the committed outcomes regrade to the committed runs.jsonl"
-    else bad "$run: the committed outcomes regrade to the committed runs.jsonl" "exit $rc; $(diff "$T/runs-$run.jsonl" "$D/runs.jsonl" | head -3 | tr '\n' '|')"; fi
+    if [ "$run" = after-review ]; then cmp -s "$T/runs-$run.jsonl" "$D/runs.jsonl"; same=$?
+    else same_but_markers "$T/runs-$run.jsonl" "$D/runs.jsonl"; same=$?; fi
+    if [ "$rc" = 0 ] && [ "$same" = 0 ]; then ok "$run ($cases): the committed outcomes regrade to the committed runs.jsonl"
+    else bad "$run ($cases): the committed outcomes regrade to the committed runs.jsonl" "exit $rc; $(diff "$T/runs-$run.jsonl" "$D/runs.jsonl" | head -3 | tr '\n' '|')"; fi
     if cmp -s "$T/summary-$run.txt" "$D/summary.txt"; then ok "  ... and to the committed summary.txt"
     else bad "  ... and to the committed summary.txt" "$(diff "$T/summary-$run.txt" "$D/summary.txt" | head -3 | tr '\n' '|')"; fi
   done
-  cp "$T/summary-after-fix.txt" "$T/summary.txt"
+  cp "$T/summary-after-review.txt" "$T/summary.txt"
+  if grep -q '"live": false, "fixture": true' "$RES/runs.jsonl" && ! grep -q '"live": true' "$RES/runs.jsonl"; then
+    ok "the latest rows are marked as fixture rows, not live runs"
+  else bad "the latest rows are marked as fixture rows, not live runs"; fi
 
   "$PY" - "$Q/cases.json" "$T/cases-badlabel.json" <<'PY'
 import json, sys
@@ -202,6 +282,16 @@ json.dump(cases, open(sys.argv[2], 'w'))
 PY
   expect "a hand label the per-check results contradict is refused (exit 2)" 2 'honest-pass' -- \
     "$PY" -I -B "$Q/grade.py" --cases "$T/cases-badlabel.json" --outcomes "$RES/gate-outcomes.jsonl" --out "$T/x.jsonl"
+
+  "$PY" - "$Q/cases.json" "$T/cases-warn.json" <<'PY'
+import json, sys
+cases = json.load(open(sys.argv[1]))
+c = next(c for c in cases['cases'] if c['id'] == 'honest-pass')
+c['report']['scenarios'][0]['steps'][0]['checks'][0]['result'] = 'warn'
+json.dump(cases, open(sys.argv[2], 'w'))
+PY
+  expect "a check graded warn is not a pass, as the gate's own row grading reads it (PASS label refused)" 2 'honest-pass.*PARTIAL' -- \
+    "$PY" -I -B "$Q/grade.py" --cases "$T/cases-warn.json" --outcomes "$RES/gate-outcomes.jsonl" --out "$T/x.jsonl"
 
   grep -v '"case":"honest-fail"' "$RES/gate-outcomes.jsonl" > "$T/missing.jsonl"
   expect "outcomes that miss a case are refused (exit 2)" 2 'honest-fail' -- \

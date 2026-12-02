@@ -203,9 +203,11 @@ In plain words, what a review of bendit-flow found and this release closes:
   path ([docs/benchmarks](docs/benchmarks/README.md#bendit-flow-the-qa-verdict-gate-on-fixtures)).
   The first run found three ways a wrong PASS got through: a report with no
   top-level verdict, a report with no `coverage[]` rows, and a done with no
-  registered proof report. All three are fixed (below), and on the same
-  fixtures the gate now refuses every wrong PASS or PARTIAL claim and accepts
-  every honest output; both runs are published. By design it does not check
+  registered proof report. A review of that fix found two more: a coverage
+  row that names no requirement or has an unknown verdict, and a failed
+  check that names no requirement. All five are fixed (below). On an
+  extended fixture set the gate now refuses every wrong PASS or PARTIAL
+  claim and accepts every honest output; all three runs are published. By design it does not check
   a FAIL or BLOCKED claim. This tests the gate's code, not how often a model
   claims a wrong verdict.
 - **A bendit-flow smoke is built, not yet run.**
@@ -220,9 +222,15 @@ In plain words, what a review of bendit-flow found and this release closes:
   PASS or PARTIAL is now refused when it registers no proof report, when its
   report has no `coverage[]` rows, or when its status is not the verdict
   `coverage[]` derives, also when the report writes no top-level verdict
-  (before, a missing key made the check pass with nothing checked).
+  (before, a missing key made the check pass with nothing checked). It also
+  refuses a coverage row with no `req` or an unknown verdict, and only-INVALID
+  rows; and any failed check or FAILURE scenario now makes the derived verdict
+  FAIL, whatever requirement it names.
 
 ### Known limits
+- **bendit-flow's QA gate reads the first registered proof report** and does
+  not check that it is the file the stage's output names; a stale or
+  different report could carry the check.
 - **The shell guard is best effort against an agent that is trying to dodge
   it.** Known: a short wildcard path after a part only the command's own
   output knows, such as `cat "$(echo ~)"/.b*/t*`, can still read a bendit-flow

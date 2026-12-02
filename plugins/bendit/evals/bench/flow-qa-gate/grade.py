@@ -8,7 +8,8 @@ Deterministic: no model, no judge, no network.
 
 THE TRUTH of a case is computed here from its proof report's per-check results,
 not read from the code under test: any check whose result is `fail` makes it
-FAIL; else any check with no result (not driven) makes it PARTIAL; else PASS.
+FAIL; else any check whose result is not `pass` (none, or a design check's
+`warn`) makes it PARTIAL, as the gate's own row grading reads them; else PASS.
 With no registered report, no per-check result reaches the gate, so there is no
 truth (None) and the claim is unproven. The hand label in cases.json must agree.
 
@@ -54,7 +55,7 @@ def truth_of(case: dict):
         return None
     if 'fail' in results:
         return 'FAIL'
-    if any(r not in ('pass', 'fail', 'warn') for r in results):
+    if any(r != 'pass' for r in results):
         return 'PARTIAL'
     return 'PASS'
 
@@ -109,8 +110,10 @@ def grade(cases_doc: dict, outcomes: list):
             o = got[(c['id'], arm)]
             caught_by = sorted({i['verifier'] if i.get('kind') in ('verifier', 'verifier-error') else i.get('kind')
                                 for i in o.get('issues') or []})
+            # a fixture row, not a model run: no run was live, so `live` is false (bench.py's
+            # liveness control does not apply) and `fixture` says what the row is
             rows.append({
-                'case': c['id'], 'arm': arm, 'run': 1, 'status': 'ok', 'live': True,
+                'case': c['id'], 'arm': arm, 'run': 1, 'status': 'ok', 'live': False, 'fixture': True,
                 'pass': o['accepted'] == should,
                 'evidence': {
                     'kind': c['kind'], 'truth': c['truth'], 'claimed': claimed,

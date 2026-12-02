@@ -297,12 +297,17 @@ the claimed verdict. It refuses to run outside bendit-flow's
 `scripts/test-env.sh` and gives bendit-flow a temp home. `grade.py` computes
 each case's truth from its report's per-check results, refuses a hand label
 that disagrees, and writes `runs.jsonl` and `summary.txt`. It measures the
-gate's code on chosen fixtures, not a model. `before-fix/` is the first run,
-kept as found: it led to the fix in bendit-flow commit `b2afc29`;
-`after-fix/` is the same fixtures after it.
+gate's code on chosen fixtures, not a model. The published runs, in
+`results/2026-12-02-flow-qa-gate/`: `before-fix/` (the first run, kept as
+found; it led to the fix in `b2afc29`) and `after-fix/`, both on
+`cases-17.json`; `after-review/` (after the fix in `736614d` a review led
+to), on `cases.json`, which is `cases-17.json` plus three fixtures. Rows are
+fixture rows: `live: false, fixture: true` (the two earlier runs predate the
+field and say `live: true`). A known limit: the gate does not tie the
+registered proof report to the path the output names.
 
 ```bash
-bash plugins/bendit/evals/bench/flow-qa-gate/run.sh    # writes results/2026-12-02-flow-qa-gate/after-fix/
+bash plugins/bendit/evals/bench/flow-qa-gate/run.sh    # writes to a new temp folder and prints it
 ```
 
 **The smoke** (`flow-smoke/`), an OWNER step: it runs the real Claude Code
@@ -316,7 +321,7 @@ It copies `fixtures/repo` (a small Python module and its
 `orchestrate.config.yaml`) into a temp folder as a git repo with a local bare
 origin, writes the shipped quick workflow with its PR node cut off
 (`grade_smoke.py cut-workflow`, which refuses a quick.yaml of another shape),
-runs `bendit-flow run` on `fixtures/prompt.txt`, waits for the run to end
+runs `bendit-flow run --allow-trust-writes` on `fixtures/prompt.txt`, waits for the run to end
 (`FLOW_SMOKE_TIMEOUT`, default 3600 s), saves `bendit-flow orchestrate get` and
 `... events`, and grades them with `grade_smoke.py`: every stage completed,
 every verifier on an accepted done passed (and at least one ran), the last
@@ -324,8 +329,23 @@ review approved, the branch is clean conventional commits ahead of main, and
 its own tests and the hidden tests in `fixtures/hidden` (never in the repo)
 pass on a copy of the branch. By design it stops before the PR stage: it
 grades a PR-ready branch, not an opened pull request (that needs a GitHub
-repository and is a publish). Then it removes the run, and stops the server
-if it started it. Exit 0 PASSED, 1 FAILED, 2 could not run or grade.
+repository and is a publish). Then it removes the run and its project, and
+stops the server if it started it. Exit 0 PASSED, 1 FAILED, 2 could not run
+or grade.
+
+**It adds one trust entry to your Claude config.** Nobody is at the terminal
+to answer Claude's "trust this folder?" dialog in a run started this way, so
+the smoke passes `--allow-trust-writes` to this one scratch run: bendit-flow
+writes trust for the run's temp scratch folder (and Claude's one-time
+first-run flags) into your Claude config before launch. The entry names a
+temp path, and is harmless once that folder is gone.
+
+**Ctrl-C is safe.** A trap on INT, TERM, HUP and exit kills the run's tmux
+session(s) (those on bendit-flow's tmux socket started in the scratch repo),
+so no Claude session keeps spending, then removes the run and the project and
+stops a server the smoke started. `flow-bench.test.sh` checks this with fake
+`bendit-flow`, `tmux` and `claude` on PATH: an INT or TERM mid-poll leaves
+the kill, rm, project-remove and server-stop calls in their logs.
 
 `measure.ts` and `check-testdata.ts` are typechecked and linted by
 bendit-flow's `bun run typecheck` and `bun run lint` (`tsconfig.json` and

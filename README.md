@@ -399,8 +399,10 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   (`git status`, `ls`, read-only git piped into `head`), costs nothing. A shell command that names bendit's own hook files
   or `hooks.json` and writes them is refused (by text, so best effort). What
   holds whatever the spelling: when a session starts, bendit records a hash
-  of those files, and before each guard and the Stop gate is trusted the
-  hook's shell wrapper hashes them again; a change, or a missing record,
+  of those files, and before each guard and the Stop gate is trusted
+  bendit's hook runner (`hooks/run-hook.sh`) hashes them again; each hook
+  command checks the runner itself against a hash written in `hooks.json`,
+  which Claude Code reads when the session starts; a change, or a missing record,
   refuses the call or the stop (a repeat stop is let through, telling you it
   is NOT verified). A change made before a session starts is that session's
   starting point, and a command that rewrites both the plugin and bendit's

@@ -290,7 +290,17 @@ crash also exits 2, so a broken guard refuses rather than waves things through.
 That includes a guard whose own helper module cannot load (a syntax error, a
 missing file, or a helper that exits 0 on import): it refuses, naming
 itself, and `/bendit:doctor` reports it as broken, not ok
-(`guard-startup.test.sh`). `hooks.json` also wraps each guard and the Stop
+(`guard-startup.test.sh`). Every `hooks.json` command is one line that runs
+bendit's hook runner, `hooks/run-hook.sh`, with a mode, an alarm in seconds
+and the script (`... bendit guard 8 block-dangerous-bash.py`). The command
+reads the runner once, checks its sha256 (first 16 hex digits) against the
+value written in the command, and runs what it read with `/bin/sh -c`; a
+runner that was changed or cannot be read (an empty `PATH`, so no `cat`,
+counts) is refused: exit 2 and `[bendit] could not start: hooks/run-hook.sh
+changed or unreadable` (a repeat stop is let through). Claude Code reads
+`hooks.json` when the session starts, so the value it checks against cannot be
+changed later in the session; the runner holds every other check below. The
+runner wraps each guard and the Stop
 gate: an exit that is neither 0 nor 2 (a script that does not parse, a kill,
 a missing `python3`) refuses with exit 2 and says so; the Stop gate's wrapper
 refuses the first stop and lets a repeat stop through with a message, as the
@@ -326,10 +336,10 @@ itself is found on PATH.
 
 bendit's own files (final re-review, R-2). The session-start hook (the
 selfcheck entry in `hooks.json`) writes, once per session and plugin root, a
-hash of `hooks/hooks.json`, `scripts/*.py` and `scripts/*.json` to
+hash of `hooks/hooks.json`, `hooks/run-hook.sh`, `scripts/*.py` and `scripts/*.json` to
 `<session index>/plugin-files/<session>-<root key>` (a resumed session keeps
-the first record). Each guard's wrapper and the Stop wrapper compute the same
-hash in the shell (`sha256sum`, or `shasum -a 256`) before Python runs, and
+the first record). The runner computes the same hash in the shell before each
+guard and the Stop gate (`sha256sum`, or `shasum -a 256`) before Python runs, and
 refuse on a change or a missing record; the Stop wrapper lets a repeat stop
 through with a message to the person that the turn is NOT verified. Python
 runs as `python3 -I -S -B` (no `PYTHON*` variable, user or site packages),
@@ -1402,6 +1412,7 @@ INSTALL.md                          the same install as a runbook for the agent
 packages/                           npx and pipx wrappers around install.sh, plus the Homebrew formula template
 plugins/bendit/
   hooks/hooks.json                  which guard runs on which tool
+  hooks/run-hook.sh                 the hook runner every hooks.json command runs (at its hash)
   scripts/                          guards, gates, test suites (*.test.sh)
   skills/                           adopt-bendit, checks-that-can-lie, engineering-habits,
                                     encode-lessons-in-structure, blast-radius,

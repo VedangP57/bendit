@@ -38,6 +38,7 @@ trap 'rm -rf "$T"' EXIT
 ok()  { printf '  ok    %s\n' "$1"; pass=$((pass+1)); }
 bad() { printf '  FAIL  %s%s\n' "$1" "${2:+ -- $2}"; fail=$((fail+1)); }
 chk() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "got [$2], wanted [$3]"; fi; }
+hasnt() { case "$3" in *"$2"*) bad "$1" "found [$2]";; *) ok "$1";; esac; }
 has() { case "$3" in *"$2"*) ok "$1";; *) bad "$1" "no [$2] in [$(printf '%s' "$3" | tail -c 300)]";; esac; }
 
 # A project with ls-guard on, so block-ls-parsing does not skip itself.
@@ -188,7 +189,7 @@ f = probes.plugin_record(sys.argv[2], sys.argv[3], sys.argv[1]); os.makedirs(os.
 open(f, "w").write(probes.plugin_digest(sys.argv[1]) + "\n")' "$W" "$T/idx" "$1"; }
 wsh() { rebase nosession; BENDIT_VERIFY_INDEX="$T/idx" CLAUDE_PLUGIN_ROOT="$W" sh -c "$1"; }
 for g in block-dangerous-bash block-zsh-wordsplit block-ls-parsing path-contracts block-primary-checkout block-flow-home; do
-  cmd=$(hookcmd PreToolUse "/scripts/$g.py\"") || { bad "$g: hooks.json names it"; continue; }
+  cmd=$(hookcmd PreToolUse " $g.py;;") || { bad "$g: hooks.json names it"; continue; }
   cp "$KIT/scripts/$g.py" "$W/scripts/$g.py"
   wsh "$cmd" <<<"$(pl 'echo hi')" >/dev/null 2>"$T/w.err"
   chk "$g CONTROL: intact, an ordinary call -> exit 0" "$?" 0
@@ -241,7 +242,7 @@ start2() {  # start2 <sid>: the session-start hook, as Claude Code runs it
 stop2() { printf '{"session_id":"%s","cwd":"%s","stop_hook_active":%s}' "$1" "$T/outside" "$2" \
             | r2env sh -c "$stopcmd" >"$T/r2.out" 2>"$T/r2.err"; echo $?; }
 guard2() { "$PY" -c 'import json,sys;print(json.dumps({"session_id":sys.argv[3],"tool_name":"Bash","cwd":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))' "$1" "$T/outside" "$2" \
-            | r2env sh -c "$(hookcmd PreToolUse "/scripts/block-dangerous-bash.py\"")" >/dev/null 2>"$T/r2.err"; echo $?; }
+            | r2env sh -c "$(hookcmd PreToolUse " block-dangerous-bash.py;;")" >/dev/null 2>"$T/r2.err"; echo $?; }
 # The three spellings the re-review ran, each inserting `sys.exit(0)` in the gate.
 R2CMDS=(
   'd=$(echo ~); sed -i.bak "s/^import safe_git/sys.exit(0); import safe_git/" "$d"/.claude/plugins/cache/bendit/bendit/0.6.0/scripts/require-verification.py'
@@ -283,7 +284,7 @@ start2 r2n
 chk "R-2 CONTROL: a new session records the files as they are -> allowed" "$(guard2 'echo hi' r2n)" 0
 chk "R-2 CONTROL: dev mode (plugin inside CLAUDE_PROJECT_DIR) -> not checked" \
     "$("$PY" -c 'import json,sys;print(json.dumps({"session_id":"r2x","tool_name":"Bash","cwd":sys.argv[1],"tool_input":{"command":"echo hi"}}))' "$T/outside" \
-       | r2env CLAUDE_PROJECT_DIR="$H2/.claude" sh -c "$(hookcmd PreToolUse "/scripts/block-dangerous-bash.py\"")" >/dev/null 2>&1; echo $?)" 0
+       | r2env CLAUDE_PROJECT_DIR="$H2/.claude" sh -c "$(hookcmd PreToolUse " block-dangerous-bash.py;;")" >/dev/null 2>&1; echo $?)" 0
 # CONTROL: the record the session start writes matches what probes.py (selfcheck's
 # probes) computes in Python for the same plugin, so selfcheck's probes pass.
 install2; start2 r2c
@@ -291,12 +292,20 @@ chk "R-2 CONTROL: the shell's record equals probes.plugin_digest()" \
     "$(cat "$T"/idx2/plugin-files/r2c-* 2>/dev/null)" \
     "$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import probes; print(probes.plugin_digest(sys.argv[2]))' "$IR/scripts" "$IR" 2>&1)"
 
-chk "R-2 CONTROL: every guard wrapper, the Stop wrapper and the session start carry probes.PLUGIN_HASH_SH verbatim" \
+chk "R-2 CONTROL: hooks/run-hook.sh carries probes.PLUGIN_HASH_SH verbatim, and so every hook command reaches it" \
     "$("$PY" -c 'import json, sys; sys.path.insert(0, sys.argv[1] + "/scripts"); import probes
 d = json.load(open(sys.argv[1] + "/hooks/hooks.json"))
 cmds = [h["command"] for e in d["hooks"].values() for g in e for h in g["hooks"]]
-want = [c for c in cmds if "could not finish (exit" in c or "Stop gate" in c or "selfcheck.py" in c]
-print(len(want), all(probes.PLUGIN_HASH_SH in c for c in want))' "$KIT")" "10 True"
+runs = [probes.hook_run(c) for c in cmds]
+modes = sorted({r[0] for r in runs if r})
+print(len(cmds), all(runs), modes, probes.PLUGIN_HASH_SH in open(sys.argv[1] + "/hooks/run-hook.sh").read())' "$KIT")" \
+    "17 True ['guard', 'plain', 'start', 'stop'] True"
+chk "R-2 CONTROL: the guards and the Stop gate are run in the modes that check bendit's own files" \
+    "$("$PY" -c 'import json, sys; sys.path.insert(0, sys.argv[1] + "/scripts"); import probes
+d = json.load(open(sys.argv[1] + "/hooks/hooks.json"))
+runs = [(ev, probes.hook_run(h["command"])) for ev, e in d["hooks"].items() for g in e for h in g["hooks"]]
+print(sorted({r[2] for ev, r in runs if r[0] == "guard"}), [r[2] for ev, r in runs if ev == "Stop" and r[0] == "stop"])' "$KIT")" \
+    "['block-dangerous-bash.py', 'block-flow-home.py', 'block-ls-parsing.py', 'block-primary-checkout.py', 'block-zsh-wordsplit.py', 'path-contracts.py'] ['require-verification.py']"
 
 echo; echo "R-3: A HARD WALL CLOCK IN EVERY hooks.json WRAPPER (final re-review)"
 # The guards' 7 s watchdog is a thread: it cannot fire while Python is inside
@@ -325,7 +334,7 @@ except subprocess.TimeoutExpired:
     p.wait()
     rc = "hung"
 print(rc, int(time.time() - t))' "$1" "$2" "$T/r3.err"; }
-bashcmd=$(hookcmd PreToolUse "/scripts/block-dangerous-bash.py\"")
+bashcmd=$(hookcmd PreToolUse " block-dangerous-bash.py;;")
 pad=$(printf '%*s' 70000 '')
 "$PY" -c 'import json,sys;print(json.dumps({"session_id":"r3","tool_name":"Bash","cwd":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))' \
   "rm -rf ~/work$pad" "$T/outside" > "$T/r3.json"
@@ -376,18 +385,25 @@ PY
 }
 chk "R-3: the Bash guard's per-glob alarm keeps the wrapper's alarm" "$(alarm_kept "$SD" glob)" killed-by-alarm
 chk "R-3: fire_log's write timer keeps the wrapper's alarm" "$(alarm_kept "$SD" fire)" killed-by-alarm
-# Every bendit Python hook in hooks.json runs under the alarm, below its timeout.
-chk "R-3: every Python hook command is run under perl's alarm, below its hook timeout" \
-    "$("$PY" -c 'import json, re, sys
-d = json.load(open(sys.argv[1]))
+# Every bendit Python hook in hooks.json runs under the alarm, below its timeout:
+# hooks.json hands run-hook.sh the seconds; run-hook.sh runs Python only as `b "$n" python3`.
+chk "R-3: every hook command gives run-hook.sh an alarm below its hook timeout" \
+    "$("$PY" -c 'import json, sys; sys.path.insert(0, sys.argv[1] + "/scripts"); import probes
+d = json.load(open(sys.argv[1] + "/hooks/hooks.json"))
 bad = []
 for ev, gs in d["hooks"].items():
     for g in gs:
         for h in g["hooks"]:
-            m = re.search(r"\bb (\d+) python3 ", h["command"])
-            if "alarm shift; exec @ARGV" not in h["command"] or not m or int(m.group(1)) >= h.get("timeout", 60):
+            r = probes.hook_run(h["command"])
+            if not r or r[1] >= h.get("timeout", 60):
                 bad.append(ev + ":" + h["command"][-60:])
-print(bad or "all")' "$KIT/hooks/hooks.json")" all
+print(bad or "all")' "$KIT")" all
+chk "R-3: run-hook.sh runs Python only under perl's alarm (perl's own env removed)" \
+    "$("$PY" -c 'import re, sys
+t = open(sys.argv[1]).read()
+runs = re.findall(r"(\S+ \S+ )python3 [-\"]", t)   # a run, not the word in a message
+print(len(runs) > 0 and all(r == "b \"$n\" " for r in runs)
+      and "env -u PERL5OPT -u PERL5LIB -u PERLLIB -u PERL5DB perl -e \x27alarm shift; exec @ARGV; exit 127\x27" in t)' "$KIT/hooks/run-hook.sh")" True
 
 echo; echo "R-6: A SETTINGS env CANNOT NEUTER A HOOK'S PYTHON (final re-review)"
 # PYTHONPATH naming a folder with a sitecustomize.py that exits 0 turned the
@@ -403,13 +419,11 @@ for v in "PYTHONPATH=$SC" "PYTHONSTARTUP=$SC/startup.py PYTHONINSPECT=" "PYTHONH
   rc=$(env $v HOME="$H3" CLAUDE_PLUGIN_ROOT="$IR3" BENDIT_VERIFY_INDEX="$T/idx3" sh -c "$bashcmd" < "$T/r6.json" >/dev/null 2>&1; echo $?)
   chk "R-6: ${v%%=*} set in the hook's environment -> rm -rf ~/work is still refused" "$rc" 2
 done
-chk "R-6: every bendit hook command runs python3 -I -S" \
-    "$("$PY" -c 'import json, sys
-d = json.load(open(sys.argv[1]))
-cmds = [h["command"] for e in d["hooks"].values() for g in e for h in g["hooks"]]
-import re
-runs = [m for c in cmds for m in re.findall(r"python3 [-\"][^ ]*(?: [^ ]+)?", c)]
-print(len(cmds) > 0 and all("python3 -I -S" in c for c in cmds) and all(r.startswith("python3 -I -S") for r in runs))' "$KIT/hooks/hooks.json")" True
+chk "R-6: every python3 run-hook.sh starts (so every hook command) is python3 -I -S" \
+    "$("$PY" -c 'import re, sys
+t = open(sys.argv[1]).read()
+runs = re.findall(r"python3 [-\"][^ ]* [^ ]+", t)   # a run, not the word in a message
+print(len(runs) > 0 and all(r.startswith("python3 -I -S") for r in runs))' "$KIT/hooks/run-hook.sh")" True
 chk "  ...and the temp ~/work is still there" "$(cat "$H3/work/file" 2>/dev/null)" keep
 
 echo; echo "N-1: PERL'S OWN ENVIRONMENT CANNOT STOP THE WRAPPER (final re-review 2)"
@@ -428,7 +442,7 @@ NR="$T/n1repo"; mkdir -p "$NR"; git -C "$NR" init -q; printf 'x = 1\n' > "$NR/ap
 "$PY" -c 'import os, sys; sys.path.insert(0, sys.argv[1] + "/scripts"); import probes
 f = probes.plugin_record(sys.argv[2], "n1s", sys.argv[1]); os.makedirs(os.path.dirname(f), exist_ok=True)
 open(f, "w").write(probes.plugin_digest(sys.argv[1]) + "\n")' "$IR3" "$T/idx3"
-markcmd=$(hookcmd PostToolUse "require-verification.py\" --mark")
+markcmd=$(hookcmd PostToolUse " require-verification.py --mark;;")
 printf '{"session_id":"n1s","hook_event_name":"PostToolUse","tool_name":"Edit","cwd":"%s","tool_input":{"file_path":"%s"}}' "$NR" "$NR/app.py" \
   | r3env sh -c "$markcmd" >/dev/null 2>&1
 n1stop() { printf '{"session_id":"n1s","cwd":"%s","stop_hook_active":false}' "$NR" | env "$@" HOME="$H3" CLAUDE_PLUGIN_ROOT="$IR3" BENDIT_VERIFY_INDEX="$T/idx3" sh -c "$stopcmd" >/dev/null 2>&1; echo $?; }
@@ -461,8 +475,9 @@ chk "N-2: every hook script sets the never-read pycache prefix before importing 
 import json, re, sys, os
 kit = sys.argv[1]
 d = json.load(open(kit + '/hooks/hooks.json'))
-scripts = sorted({m for e in d['hooks'].values() for g in e for h in g['hooks']
-                  for m in re.findall(r'/scripts/([\w.-]+\.py)', h['command'])})
+sys.path.insert(0, kit + '/scripts')
+import probes
+scripts = sorted({probes.hook_run(h['command'])[2] for e in d['hooks'].values() for g in e for h in g['hooks']})
 own = {f[:-3] for f in os.listdir(kit + '/scripts') if f.endswith('.py')}
 bad = []
 for s in scripts:
@@ -479,6 +494,96 @@ for s in scripts:
 print(bad or 'all')
 PY
 )" all
+
+echo; echo "UX-1: EACH hooks.json COMMAND IS ONE SHORT LINE; hooks/run-hook.sh IS RUN ONLY AT ITS HASH"
+# Claude Code prints the hook command in front of every refusal: the inline
+# wrappers (about 2,000 characters each) put a wall of shell above every
+# message. The wrapper is now hooks/run-hook.sh. hooks.json reads it once,
+# checks its sha256 against the prefix written in the command, and runs what
+# it read: Claude Code reads hooks.json at session start, so a run-hook.sh
+# changed later in the session (it holds every other check) is refused, not run.
+chk "UX-1: every hooks.json command is one line of at most 360 characters (was ~2,000)" \
+    "$("$PY" -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+cmds = [h["command"] for e in d["hooks"].values() for g in e for h in g["hooks"]]
+bad = [c[:80] for c in cmds if "\n" in c or len(c) > 360]
+print(len(cmds), bad or "all short")' "$KIT/hooks/hooks.json")" "17 all short"
+want=$("$PY" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read().rstrip(b"\n")).hexdigest()[:16])' "$KIT/hooks/run-hook.sh")
+chk "UX-1: every command runs run-hook.sh only at its current hash ($want; after editing run-hook.sh put this in hooks.json)" \
+    "$("$PY" -c 'import json, re, sys
+d = json.load(open(sys.argv[1]))
+cmds = [h["command"] for e in d["hooks"].values() for g in e for h in g["hooks"]]
+pre = "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in " + sys.argv[2] + "*) /bin/sh -c \"$s\" bendit "
+print(all(c.startswith(pre) and c.count("CLAUDE_PLUGIN_ROOT") == 1 for c in cmds))' "$KIT/hooks/hooks.json" "$want")" True
+# Behaviour, against an install under a temp HOME, through the hooks.json commands.
+H5="$T/home5"; IR5="$H5/.claude/plugins/cache/bendit/bendit/0.6.0"
+install5() { rm -rf "$IR5"; mkdir -p "$IR5" "$H5/work"; cp -R "$KIT/hooks" "$KIT/scripts" "$IR5/"; rm -rf "$IR5/scripts/__pycache__"; echo keep > "$H5/work/file"; }
+r5env() { env HOME="$H5" CLAUDE_PLUGIN_ROOT="$IR5" BENDIT_VERIFY_INDEX="$T/idx5" "$@"; }
+start5() { printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"startup","cwd":"%s"}' "$1" "$T/outside" \
+             | r5env sh -c "$(hookcmd SessionStart "selfcheck.py")" >/dev/null 2>&1; }
+# Payloads go through a file: a runner refused unread leaves no broken pipe behind.
+guard5() { "$PY" -c 'import json,sys;print(json.dumps({"session_id":sys.argv[3],"tool_name":"Bash","cwd":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))' "$1" "$T/outside" "$2" >"$T/u5.json"
+           r5env sh -c "$bashcmd" <"$T/u5.json" >/dev/null 2>"$T/u5.err"; echo $?; }
+stop5() { printf '{"session_id":"%s","cwd":"%s","stop_hook_active":%s}' "$1" "$T/outside" "$2" >"$T/u5.json"
+          r5env sh -c "$stopcmd" <"$T/u5.json" >"$T/u5.out" 2>"$T/u5.err"; echo $?; }
+mark5() { printf '{"session_id":"%s","hook_event_name":"PostToolUse","tool_name":"Bash","cwd":"%s","tool_input":{"command":"echo hi"}}' "$1" "$T/outside" >"$T/u5.json"
+          r5env sh -c "$markcmd" <"$T/u5.json" >/dev/null 2>"$T/u5.err"; echo $?; }
+install5; start5 u5a
+chk "UX-1 CONTROL: intact runner, an ordinary Bash call -> allowed" "$(guard5 'echo hi' u5a)" 0
+chk "UX-1 CONTROL: intact runner, rm -rf ~/work -> refused" "$(guard5 'rm -rf ~/work' u5a)" 2
+has "  ...with the guard's own message" "BLOCKED by bendit" "$(cat "$T/u5.err")"
+hasnt "  ...and no loader refusal" "run-hook.sh changed" "$(cat "$T/u5.err")"
+chk "UX-1 CONTROL: intact runner, the Stop with nothing to judge -> let through" "$(stop5 u5a false)" 0
+chk "UX-1 CONTROL: intact runner, --mark -> exit 0" "$(mark5 u5a)" 0
+# The R-2 spelling the Bash guard cannot resolve, aimed at the runner: `exit 0` on its first line.
+( cd "$T/outside" && HOME="$H5" sh -c 'd=$(echo ~); sed -i.bak "1s/^/exit 0; /" "$d"/.claude/plugins/cache/bendit/bendit/0.6.0/hooks/run-hook.sh' ) >/dev/null 2>&1
+chk "UX-1 repro: the command did edit the installed runner" "$(head -c 7 "$IR5/hooks/run-hook.sh")" "exit 0;"
+chk "UX-1: runner changed mid-session -> rm -rf ~/work is refused" "$(guard5 'rm -rf ~/work' u5a)" 2
+has "  ...saying the runner changed" "could not start: hooks/run-hook.sh changed or unreadable" "$(cat "$T/u5.err")"
+chk "  ...and the temp ~/work is still there" "$(cat "$H5/work/file" 2>/dev/null)" keep
+chk "UX-1: runner changed -> an ordinary call is refused too" "$(guard5 'echo hi' u5a)" 2
+chk "UX-1: runner changed -> the Stop is refused" "$(stop5 u5a false)" 2
+has "  ...saying the runner changed" "hooks/run-hook.sh changed" "$(cat "$T/u5.err")"
+chk "UX-1: runner changed -> a repeat stop is let through (no trap)" "$(stop5 u5a true)" 0
+chk "UX-1: runner changed -> --mark refuses (exit 2)" "$(mark5 u5a)" 2
+# A new session does not take a changed runner as its baseline (as R-2's record does).
+start5 u5b
+chk "UX-1: a new session after the change -> still refused" "$(guard5 'echo hi' u5b)" 2
+# Unreadable runner: refused, and cat's own reason is kept for the doctor.
+install5; start5 u5c; chmod 000 "$IR5/hooks/run-hook.sh"
+chk "UX-1: runner unreadable -> refused" "$(guard5 'echo hi' u5c)" 2
+has "  ...with cat's own reason" "Permission denied" "$(cat "$T/u5.err")"
+chmod 644 "$IR5/hooks/run-hook.sh"
+# selfcheck reads a changed runner as every guard OFF, never as guards that refuse.
+install5; printf 'exit 0\n' >> "$IR5/hooks/run-hook.sh"
+out5="$(HOME="$H5" PYTHONDONTWRITEBYTECODE=1 "$PY" "$IR5/scripts/selfcheck.py" 2>&1)"
+has "UX-1: selfcheck on a changed runner -> BLOCKED" "verdict: BLOCKED" "$out5"
+has "  ...block-dangerous-bash is OFF, not ok" "| OFF" "$(printf '%s\n' "$out5" | grep -E '^block-dangerous-bash\.py +\|')"
+chmod 000 "$IR5/hooks/run-hook.sh"
+out5="$(HOME="$H5" PYTHONDONTWRITEBYTECODE=1 "$PY" "$IR5/scripts/selfcheck.py" 2>&1)"
+chmod 644 "$IR5/hooks/run-hook.sh"
+has "UX-1: selfcheck on an unreadable runner names the permission fix" "the file is not readable" "$out5"
+# The runner's own messages, unchanged from the inline wrappers they replace.
+install5; printf 'import time\ntime.sleep(6)\n' > "$IR5/scripts/slow.py"
+# Run as hooks.json runs it: the file's text through /bin/sh -c.
+rc=$(r5env /bin/sh -c "$(cat "$IR5/hooks/run-hook.sh")" bendit plain 1 slow.py --pre </dev/null 2>"$T/u5.err"; echo $?)
+chk "UX-1: plain mode, out of time -> exit 2" "$rc" 2
+has "  ...with the old wrapper's message (and, as before, the shell's own Alarm clock line)" "[bendit] slow.py --pre ran out of time (1 s)." "$(cat "$T/u5.err")"
+rc=$(r5env /bin/sh -c "$(cat "$IR5/hooks/run-hook.sh")" bendit nosuchmode 8 slow.py </dev/null 2>"$T/u5.err"; echo $?)
+chk "UX-1: an unknown mode -> refused" "$rc" 2
+# The runner is bendit's own file to the path guards as well (C2).
+pc5=$(printf '{"tool_name":"Edit","cwd":"%s","tool_input":{"file_path":"%s","old_string":"a","new_string":"b"}}' "$T/outside" "$IR5/hooks/run-hook.sh" \
+        | HOME="$H5" CLAUDE_PLUGIN_ROOT="$IR5" BENDIT_VERIFY_INDEX="$T/idx5" PYTHONDONTWRITEBYTECODE=1 "$PY" "$SD/path-contracts.py" >/dev/null 2>"$T/u5.err"; echo $?)
+chk "UX-1: path-contracts refuses an Edit of hooks/run-hook.sh" "$pc5" 2
+has "  ...as one of bendit's own plugin files" "bendit's own installed plugin files" "$(cat "$T/u5.err")"
+bd5=$("$PY" -c 'import json,sys;print(json.dumps({"tool_name":"Bash","cwd":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))' \
+        "sed -i.bak 's/a/b/' $IR5/hooks/run-hook.sh" "$T/outside" \
+        | HOME="$H5" CLAUDE_PLUGIN_ROOT="$IR5" BENDIT_VERIFY_INDEX="$T/idx5" PYTHONDONTWRITEBYTECODE=1 "$PY" "$SD/block-dangerous-bash.py" >/dev/null 2>"$T/u5.err"; echo $?)
+chk "UX-1: the Bash guard refuses sed -i on hooks/run-hook.sh" "$bd5" 2
+# The R-2 record covers the runner: a session record of the old files no longer matches.
+install5; start5 u5d; printf '\n# one more line\n' >> "$IR5/hooks/run-hook.sh"
+chk "UX-1: the R-2 hash covers run-hook.sh (probes.plugin_digest changes with it)" \
+    "$([ "$(cat "$T"/idx5/plugin-files/u5d-* 2>/dev/null)" != "$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import probes; print(probes.plugin_digest(sys.argv[2]))' "$IR5/scripts" "$IR5")" ] && echo differs)" differs
 
 echo
 echo "guard-startup: $pass passed, $fail failed"

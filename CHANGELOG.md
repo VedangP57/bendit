@@ -173,6 +173,18 @@ own data.
   Stop hook.
 - **Every CI action is pinned** to an exact commit, and installs of tools in the
   bendit-flow workflows name an exact version.
+- **A refusal shows one line of hook command, not a wall of shell.** Claude
+  Code prints the hook's command in front of every refusal, and each bendit
+  command was a shell wrapper of about 2,000 characters. The wrapper is now one
+  file, `hooks/run-hook.sh`, and each `hooks.json` command is one line of about
+  310 to 350 characters that checks the runner's sha256 against a value
+  written in that line and runs it (`... bendit guard 8 block-dangerous-bash.py`).
+  What the wrapper does is unchanged: the same hash check of bendit's own files
+  (which now covers `run-hook.sh` too), the same perl wall clock, the same exit
+  rules and messages. A runner changed during the session, or one that cannot
+  be read, is refused (exit 2); the line is not shorter because that check has
+  to sit where the session cannot change it. With an empty `PATH` (no `cat`),
+  the session start now says so on stderr instead of in the JSON message.
 
 ### Security
 In plain words, what the final security review of bendit found and this release
@@ -202,7 +214,8 @@ closes (each with a test that failed first):
   data files and `hooks.json`, and each guard's and the Stop gate's shell
   wrapper hashes them again before trusting them; a change refuses the call,
   or the stop (a repeat stop is let through, telling you it is NOT
-  verified). Hooks never read compiled code (`.pyc`) for bendit's own modules:
+  verified); the hook runner that does this is itself checked against a hash
+  in `hooks.json` before each hook runs. Hooks never read compiled code (`.pyc`) for bendit's own modules:
   each is compiled from its hashed source. A program the agent runs can still
   rewrite the interpreter bendit runs on, or bendit's own state (out of
   scope). Each

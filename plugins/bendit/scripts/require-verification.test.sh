@@ -1737,7 +1737,7 @@ fstop() { printf '{"session_id":"%s","cwd":"%s","stop_hook_active":true}' "$1" "
 chk "hooks.json runs --mark on PostToolUseFailure, for the same tools as PostToolUse" "$(python3 -c '
 import json, sys
 h = json.load(open(sys.argv[1]))["hooks"]
-def m(ev): return sorted(g.get("matcher", "") for g in h.get(ev, []) for x in g["hooks"] if "require-verification.py\" --mark" in x["command"])
+def m(ev): return sorted(g.get("matcher", "") for g in h.get(ev, []) for x in g["hooks"] if " require-verification.py --mark;;" in x["command"])
 print("same" if m("PostToolUseFailure") and m("PostToolUseFailure") == m("PostToolUse") else "differs")' "$SD/../hooks/hooks.json")" same
 # (a) `...; false`: the call fails, so PostToolUse never fires -- but
 # PostToolUseFailure does, and resolves it. The gate run by hand TWICE inside

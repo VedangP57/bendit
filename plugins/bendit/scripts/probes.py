@@ -31,12 +31,19 @@ import features  # noqa: E402
 
 PREFIXES = ('[bendit]', 'BLOCKED by bendit')
 
-# `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/x.py" --flag` -> ('x.py', ('--flag',)).
-# A trailing `|| <fallback>` (the SessionStart entry has one, so it can still
-# speak when python3 cannot start) is not part of what runs the script.
-# A guard's or the Stop gate's command is wrapped (`...; c=$?; ... exit "$c"`,
-# hooks.json): the tail after `;` or `||` is the wrapper, not the script's args.
-_CMD = re.compile(r'/scripts/([\w.-]+)"?((?:\s+--?[\w-]+)*)\s*(?:(?:\|\||;).*)?$', re.S)
+# Every hooks.json command runs hooks/run-hook.sh (after checking its hash) as
+# `/bin/sh -c "$s" bendit <mode> <seconds> <script> [--flag...]`:
+# `... bendit guard 8 x.py;; ...` -> ('x.py', ()), `... plain 8 x.py --pre;;` ->
+# ('x.py', ('--pre',)). The tail after `;;` is the loader's refusal, not args.
+_CMD = re.compile(r'"\$s" bendit (?:guard|plain|stop|start) \d+ ([\w.-]+\.py)((?: --?[\w-]+)*);;')
+_RUN = re.compile(r'"\$s" bendit (guard|plain|stop|start) (\d+) ([\w.-]+\.py)((?: --?[\w-]+)*);;')
+
+
+def hook_run(command):
+    """(mode, seconds, script, args) a hooks.json command hands run-hook.sh,
+    or None when it cannot be read."""
+    m = _RUN.search(command or '')
+    return (m.group(1), int(m.group(2)), m.group(3), tuple(m.group(4).split())) if m else None
 
 
 def hook_key(command):
@@ -61,14 +68,15 @@ def hook_entries(kit):
 
 
 # bendit's OWN FILES (final re-review, R-2). The session-start hook records a
-# hash of the plugin's hook scripts, their data files and hooks.json; every
-# guard wrapper and the Stop wrapper re-hash them in the shell and refuse on a
-# change. PLUGIN_HASH_SH is that shell code, verbatim (guard-startup.test.sh
-# checks every wrapper carries it): a probe session gets the record a real
+# hash of the plugin's hook scripts, their data files, hooks.json and
+# hooks/run-hook.sh; run-hook.sh re-hashes them in the shell before each guard
+# and the Stop gate and refuses on a change. PLUGIN_HASH_SH is that shell code,
+# verbatim (guard-startup.test.sh checks run-hook.sh carries it): a probe session gets the record a real
 # session start writes by running the same text, so the two cannot drift --
 # not even for a file the hash cannot read.
-PLUGIN_HASH_SH = ('h=$(cd "$R" && { sha256sum hooks/hooks.json scripts/*.py scripts/*.json 2>/dev/null'
-                  ' || shasum -a 256 hooks/hooks.json scripts/*.py scripts/*.json 2>/dev/null; } | LC_ALL=C sort'
+PLUGIN_HASH_SH = ('h=$(cd "$R" && { sha256sum hooks/hooks.json hooks/run-hook.sh scripts/*.py scripts/*.json'
+                  ' 2>/dev/null || shasum -a 256 hooks/hooks.json hooks/run-hook.sh scripts/*.py scripts/*.json'
+                  ' 2>/dev/null; } | LC_ALL=C sort'
                   ' | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64); ')
 
 

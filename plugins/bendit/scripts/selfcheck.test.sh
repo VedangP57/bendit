@@ -280,17 +280,38 @@ echo "PYTHON3 MISSING FROM PATH"
 # way it would if Claude Code found python3 but the guards' shell did not.
 # Asserted, not snapshotted: the shell's wording differs (bash `command not
 # found`, dash `not found`).
+# PATH holds the basic commands (cat, sed, sha256sum or shasum, perl...) but no
+# python3: hooks.json's loader reads hooks/run-hook.sh with cat and hashes it
+# first, so an EMPTY PATH is a case of its own (below).
+NOPY="$T/nopy-bin"; mkdir -p "$NOPY"
+for c in cat sed head cut sort mkdir env grep perl shasum sha256sum; do
+  p="$(command -v "$c" 2>/dev/null)" && [ -n "$p" ] && ln -sf "$p" "$NOPY/$c"
+done
 K="$T/kit-nopy"; kitcopy "$K"
-out="$(env PATH=/nonexistent "$PY" "$K/scripts/selfcheck.py" --hook </dev/null)"; rc=$?
+out="$(env PATH="$NOPY" "$PY" "$K/scripts/selfcheck.py" --hook </dev/null)"; rc=$?
 HOOK_OUT="$out"; HOOK_RC=$rc
 loud "python3 missing for the guards"
-has "  ...quoting the shell's error" "not found" "$(field systemMessage)"
+# perl is on this PATH, and perl's exec fails without a word (exit 127): what
+# the person reads is the exit code and the fix, not the shell's `not found`.
+has "  ...quoting the exit code" "exit 127" "$(field systemMessage)"
+hasnt "  ...never 'its own code did not load' for a missing python3" "its own code did not load" "$(field systemMessage)"
 has "  ...pointing at PATH" "PATH" "$(field systemMessage)"
 # And for selfcheck itself: the fallback in hooks.json must still speak.
-session_start | env PATH=/nonexistent CLAUDE_PLUGIN_ROOT="$K" /bin/sh -c "$HOOKCMD" >"$T/o" 2>/dev/null; HOOK_RC=$?
+session_start | env PATH="$NOPY" CLAUDE_PLUGIN_ROOT="$K" /bin/sh -c "$HOOKCMD" >"$T/o" 2>/dev/null; HOOK_RC=$?
 HOOK_OUT="$(cat "$T/o")"
 loud "python3 missing for selfcheck itself (the hooks.json fallback)"
 has "  ...pointing at python3" "python3" "$(field systemMessage)"
+# An EMPTY PATH (no cat either): the loader cannot read hooks/run-hook.sh, so
+# every hook refuses (exit 2), and the session start says so on stderr, which
+# Claude Code shows the person for a SessionStart hook. Before hooks/run-hook.sh,
+# the inline wrapper still printed the JSON fallback here.
+session_start | env PATH=/nonexistent CLAUDE_PLUGIN_ROOT="$K" /bin/sh -c "$HOOKCMD" >"$T/o" 2>"$T/e"; HOOK_RC=$?
+chk "an EMPTY PATH: the session-start hook refuses (exit 2)" "$HOOK_RC" 2
+has "  ...saying the runner could not be read" "hooks/run-hook.sh changed or unreadable" "$(cat "$T/e")"
+has "  ...after the shell's own reason" "not found" "$(cat "$T/e")"
+out="$(env PATH=/nonexistent "$PY" "$K/scripts/selfcheck.py" --hook </dev/null)"
+HOOK_OUT="$out"; HOOK_RC=0
+has "an EMPTY PATH: selfcheck --hook names the PATH fix" "put /usr/bin and /bin" "$(field systemMessage)"
 
 echo
 echo "SELFCHECK ITSELF BROKEN"
@@ -326,7 +347,8 @@ K="$T/kit-unprobed"; kitcopy "$K"
 import json, sys
 p = sys.argv[1]; d = json.load(open(p))
 d['hooks']['PreToolUse'][0]['hooks'].append(
-    {'type': 'command', 'command': 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/new-guard-nobody-probed.py"', 'timeout': 10})
+    {'type': 'command', 'timeout': 10,   # the loader every hook uses, for a script nobody probed
+     'command': d['hooks']['PreToolUse'][0]['hooks'][0]['command'].replace(' block-dangerous-bash.py;;', ' new-guard-nobody-probed.py;;')})
 json.dump(d, open(p, 'w'), indent=2)
 PY
 capture "a hook selfcheck has no probe for" "$K"

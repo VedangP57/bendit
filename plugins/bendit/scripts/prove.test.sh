@@ -363,7 +363,8 @@ python3 - "$K4/hooks/hooks.json" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p))
 d['hooks']['PreToolUse'][0]['hooks'].append(
-    {'type': 'command', 'command': 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/new-guard-nobody-probed.py"', 'timeout': 10})
+    {'type': 'command', 'timeout': 10,   # the loader every hook uses, for a script nobody probed
+     'command': d['hooks']['PreToolUse'][0]['hooks'][0]['command'].replace(' block-dangerous-bash.py;;', ' new-guard-nobody-probed.py;;')})
 json.dump(d, open(p, 'w'), indent=2)
 PY
 expect_capture "a hook prove.sh has no probe for" bash "$K4/scripts/prove.sh" "$G"

@@ -210,7 +210,8 @@ def guard_files():
     seen, out = set(), []
     for entry in hooks.get('hooks', {}).get('PreToolUse', []):
         for hook in entry.get('hooks', []):
-            m = re.search(r'scripts/([\w.-]+\.py)', hook.get('command', ''))
+            # `... bendit guard 8 x.py;;` (hooks.json's loader, hooks/run-hook.sh)
+            m = re.search(r' bendit guard \d+ ([\w.-]+\.py);;', hook.get('command', ''))
             if not m or m.group(1) in seen:
                 continue
             seen.add(m.group(1))

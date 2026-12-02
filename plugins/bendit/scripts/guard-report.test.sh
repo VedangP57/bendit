@@ -137,8 +137,8 @@ FP="$T/fakeplug"; mkdir -p "$FP/hooks" "$FP/scripts"
 cp "$R" "$SD/fire_log.py" "$SD/block-dangerous-bash.py" "$FP/scripts/"
 cat >"$FP/hooks/hooks.json" <<'JSON'
 {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-  {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/g1.py\""},
-  {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/g2.py\""}]}]}}
+  {"type": "command", "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case x in x) /bin/sh -c \"$s\" bendit guard 8 g1.py;; esac"},
+  {"type": "command", "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case x in x) /bin/sh -c \"$s\" bendit guard 8 g2.py;; esac"}]}]}}
 JSON
 cat >"$FP/scripts/g1.py" <<'PY'
 RULES = ['old-date', 'future-date', 'quiet', 'busy', 'long-quiet', 'no-cond']

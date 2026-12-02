@@ -28,9 +28,12 @@ Anything else is that hook OFF: named, with its first error line, and a fix.
 CHANNELS (--hook). Healthy: no output at all. Broken: one JSON object on stdout,
 `systemMessage` for the person and `hookSpecificOutput.additionalContext` for
 the model. Exit 0 ALWAYS: a failed self-check must not stop a session starting,
-and an internal error is reported in the same JSON, never raised. hooks.json
-runs this as `python3 ... || echo '<fallback JSON>'`, so even a selfcheck that
-cannot start (no python3, an unreadable plugin folder) still speaks.
+and an internal error is reported in the same JSON, never raised.
+hooks/run-hook.sh (start mode) runs this as `python3 ... || echo '<fallback
+JSON>'`, so even a selfcheck that cannot start (no python3) still speaks. A
+hooks/run-hook.sh hooks.json cannot read (an unreadable plugin folder, no `cat`
+on PATH) or whose hash is not the one in hooks.json is refused by the command
+itself: exit 2 and one line on stderr, which Claude Code shows the person.
 
 THIS WINDOW (--session). Every check above runs the hook scripts by hand; none
 shows that Claude Code loaded them into the window the person is typing in. A
@@ -111,6 +114,8 @@ FIX_TCC = ('macOS is blocking access to the plugin folder: give your terminal ap
            'your editor) Full Disk Access in System Settings > Privacy & Security, then restart it')
 FIX_PERM = 'the file is not readable: reinstall (claude plugin install bendit@bendit) or restore its permissions'
 FIX_PY = 'python3 is not on the PATH Claude Code runs hooks with: install Python 3.9+ or add it to that PATH'
+FIX_TOOL = ('a basic command the hooks run (cat, sha256sum or shasum) is not on the PATH Claude Code runs '
+            'hooks with: put /usr/bin and /bin (and /sbin) back on that PATH')
 FIX_MISSING = 'a file of the plugin is missing: reinstall (claude plugin install bendit@bendit)'
 FIX_CRASH = 'the hook crashes: reinstall; if it persists, report it (SECURITY.md)'
 FIX_OPEN = 'it runs but lets a known-bad call through: reinstall, or revert a local edit to it'
@@ -155,6 +160,8 @@ def fix_for(err, rc):
         return FIX_PERM
     if rc == 127 or ('python3' in low and 'not found' in low):
         return FIX_PY
+    if 'not found' in low:   # hooks.json's loader runs cat and sha256sum/shasum first
+        return FIX_TOOL
     if 'no such file' in low:
         return FIX_MISSING
     return FIX_CRASH
@@ -184,11 +191,19 @@ def run_one(key, event, matcher, cmd, timeout, probe, work):
                 # missing). It refuses every call; that is not a working guard.
                 inner = '\n'.join(l for l in err.splitlines() if WRAPPER_REFUSED not in l)
                 res.update(error=first_line(inner) or first_line(err),
-                           fix=fix_for(inner, rc) if inner.strip() else FIX_START)
+                           fix=fix_for(inner, rc) if inner.strip()
+                           else FIX_PY if '(exit 127)' in err else FIX_START)
             elif rc == 2 and STARTUP_FAILED in err:
                 # Refused, but not because of the probe: a guard whose helpers
                 # did not load refuses everything. That is not a working guard.
-                res.update(error=first_line(err), fix=FIX_START)
+                # hooks.json's loader says the same when hooks/run-hook.sh is
+                # changed or unreadable; `cat` then says why (macOS's folder block).
+                low = err.lower()
+                res.update(error=first_line(err),
+                           fix=fix_for(err, rc) if ('operation not permitted' in low
+                                                    or 'permission denied' in low
+                                                    or 'no such file' in low
+                                                    or 'not found' in low) else FIX_START)
             elif rc == 2 and err.lstrip().startswith(_probes.PREFIXES):
                 res['ok'] = True
             elif rc == 0:

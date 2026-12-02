@@ -2704,15 +2704,19 @@ def _redir_reads(command: str, s, w) -> bool:
 # <<< '{"session_id":...,"stop_hook_active":false}'`) pre-writes the refusal
 # record, so the real repeat stop sees "nothing changed"; --mark and --pre
 # write marks and stamps; a guard run by hand writes the refusal log. So running
-# a hook script in a hook mode is refused, from any path, spelling (quotes,
-# escapes, a glob for its name) or interpreter, run directly (`./x.py`), fed on
-# stdin, or named in an interpreter's code (runpy, importlib). The read-only
+# a hook script in a hook mode is refused in the spellings this can read:
+# through an interpreter or shell from any folder, its name quoted, escaped or a
+# glob, run directly (`./x.py`), redirected in (`python3 < gate`), or named in
+# an interpreter's code (runpy, importlib). The read-only
 # command modes stay allowed: selfcheck (--verbose, --json, --features,
 # --session), session-brief --cwd, guard-report, prove.sh, installed-versions.
 # Copying a hook script (to run the copy) is refused too.
-# NOT CAUGHT: a script file that imports or runs the gate, a module name or path
-# assembled from pieces, a copy made by a reader (`cat x > y.py`), a path held in
-# a variable from an earlier call.
+# NOT CAUGHT (this is text, so best effort): a script file that imports or runs
+# the gate, a module name or path assembled from pieces, a copy made by a reader
+# (`cat x > y.py`), a path held in a variable from an earlier call, and the gate
+# run from stdin, a file descriptor, a process substitution, xargs or find -exec.
+# What HOLDS is the Stop gate's tamper check (require-verification.py): a record
+# changed during a tool call makes the next stop refuse.
 HOOK_BY_HAND_REASON = ('[bendit] bendit\'s hook scripts (the Stop gate require-verification.py, '
                        'its --mark and --pre, and the guards) are Claude Code\'s to run, not '
                        'yours: run by hand they write the record the Stop gate judges this turn '
@@ -2810,19 +2814,32 @@ def writes_bendit_state(command: str, simples):
         # "$X"`, `cd -`, popd) might be `.claude` itself, so a dot-glob relative
         # word is judged as if it were there; so it is when the payload has no
         # cwd at all.
-        inside = []
+        # The folders are COMPOSED in order: `cd .claude && cd sub` may leave the
+        # shell in .claude/sub, so each relative cd is resolved against every
+        # folder possible so far (a failed cd leaves the shell where it was, so
+        # the earlier ones stay possible too).
+        cwds = ['']            # '' is the payload's cwd (or none): relative words as written
         unknown = not _CWD[0]
         for s in everything:
             if s.argv and os.path.basename(s.argv[0]) in ('cd', 'pushd', 'popd'):
+                verb = os.path.basename(s.argv[0])
                 args = [a for a in s.argv[1:] if not a.startswith('-') or a == '-']
-                if not args or args[0] == '-' or os.path.basename(s.argv[0]) == 'popd':
-                    unknown = unknown or bool(args) or os.path.basename(s.argv[0]) == 'popd'
+                if verb == 'popd' or (args and (args[0] == '-' or args[0][:1] == '+')):
+                    unknown = True
                     continue
-                for f in _canon_forms(args[0]):
+                new = []
+                for f in _canon_forms(args[0] if args else '~'):
+                    f = _expand_word(f)
                     if '$' in f or '`' in f:
                         unknown = True
-                    elif f not in inside:
-                        inside.append(f)
+                    elif os.path.isabs(f):
+                        new.append(os.path.normpath(f))
+                    else:
+                        new += [os.path.normpath(os.path.join(c, f)) if c else os.path.normpath(f) for c in cwds]
+                for n in new:
+                    if n not in cwds and len(cwds) < 64:
+                        cwds.append(n)
+        inside = [c for c in cwds if c]
         if unknown:
             inside.append(_MAYBE_CLAUDE)
         in_state = bool(_CWD[0]) and _names_state(_CWD[0])

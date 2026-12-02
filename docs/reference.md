@@ -450,15 +450,20 @@ It refuses:
 - running one of bendit's hook scripts by hand (the same rule id): the Stop
   gate `require-verification.py` in any mode but `--trust` (which has its own
   rule), each guard, `post-edit-review.py`, `warn-suppressed-stderr.py`, and
-  `selfcheck.py --hook` / `session-brief.py --hook`, from any path, spelling
-  or interpreter, run directly, fed on stdin, or named in an interpreter's
-  code; copying one of them too. Run by hand, they write the record the Stop
+  `selfcheck.py --hook` / `session-brief.py --hook`: through an interpreter or
+  shell from any folder, with its name quoted, escaped or as a glob, run
+  directly, redirected into an interpreter (`python3 < gate`), or named in an
+  interpreter's code; copying one of them too. Run by hand, they write the record the Stop
   gate judges a turn by (a payload fed to the gate pre-writes its refusal
   record). Allowed: the read-only modes `/bendit:doctor` uses (`selfcheck.py`
   `--verbose`, `--json`, `--features`, `--session`), `session-brief.py --cwd`,
   `guard-report.py`, `prove.sh`, `installed-versions.py`. Not caught: a script
   file that imports or runs the gate, a module name or path assembled from
-  pieces, a copy made by a reader (`cat x > y.py`), a path held in a variable;
+  pieces, a copy made by a reader (`cat x > y.py`), a path held in a variable,
+  and the gate run from its stdin, a file descriptor, a process substitution,
+  `xargs` or `find -exec` (`python3 <(cat gate)`, `python3 - < gate`, `/dev/stdin`, `/dev/fd/N`, `cat gate | python3`, `xargs python3`, `find -exec python3 {}`, `runpy.run_path(sys.argv[1])`). This text rule is best
+  effort; what holds is the Stop gate's tamper check (see [the Stop
+  gate](#the-stop-gate-in-detail));
 - any command that names bendit-flow's store (`flow-db-access`):
   `bendit-flow.db` (and its `-wal`, `-shm`, `-journal`), the bendit-flow home
   (`~/.bendit-flow`, `$HOME/.bendit-flow`, a user home's `.bendit-flow`,
@@ -600,6 +605,24 @@ was marked since this gate's last refusal (or it has not refused yet), at most
 3 times a turn; its count lives in the session index (`refusals/<session>`). A
 record the gate cannot use (a folder, a link, unreadable or unwritable) is
 treated as tampering: the gate refuses and asks you to remove it.
+
+**The tamper check.** Text rules cannot list every way to start a program, and
+the gate is a script: fed a payload by hand, it writes its record exactly as a
+real stop would. So `--pre` snapshots the gate's record and each repo's
+`verified` stamp (content hash, mtime, inode, or absent) when a shell command
+starts, and `--mark` compares when it ends. A stop also checks every command
+that never reported back (another guard denied it, or it was interrupted) and
+marks it checked, so a stop run during a command is reported by that
+command's own `--mark`. Only the gate writes its record, and a stop never runs
+during a tool call, so any change made during one is tampering: the next stop
+refuses, whatever the progress rule or the cap would say, throws the forged
+record (and a `verified` stamp written during the call) away, and tells you.
+`verified` may change during a call that runs bendit's verify (`verify.sh`,
+a verify skill's `bin/verify-<name>`). Not covered: a forgery that runs after
+its command returned (a background job), a program that also rewrites these
+snapshots, a command whose `--pre` did not run (an older hooks.json, no
+`tool_use_id`), and another session's `/bendit:verify` in the same repo while
+a command of this session runs (refused: fails closed).
 Otherwise it is allowed, shown to you, and recorded in
 `.claude/.bendit-state/let-through-<session>`, which the session brief counts
 ("N turns ended with code NOT verified in the last 7 days"). Any stop that rests on evidence a file could fake is said to

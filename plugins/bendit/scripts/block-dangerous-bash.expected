@@ -2540,6 +2540,38 @@ If this is genuinely required, ask the human to run it.
 exit 0
 (silent)
 
+=== state: cd .claude && cd sub && touch ../.b*/x
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: cd .claude; cd sub; touch ../.b*/x
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: cd .claude/skills && cd .. && mkdir .b*/x
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: pushd .claude, cd sub, touch ../.b*
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: cd src && cd lib && touch ../.b*/x
+exit 0
+(silent)
+
+=== CONTROL: cd .claude && cd sub && ls ../.b*
+exit 0
+(silent)
+
 === state: payload cwd .claude, touch .b*/x
 exit 2
 --- stderr

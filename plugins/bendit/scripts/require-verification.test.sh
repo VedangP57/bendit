@@ -1428,6 +1428,68 @@ gate._judge = boom
 sys.exit(gate.run([]))' "$H" >/dev/null 2>&1; echo $?; }
 chk "a crash on a repeat stop: let through" "$(crashpg)" 0
 chk "... and counted as an unverified turn" "$(lt_count cr1)" 1
+
+echo
+echo "  THE TAMPER CHECK -- the Stop gate run by hand during a tool call"
+# Review fix round 3: no reading of command text can list every way to start a
+# program, and the gate run by hand (fed a payload) pre-writes its own refusal
+# record, so the real repeat stop saw "nothing changed" and let the turn end.
+# Each Bash call is bracketed the way Claude Code brackets it: --pre, the
+# command, --mark. A record or `verified` stamp that changed during the call is
+# tampering, and the next stop REFUSES whatever the progress rule says.
+bcall() { # bcall <sid> <tool_use_id> <command> -- one Bash tool call, run for real
+  local p; p=$(python3 -c 'import json,sys; print(json.dumps({"session_id":sys.argv[1],"tool_use_id":sys.argv[2],
+"tool_name":"Bash","tool_input":{"command":sys.argv[3]},"cwd":sys.argv[4]}))' "$1" "$2" "$3" "$PG")
+  python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+  ( cd "$PG" && eval "$3" ) >/dev/null 2>&1
+  python3 "$H" --mark <<<"$p" >/dev/null 2>&1
+}
+forged() { printf '{"session_id":"%s","cwd":"%s","stop_hook_active":false}' "$1" "$PG"; }
+REC="$BENDIT_VERIFY_INDEX/refusals"
+for form in procsub findexec runpy; do
+  sid="tf-$form"
+  marks "$sid" "$PG/src/$form-1.ts"
+  pwant "$sid" false "tamper $form: the first stop refuses (the real record)" 2
+  marks "$sid" "$PG/src/$form-2.ts"
+  before=$(cat "$REC/$sid" 2>/dev/null)
+  case "$form" in
+    procsub)  cmd="python3 <(cat '$H') <<< '$(forged "$sid")'" ;;
+    findexec) cmd="find '$SD' -name require-verification.py -exec python3 {} \\; <<< '$(forged "$sid")'" ;;
+    runpy)    cmd="python3 -c 'import runpy,sys; sys.argv=[sys.argv[1]]; runpy.run_path(sys.argv[0], run_name=\"__main__\")' '$H' <<< '$(forged "$sid")'" ;;
+  esac
+  bcall "$sid" "u-$form" "$cmd"
+  chk "tamper $form: the forgery really rewrote the record" \
+      "$([ "$(cat "$REC/$sid" 2>/dev/null)" != "$before" ] && echo rewritten || echo unchanged)" rewritten
+  pwant "$sid" true "tamper $form: the real repeat stop REFUSES (forged record caught)" 2
+  chk "... and tells the person" "$(grep -c 'TAMPERING' <<<"$EXPECT_STDERR")" 1
+  chk "... and no let-through was recorded" "$(lt_count "$sid")" 0
+done
+# The forged record was thrown away and replaced by the gate's own: the next
+# repeat stop with nothing new is judged as usual (let through, said).
+pwant tf-runpy true "tamper: after the tampered stop, a repeat stop with nothing new is judged as usual" 0
+
+# CONTROLS: a genuine refusal, a Bash call that changes none of it, a call
+# another guard denied (--pre with no --mark), then a real repeat stop with no
+# changes: let through, exactly as before.
+marks tc1 "$PG/src/c1.ts"
+pwant tc1 false "tamper control: the first stop refuses" 2
+bcall tc1 u-ok1 "ls src >/dev/null"
+p=$(printf '{"session_id":"tc1","tool_use_id":"u-denied","tool_name":"Bash","tool_input":{"command":"rm -rf /"},"cwd":"%s"}' "$PG")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+pwant tc1 true "tamper control: a quiet call and a denied one, then nothing new -> let through" 0
+chk "... said as nothing changed, not as tampering" "$(said "$EXPECT_STDOUT" | grep -c 'nothing changed since')" 1
+# /bendit:verify writes `verified` during its call: that is not tampering.
+marks tv1 "$PG/src/v1.ts"
+pwant tv1 false "verify: the first stop refuses" 2
+bcall tv1 u-verify "bash '$SD/verify.sh' >/dev/null 2>&1; mkdir -p .claude/.bendit-state; touch -t 203001011200 .claude/.bendit-state/verified"
+pwant tv1 true "verify: a verified stamp written by a verify.sh call is not tampering" 0
+# ...but the same stamp written by any other call is.
+rm -f "$PG/.claude/.bendit-state/verified"
+marks tv2 "$PG/src/v2.ts"
+pwant tv2 false "forged verified: the first stop refuses" 2
+bcall tv2 u-forge-verified "python3 -c 'import os; open(os.path.join(\".claude\", \".bendit\" + \"-state\", \"verified\"), \"w\").close()'"
+pwant tv2 true "forged verified: a stamp written by another call -> REFUSED as tampering" 2
+chk "... and the forged stamp is gone" "$([ -e "$PG/.claude/.bendit-state/verified" ] && echo kept || echo gone)" gone
 rm -rf "$PG"
 
 expect_verify || fail=$((fail+1))

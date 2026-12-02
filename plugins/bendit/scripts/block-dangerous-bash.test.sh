@@ -787,6 +787,14 @@ run 2 "state: cd .claude && mkdir -p .b*/x"          'cd .claude && mkdir -p .b*
 run 2 "state: cd to an unknown folder, then a glob"  'cd "$(dirname "$P")" && touch .b*/verified'
 run 2 "state: no payload cwd, a dot-glob into it"    'touch .b*/verified'
 run 0 "CONTROL: cd .claude && ls .b*"                'cd .claude && ls .b*'
+# Fix round 3: cd targets compose, each relative one resolved against every
+# folder possible so far.
+run 2 "state: cd .claude && cd sub && touch ../.b*/x"  'cd .claude && cd sub && touch ../.b*/verified'
+run 2 "state: cd .claude; cd sub; touch ../.b*/x"      'cd .claude; cd sub; touch ../.b*/verified'
+run 2 "state: cd .claude/skills && cd .. && mkdir .b*/x" 'cd .claude/skills && cd .. && mkdir -p .b*/x'
+run 2 "state: pushd .claude, cd sub, touch ../.b*"     'pushd .claude && cd sub && touch ../.b*/verified'
+run 0 "CONTROL: cd src && cd lib && touch ../.b*/x"    'cd src && cd lib && touch ../.b*/x'
+run 0 "CONTROL: cd .claude && cd sub && ls ../.b*"     'cd .claude && cd sub && ls ../.b*'
 BSG=$(mktemp -d); mkdir -p "$BSG/.claude/.bendit-state" "$BSG/src"
 run_cwd 2 "state: payload cwd .claude, touch .b*/x"  "$BSG/.claude" 'touch .b*/verified'
 run_cwd 2 "state: payload cwd .claude, mkdir .b*/x"  "$BSG/.claude" 'mkdir -p .b*/x'

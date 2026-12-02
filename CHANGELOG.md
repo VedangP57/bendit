@@ -36,11 +36,20 @@ own data.
   cmp and read-only git. The skip note the Stop gate asks for stays writable,
   and bendit's own code can still be run from the installer's copy. If the
   Stop gate's refusal record is not a file it can use, the gate refuses and
-  asks you to remove it. Running one of bendit's hook scripts by hand (the Stop
-  gate with a payload, `--mark`, `--pre`, a guard, `selfcheck.py --hook`) is
-  refused too; `/bendit:doctor`'s read-only modes are not. Best effort for the
-  shell: not caught are a script file that imports the gate's code, a copy
-  made with `cat`, and a path a program assembles from pieces at run time, or that a script file the command runs builds; a path held in a variable set by an earlier call; a list of paths fed through a `while read` loop; and deleting a folder far above a repo's state.
+  asks you to remove it. The common ways of running one of bendit's hook
+  scripts by hand (the Stop gate with a payload, `--mark`, `--pre`, a guard,
+  `selfcheck.py --hook`) are refused too; `/bendit:doctor`'s read-only modes
+  are not. That text rule is best effort (it misses, among others,
+  `python3 <(cat gate)`, `python3 - < gate`, `/dev/stdin`, `/dev/fd/N`, `cat gate | python3`, `xargs python3`, `find -exec python3 {}`, `runpy.run_path(sys.argv[1])`). What holds is a **tamper check**: the Stop gate's
+  record and the `verified` stamp are snapshotted when each shell command
+  starts and compared when it ends; a change made during a command makes the
+  next stop refuse, whatever the progress rule or the cap would say, discards
+  the forged record and tells you. Not covered by it: a forgery that runs after
+  its command returned (a background job), a program that also rewrites the
+  snapshots, a command whose start snapshot did not run, and another
+  session's `/bendit:verify` in the same repo during a command (refused:
+  fails closed). Best effort for the shell: not caught are a script file that
+  imports the gate's code, a copy made with `cat`, and a path a program assembles from pieces at run time, or that a script file the command runs builds; a path held in a variable set by an earlier call; a list of paths fed through a `while read` loop; and deleting a folder far above a repo's state.
 - **A second refusal on progress, and an unverified-turn count.** When a Stop
   hook already refused this turn (bendit's own gate, or bendit-flow's
   continue-workflow), bendit's Stop gate refuses again if code changed since its

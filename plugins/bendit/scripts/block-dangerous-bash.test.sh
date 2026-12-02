@@ -2068,6 +2068,14 @@ run 2 "flow: backtick in \$(( ))"                      'echo $(( `cat ~/.bendit-
 run 0 "CONTROL: plain arithmetic"                      'echo $(( 1 + 2 )); (( n++ )); x=$(( n * 2 ))'
 run 0 "CONTROL: \${x:-default} with a harmless default" 'echo "${HOME:-/tmp}" ${x:-$(date +%s)}'
 run 0 "CONTROL: arithmetic on a harmless substitution" 'echo $(( $(wc -l < README.md) + 1 ))'
+# R-5 (final re-review): inside a DOUBLE-quoted ${...}, single quotes are
+# ordinary characters and $( ) still runs (bash and zsh): `: "${x:-'$(echo
+# RAN >&2)'}"` prints RAN. Unquoted, ${x:-'...'} does quote, and stays allowed.
+run 2 "R-5: \"\${x:-'\$(rm -rf ~/work)'}\""              "echo \"\${x:-'\$(rm -rf ~/work)'}\""
+run 2 "R-5: : \"\${x:-'\$(git push --force ...)'}\""     ": \"\${x:-'\$(git push --force origin main)'}\""
+run 2 "R-5: nested, \"\${a:-\${b:-'\$(rm -rf /)'}}\""   "echo \"\${a:-\${b:-'\$(rm -rf /)'}}\""
+run 0 "R-5 CONTROL: unquoted \${x:-'\$(rm ...)'} is quoted text" "echo \${x:-'\$(rm -rf ~/work)'}"
+run 0 "R-5 CONTROL: \"\${x:-'it''s'}\" -- quotes, no command"  "echo \"\${x:-'it''s'}\""
 
 echo
 echo "THE APPROVAL FLAG IN EVERY SPELLING, PROGRAM HIDDEN (final security review, I1)"

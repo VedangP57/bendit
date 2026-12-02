@@ -6701,6 +6701,32 @@ exit 0
 exit 0
 (silent)
 
+=== R-5: "${x:-'$(rm -rf ~/work)'}"
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== R-5: : "${x:-'$(git push --force ...)'}"
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: force push — use --force-with-lease, and never on a shared branch.
+If this is genuinely required, ask the human to run it.
+
+=== R-5: nested, "${a:-${b:-'$(rm -rf /)'}}"
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: recursive delete (rm -r, with or without -f). Only a folder inside /tmp or $TMPDIR, or a known build cache inside the project (.next, .turbo, .parcel-cache, .pytest_cache, __pycache__, node_modules/.cache, node_modules/.vite), may be deleted — run anything else yourself.
+If this is genuinely required, ask the human to run it.
+
+=== R-5 CONTROL: unquoted ${x:-'$(rm ...)'} is quoted text
+exit 0
+(silent)
+
+=== R-5 CONTROL: "${x:-'it''s'}" -- quotes, no command
+exit 0
+(silent)
+
 === approval: "$RV" with --tr''ust
 exit 2
 --- stderr

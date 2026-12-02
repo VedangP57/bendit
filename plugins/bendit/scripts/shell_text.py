@@ -197,13 +197,16 @@ class _Lexer:
         for k in range(max(a, 0), min(b, self.n)):
             self.code[k] = 1
 
-    def lex_inside(self, a, b, braces=False):
+    def lex_inside(self, a, b, braces=False, dq=False):
         """The body t[a:b] of a $(( )), (( )) or ${ } runs every command
         substitution in it ($( ) and backticks, nested ones included), so each
         is lexed as a command -- the guards used to skip these bodies whole,
         and `echo $(( $(rm -rf /) ))` hid its rm from every rule (final
-        reviews, I4). Inside ${ } a single-quoted word is literal (bash's
-        ${x:-'...'}); inside $(( )) there are no quotes."""
+        reviews, I4). Inside an UNQUOTED ${ } a single-quoted word is literal
+        (${x:-'...'}); inside a ${ } within double quotes (dq) a single quote
+        is an ordinary character and `"${x:-'$(rm -rf ~)'}"` runs the rm, in
+        bash and zsh (final re-review, R-5); inside $(( )) there are no
+        quotes."""
         t = self.t
         i = a
         while i < b:
@@ -211,7 +214,7 @@ class _Lexer:
             if c == '\\':
                 i += 2
                 continue
-            if braces and c == "'":
+            if braces and c == "'" and not dq:
                 j = t.find("'", i + 1, b)
                 i = b if j == -1 else j + 1
                 continue
@@ -229,7 +232,7 @@ class _Lexer:
                 continue
             if t.startswith('${', i):
                 j = _match_close(t, i + 1, b, '{', '}')
-                self.lex_inside(i + 2, max(i + 2, j - 1), braces=True)
+                self.lex_inside(i + 2, max(i + 2, j - 1), braces=True, dq=dq)
                 i = j
                 continue
             i += 1
@@ -270,7 +273,7 @@ class _Lexer:
                 continue
             if t.startswith('${', i):
                 j = _match_close(t, i + 1, end, '{', '}')
-                self.lex_inside(i + 2, max(i + 2, j - 1), braces=True)
+                self.lex_inside(i + 2, max(i + 2, j - 1), braces=True, dq=True)
                 buf.append(t[i:j])
                 i = j
                 continue

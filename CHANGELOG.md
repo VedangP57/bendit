@@ -216,7 +216,9 @@ closes (each with a test that failed first):
   those files.
 - **Arithmetic and default values hide no command.** A command inside
   `$(( ))`, `(( ))` or `${x:-...}` (and `:=`, `:+`, `:?`) is now judged like
-  any other; before, every Bash rule missed it.
+  any other, also between single quotes inside a double-quoted `${...}`
+  (`"${x:-'$(...)'}"`, where the shell still runs it); before, every Bash
+  rule missed it.
 - **A guard that runs out of time refuses.** A guard Claude Code stops at its
   timeout lets the call through, and a long command could cause that. Each
   bendit hook now runs under a hard alarm in its `hooks.json` wrapper (8

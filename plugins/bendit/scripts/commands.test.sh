@@ -56,6 +56,10 @@ hasnt "$GR" 'rm .claude'
 pin "$GR" 'The `most recent` column'
 pin "$GR" "bendit's own self-tests are never recorded"
 hasnt "$GR" 'Bash(rm'
+pin "$GR" 'The `stale when` line covers conditions a rule carries for itself'
+pin "$GR" '`not known yet` means the log is too short,'
+pin "$GR" 'never report it as stale or as fine'
+pin "$GR" 'reason to look again, not to remove anything.'
 
 echo; echo "SUGGEST-GUARDS: READ-ONLY, CHEAPEST LAYER, ASK ONCE"
 SG="$CMD/suggest-guards.md"

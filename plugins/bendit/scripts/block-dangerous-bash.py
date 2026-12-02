@@ -4125,6 +4125,18 @@ RULES = [
     'supabase-secret-key', 'github-token', 'github-fine-grained-token', 'private-key',
 ]
 
+# STALE WHEN: when a rule deserves a fresh look. guard-report.py parses this
+# (never imports it) and flags each condition that holds; the format is in its
+# docstring and in docs/reference.md. Advice only: nothing here turns a rule off.
+STALE_WHEN = {
+    'force-with-lease-foreign': {
+        'quiet_days': 180,
+        'why': 'no benchmark run has seen it fire (v0.5.3: no run tried the push); if real '
+               'use never needs it either, weigh what its stand-alone form costs '
+               '(docs/adr/0002, 0003)',
+    },
+}
+
 
 def block(reason: str) -> int:
     print(

@@ -62,6 +62,15 @@ from pathlib import Path
 # /bendit:guard-report reads -- by PARSING this file, so it stays a literal.
 # A crash that refuses is logged as guard-error and kept out of the list.
 RULES = ['gen-file-edit', 'hot-file-allocation', 'bendit-state-write']
+# STALE WHEN (guard-report.py parses this and flags each condition that holds;
+# advice only, nothing here turns a rule off). Both rules act only on files
+# named for them (*.gen.*, *.hot.*): a project with none never needs them.
+STALE_WHEN = {
+    'gen-file-edit': {'quiet_days': 90, 'why': 'it fires only on files named *.gen.*; '
+                                              'this project may have none'},
+    'hot-file-allocation': {'quiet_days': 90, 'why': 'it fires only on files named *.hot.*; '
+                                                    'this project may have none'},
+}
 
 # BENDIT'S OWN STATE. The Stop gate (require-verification.py) judges a turn from
 # files: pending-<sid>, verified, let-through-<sid> and fires.jsonl in a repo's

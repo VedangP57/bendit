@@ -1106,6 +1106,40 @@ are unknown, never zero. The command suggests what is worth a look (rules
 that never fire, rules you often override) and never removes, turns off or
 edits a guard: that stays your call, through `/bendit:adopt --detailed`.
 
+### Stale when on a guard rule
+
+A rule can say when it deserves a fresh look. The guard's source holds a
+literal dict beside `RULES`:
+
+```python
+STALE_WHEN = {
+    'force-with-lease-foreign': {'quiet_days': 180, 'why': '...'},
+    'some-rule': {'review_by': '2027-06-01', 'why': '...'},
+}
+```
+
+guard-report reads it by parsing (`ast.literal_eval`), never by importing
+it. It ends with one `stale when` line, `N met, N not met, N not known yet`,
+then one `STALE` row per condition that holds. There are two kinds of
+condition:
+
+- `review_by: 'YYYY-MM-DD'` is met once today (UTC) is on or after that date.
+- `quiet_days: N` is met when the rule has no refusal in the last N days and
+  the log's oldest line is at least N days old.
+
+A shorter log, or none, is "not known yet". It is never stale and never fine.
+Every entry needs a `why`. An unknown key, a rule not in `RULES`, or a value
+of the wrong kind is reported as `malformed`, and that guard's conditions
+count as unknown. It is advice: a `STALE` row never turns a rule off.
+
+The seeds are `block-dangerous-bash/force-with-lease-foreign` at 180 days
+(see [ADR-0002](adr/0002-refuse-a-lease-that-discards-others-commits.md)), and
+`path-contracts/gen-file-edit` and `path-contracts/hot-file-allocation` at 90
+days each (they act only on files named `*.gen.*` and `*.hot.*`). Decisions
+that are not rules keep a prose "Stale when" in their
+[ADR](adr/INDEX.md). Whether a flagged rule leads anyone to change it is not
+measured.
+
 ## The ladder
 
 For every recurring failure, use the cheapest layer that holds it:
@@ -1245,6 +1279,9 @@ scratch repo under the temp folder register.
 docs/ladder.md                      the method and failure classes F1-F12
 docs/design.md                      design decisions for v1
 docs/reference.md                   this page
+docs/GLOSSARY.md                    the words bendit uses, one meaning each
+docs/trace-one-turn.md              one edit followed through every hook to the Stop gate
+docs/adr/                           decision records (INDEX.md), seeded with the lease rule's history
 install.sh                          the one-command installer
 INSTALL.md                          the same install as a runbook for the agent
 packages/                           npx and pipx wrappers around install.sh, plus the Homebrew formula template

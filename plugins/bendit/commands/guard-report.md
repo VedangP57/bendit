@@ -36,6 +36,13 @@ Explain the result in plain words:
 - `skipped N unreadable lines` means some lines were damaged. Report the
   number as given.
 
+- The `stale when` line covers conditions a rule carries for itself, saying
+  when it deserves a fresh look (for example "no refusal in 180 days"). Name
+  each `STALE` row and its reason. `not known yet` means the log is too short,
+  or missing, so the answer is unknown: never report it as stale or as fine.
+  `malformed` means a guard's condition could not be read; say so. Stale is a
+  reason to look again, not to remove anything.
+
 Then suggest what is worth a look, and nothing more:
 
 - rules that never fire in a long window may not fit this project;

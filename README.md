@@ -269,7 +269,10 @@ If something is still open, it ends with "What to do next:" and numbered steps i
   refused (a quote of the corrected command alone can still hold), and every
   proposal and your answer are logged beside the fire log (not yet measured in
   real use).
-  `/bendit:guard-report` shows which rules refused something lately, and which never do.
+  `/bendit:guard-report` shows which rules refused something lately, and which never do,
+  and flags a rule whose own "stale when" condition holds (advice; not yet measured).
+  Why a rule is the way it is: [decision records](docs/adr/INDEX.md),
+  [glossary](docs/GLOSSARY.md), and [one turn traced through every hook](docs/trace-one-turn.md).
 
 What is a wall and what is a suggestion:
 

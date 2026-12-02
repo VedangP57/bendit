@@ -111,6 +111,20 @@ own data.
   given to its runner, and the report says whether the harness's command names
   it. It writes nothing, and it is not a verification. Not measured: whether
   it finds flakes people then fix.
+- **"Stale when" on guard rules, and decision records.** A guard may give a
+  rule a condition for a fresh look (`STALE_WHEN`: a `review_by` date, or
+  `quiet_days`: no refusal in N days of a log at least that old).
+  `/bendit:guard-report` flags each one that holds, says "not known yet" when
+  the log is too short, and names a malformed entry. It never turns a rule
+  off. The seeds are the lease rule (180 days) and the `*.gen.*`/`*.hot.*`
+  rules (90 days). New:
+  - `docs/adr/`, with an INDEX and three records of the lease rule's history:
+    the lease allowed by design (v0.1.0), refused when it would discard
+    someone else's commits (v0.5.3), and the stand-alone form with its one
+    reversal;
+  - `docs/GLOSSARY.md`;
+  - `docs/trace-one-turn.md`, which follows one edit through every hook to
+    the Stop gate.
 - **Doctor tiers.** `/bendit:doctor`'s self-check ends with one verdict line:
   READY, DEGRADED (only an optional advice hook is not running) or BLOCKED (a
   guard is off or could not be checked). Advice hooks are marked `optional`

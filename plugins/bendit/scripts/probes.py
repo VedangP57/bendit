@@ -67,9 +67,9 @@ def hook_entries(kit):
 # checks every wrapper carries it): a probe session gets the record a real
 # session start writes by running the same text, so the two cannot drift --
 # not even for a file the hash cannot read.
-PLUGIN_HASH_SH = ('h=$(cd "$R" && { shasum -a 256 hooks/hooks.json scripts/*.py scripts/*.json 2>/dev/null'
-                  ' || sha256sum hooks/hooks.json scripts/*.py scripts/*.json 2>/dev/null; } | LC_ALL=C sort'
-                  ' | { shasum -a 256 2>/dev/null || sha256sum; } | cut -c1-64); ')
+PLUGIN_HASH_SH = ('h=$(cd "$R" && { sha256sum hooks/hooks.json scripts/*.py scripts/*.json 2>/dev/null'
+                  ' || shasum -a 256 hooks/hooks.json scripts/*.py scripts/*.json 2>/dev/null; } | LC_ALL=C sort'
+                  ' | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64); ')
 
 
 def plugin_digest(kit):

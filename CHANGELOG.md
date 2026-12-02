@@ -202,7 +202,8 @@ closes (each with a test that failed first):
   data files and `hooks.json`, and each guard's and the Stop gate's shell
   wrapper hashes them again before trusting them; a change refuses the call,
   or the stop (a repeat stop is let through, telling you it is NOT
-  verified). Hooks never load a cached `.pyc` in place of the source. Each
+  verified). Hooks never load a `.pyc` from the plugin's own folder: their compiled
+  code is cached in bendit's state folder. Each
   guard and the Stop gate run behind that wrapper: a guard that crashes, does
   not parse or is killed refuses the call, and a Stop gate that cannot run
   refuses the stop once and tells you on the next.

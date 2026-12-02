@@ -329,15 +329,17 @@ selfcheck entry in `hooks.json`) writes, once per session and plugin root, a
 hash of `hooks/hooks.json`, `scripts/*.py` and `scripts/*.json` to
 `<session index>/plugin-files/<session>-<root key>` (a resumed session keeps
 the first record). Each guard's wrapper and the Stop wrapper compute the same
-hash in the shell (`shasum -a 256`, or `sha256sum`) before Python runs, and
+hash in the shell (`sha256sum`, or `shasum -a 256`) before Python runs, and
 refuse on a change or a missing record; the Stop wrapper lets a repeat stop
 through with a message to the person that the turn is NOT verified. Python
-runs as `python3 -I -S -X pycache_prefix=/dev/null/bendit`: no `PYTHON*`
-variable, user or site packages, and no `.pyc` read in place of the hashed
+runs as `python3 -I -S -X pycache_prefix=<session index>/pycache`: no
+`PYTHON*` variable, user or site packages, and no `.pyc` from the plugin's
+`__pycache__` read in place of the hashed
 source. The record is in every shell call's tamper snapshot.
 Dev mode (a plugin root inside `$CLAUDE_PROJECT_DIR`) is not checked. Not
 covered: a change made before the session started, and a command that
-rewrites both the plugin and the record.
+rewrites bendit's own state as well (the record, or the compiled-code cache
+under the session index).
 
 Plugin options: `integrationBranch` (the branch `/bendit:ship` and
 `/bendit:review-diff` compare against; empty means detect) and `zshGuard` (default on).

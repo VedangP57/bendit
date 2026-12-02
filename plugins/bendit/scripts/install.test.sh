@@ -525,13 +525,15 @@ chk "space: nothing new in the project" "$(cd "$F/my app" && git status --porcel
 
 echo "bendit-flow offer"
 # A kit that also carries bendit-flow's installer: a stub that logs what it was run with to
-# $HOME/flow.log, and fails when $HOME/flow-fails exists.
+# $HOME/flow.log, and fails when $HOME/flow-fails exists. Its fd 3 probe runs in a subshell
+# with `true`: under dash (Linux's /bin/sh) a redirection error on the special builtin `:`
+# exits the whole $( ), which logged neither open nor closed (Linux CI, v0.6.0).
 KIT2="$T/kit2"; mkdir -p "$KIT2/plugins/bendit/.claude-plugin" "$KIT2/plugins/bendit-flow"
 printf '{"version":"%s"}\n' "$VERSION" > "$KIT2/plugins/bendit/.claude-plugin/plugin.json"
 cat > "$KIT2/plugins/bendit-flow/install.sh" <<'FLOW'
 #!/bin/sh
 l=""; IFS= read -r l || l="<nothing>"
-echo "flow-install [BENDIT_FLOW_VERSION=${BENDIT_FLOW_VERSION:-}] [stdin=$l] [fd3=$( { : <&3; } 2>/dev/null && echo open || echo closed)]" >> "$HOME/flow.log"
+echo "flow-install [BENDIT_FLOW_VERSION=${BENDIT_FLOW_VERSION:-}] [stdin=$l] [fd3=$( (true <&3) 2>/dev/null && echo open || echo closed)]" >> "$HOME/flow.log"
 [ -e "$HOME/flow-fails" ] && { echo "flow stub: download failed" >&2; exit 1; }
 echo "flow stub: installed"
 FLOW

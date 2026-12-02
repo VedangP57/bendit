@@ -197,6 +197,43 @@ class _Lexer:
         for k in range(max(a, 0), min(b, self.n)):
             self.code[k] = 1
 
+    def lex_inside(self, a, b, braces=False):
+        """The body t[a:b] of a $(( )), (( )) or ${ } runs every command
+        substitution in it ($( ) and backticks, nested ones included), so each
+        is lexed as a command -- the guards used to skip these bodies whole,
+        and `echo $(( $(rm -rf /) ))` hid its rm from every rule (final
+        reviews, I4). Inside ${ } a single-quoted word is literal (bash's
+        ${x:-'...'}); inside $(( )) there are no quotes."""
+        t = self.t
+        i = a
+        while i < b:
+            c = t[i]
+            if c == '\\':
+                i += 2
+                continue
+            if braces and c == "'":
+                j = t.find("'", i + 1, b)
+                i = b if j == -1 else j + 1
+                continue
+            if t.startswith('$((', i):
+                j = _match_close(t, i + 1, b, '(', ')')
+                self.lex_inside(i + 3, max(i + 3, j - 2))
+                i = j
+                continue
+            if t.startswith('$(', i):
+                self._mark(i, i + 2)
+                i = self.lex(i + 2, b, ')', True)
+                continue
+            if c == '`':
+                i = self.backtick(i, b)
+                continue
+            if t.startswith('${', i):
+                j = _match_close(t, i + 1, b, '{', '}')
+                self.lex_inside(i + 2, max(i + 2, j - 1), braces=True)
+                i = j
+                continue
+            i += 1
+
     def read_dquote(self, i, end):
         """From just past an opening `"`: (index past the close, value) or None."""
         t, buf = self.t, []
@@ -216,6 +253,7 @@ class _Lexer:
                 continue
             if t.startswith('$((', i):
                 j = _match_close(t, i + 1, end, '(', ')')
+                self.lex_inside(i + 3, max(i + 3, j - 2))
                 buf.append(t[i:j])
                 i = j
                 continue
@@ -232,6 +270,7 @@ class _Lexer:
                 continue
             if t.startswith('${', i):
                 j = _match_close(t, i + 1, end, '{', '}')
+                self.lex_inside(i + 2, max(i + 2, j - 1), braces=True)
                 buf.append(t[i:j])
                 i = j
                 continue
@@ -316,6 +355,7 @@ class _Lexer:
             if t.startswith('$((', i):
                 j = _match_close(t, i + 1, end, '(', ')')
                 self._mark(i, j)
+                self.lex_inside(i + 3, max(i + 3, j - 2))
                 add(t[i:j], True)
                 i = j
                 continue
@@ -328,6 +368,7 @@ class _Lexer:
             if t.startswith('${', i):
                 j = _match_close(t, i + 1, end, '{', '}')
                 self._mark(i, j)
+                self.lex_inside(i + 2, max(i + 2, j - 1), braces=True)
                 add(t[i:j], True)
                 i = j
                 continue
@@ -434,6 +475,7 @@ class _Lexer:
                 if t.startswith('((', i):
                     j = _match_close(t, i, end, '(', ')')
                     self._mark(i, j)
+                    self.lex_inside(i + 2, max(i + 2, j - 2))
                     i = j
                     continue
                 end_cmd()

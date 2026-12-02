@@ -98,6 +98,8 @@ def _refuse_uncaught(_type, exc, _tb):
 
 
 if __name__ == '__main__':
+    import guard_deadline   # refuse, never time out (final security review, I2)
+    guard_deadline.start('block-zsh-wordsplit')
     sys.excepthook = _refuse_uncaught
 try:
     from shell_text import code_mask, lex, shell_c_string, unwrap  # noqa: E402

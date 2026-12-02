@@ -412,6 +412,8 @@ def _record_fire(payload, rule, preview):
 
 
 if __name__ == '__main__':
+    import guard_deadline   # refuse, never time out (final security review, I2)
+    guard_deadline.start('block-primary-checkout')
     try:
         _code = run()
     except BaseException:   # last resort: the net itself failed

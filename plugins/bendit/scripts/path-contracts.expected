@@ -21,3 +21,8 @@ exit 2
 --- stderr
 [bendit] /x/plugin/scripts/require-verification.py is one of bendit's own installed plugin files (its hook scripts, hooks.json, or Claude Code's record of the installed plugin). Those hooks judge this session, so only the person changes them -- by updating or reinstalling the plugin in their own terminal. Reading them is fine.
 
+=== settings: an Edit that switches bendit off refused
+exit 2
+--- stderr
+[bendit] /x/.claude/settings.local.json is Claude Code's settings file, and this edit would set disableAllHooks, which turns every hook off, bendit's included. That switches bendit's checks off, which only the person decides: tell them what you wanted and let them edit the file themselves. Other settings (permissions, the model) are fine to change.
+

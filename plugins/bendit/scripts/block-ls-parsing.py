@@ -402,6 +402,8 @@ def _record_fire(payload, rule: str, preview: str) -> None:
 
 
 if __name__ == '__main__':
+    import guard_deadline   # refuse, never time out (final security review, I2)
+    guard_deadline.start('block-ls-parsing')
     try:
         _code = run()
     except BaseException:   # last resort: the net itself failed

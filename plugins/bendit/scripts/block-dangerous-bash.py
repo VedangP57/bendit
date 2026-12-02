@@ -90,6 +90,8 @@ def _refuse_uncaught(_type, exc, _tb):
 
 
 if __name__ == '__main__':
+    import guard_deadline   # refuse, never time out (final security review, I2)
+    guard_deadline.start('block-dangerous-bash')
     sys.excepthook = _refuse_uncaught
 try:
     from shell_text import SHELLS, SQL_CLIENTS, _match_close, lex, shell_c_string, simple_commands, unwrap  # noqa: E402
@@ -2366,13 +2368,52 @@ def runs_trust_approval(command: str, simples) -> bool:
     is an occurrence of `--trust` that sits only inside a command that shows
     text (a commit message, an echo, a grep), so documenting the flag works."""
     for s in simples:
-        # A variable we cannot see holding the script: `python3 "$RV" --trust`
-        if (_INTERPRETERS.match(s.argv[0]) and len(s.argv) > 1
-                and s.argv[1].startswith('$') and '--trust' in s.argv):
+        # A program we cannot see -- `python3 "$RV" ...`, `"$RV" ...`, `$(cmd) ...`
+        # -- may be the gate, so any word that could be the approval flag
+        # refuses: spelled apart with quotes, escaped, from a variable
+        # (`${f}ust`) or a substitution (`$(printf -- '--tr%s' ust)`), or a glob
+        # (final security review, I1). The structural hold is the tamper check:
+        # the approval list changed during a tool call is put back.
+        a = s.argv
+        if not a:
+            continue
+        raw = s.cmd.argv if s.cmd.argv else a
+        hidden = (_unknown_word(a[0]) or _unknown_word(raw[0])
+                  or (_INTERPRETERS.match(a[0]) and len(a) > 1 and _unknown_word(a[1])))
+        if hidden and any(_could_be_trust(w, command) for w in a[1:]):
             return True
     if 'require-verification' not in command:
         return False
     return _live_mention(command, '--trust')
+
+
+def _unknown_word(w: str) -> bool:
+    return w.startswith(('$', '`')) or '$(' in w or '${' in w
+
+
+_TRUST_UNKNOWN = re.compile(r'\$\([^()]*(?:\([^()]*\)[^()]*)*\)|`[^`]*`|\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\$.')
+
+
+def _could_be_trust(word: str, command: str) -> bool:
+    """Could this word, when the shell runs it, be the approval flag?"""
+    if any(f == '--trust' for f in _canon_forms(word)):
+        return True
+    if not _unknown_word(word):
+        if _GLOB_CHARS.search(word):
+            try:
+                return fnmatch.fnmatchcase('--trust', word)
+            except re.error:
+                return True
+        return False
+    # Each unknown part (a variable, a substitution) may be anything.
+    pattern = _TRUST_UNKNOWN.sub('*', word)
+    if pattern.strip('*') == '':
+        # Wholly unknown: refuse only when the command spells the flag's pieces.
+        return 'ust' in command or 'trus' in command
+    try:
+        return fnmatch.fnmatchcase('--trust', pattern.replace('[', '[[]'))
+    except re.error:
+        return True
 
 
 def _live_mention(command: str, needle: str) -> bool:
@@ -2401,6 +2442,122 @@ INSTALLER_REASON = ('[bendit] pre-answering the bendit installer — its questio
 
 def preanswers_installer(command: str) -> bool:
     return _live_mention(command, 'BENDIT_TTY')
+
+
+# SWITCHING BENDIT OFF IS THE PERSON'S CALL (final security review, I5). `claude
+# plugin disable|uninstall|remove bendit...` and `claude plugin marketplace
+# remove|rm` of bendit's marketplace, in any spelling the canonical forms
+# give (quotes, escapes, same-command variables), with the program or the
+# plugin name possibly hidden behind a variable. Claude Code's settings files
+# (.claude/settings.json, .claude/settings.local.json, ~/.claude/settings*.json)
+# are guarded as bendit's state: a shell write there is refused outright
+# (its result cannot be read from the command); path-contracts judges an
+# Edit or Write there by its result.
+DISABLES_BENDIT_REASON = ('[bendit] turning bendit off (disabling, uninstalling or removing the '
+                          'plugin or its marketplace) is the person\'s decision: they run it in '
+                          'their own terminal if they want it')
+_PLUGIN_OFF = frozenset({'disable', 'uninstall', 'remove', 'rm'})
+
+
+def _canon_word(w: str) -> str:
+    """The word as the shell would see it (quotes, escapes, same-command
+    variables resolved), never the `value` part _canon_forms adds for `k=v`."""
+    forms = [f for f in _canon_forms(w) if '=' not in w or '=' in f]
+    clean = [f for f in forms if '$' not in f]
+    return (clean or forms or [w])[-1]
+
+
+def _could_be_bendit(w: str) -> bool:
+    for f in _canon_forms(w):
+        low = f.casefold()
+        if low.startswith('bendit') or '/bendit' in low:
+            return True
+        if _GLOB_CHARS.search(low):
+            try:
+                if fnmatch.fnmatchcase('bendit', low.split('@')[0]) or fnmatch.fnmatchcase('bendit@bendit', low):
+                    return True
+            except re.error:
+                return True
+    return _unknown_word(w)
+
+
+def disables_bendit(command: str, simples) -> bool:
+    for s in simples:
+        raw = s.cmd.argv if s.cmd.argv else s.argv
+        a = s.argv
+        if not a:
+            continue
+        prog = os.path.basename(_canon_word(raw[0])).casefold()
+        if prog not in ('claude',) and not _unknown_word(raw[0]):
+            continue
+        words = [_canon_word(x).casefold() for x in raw[1:]]
+        if 'plugin' not in words and 'plugins' not in words:
+            continue
+        verbs = [w for w in words if w in _PLUGIN_OFF]
+        if not verbs and not any(_unknown_word(x) for x in raw[1:]):
+            continue
+        targets = [x for x in raw[1:] if not x.startswith('-')
+                   and _canon_word(x).casefold() not in {'plugin', 'plugins', 'marketplace'} | _PLUGIN_OFF]
+        if any(_could_be_bendit(x) for x in targets):
+            return True
+    return False
+
+
+# THE AGENT DOES NOT APPROVE ITS OWN bendit-flow RUN (final security review,
+# I3, best effort). bendit-flow's local server checks no caller when it has no
+# sign-in, so an agent's shell call could approve a waiting stage
+# (POST /runs/<id>/comments) or start a run with an opt-in (POST /api/runs);
+# and `bendit-flow run --auto-approve` turns an opt-in on from the CLI. So a
+# command that names a loopback address together with one of the server's
+# mutating routes, and `bendit-flow run|schedule` with a loosening flag, are
+# refused. Text, so best effort: a host or route built at run time, or a
+# program file that sends the request, is not caught. The server refuses an
+# API opt-in without the person's key (bendit-flow, THE OPT-IN KEY).
+FLOW_SELF_APPROVAL_REASON = ('[bendit] approving a bendit-flow stage, or starting or changing a '
+                             'run through its local server, is the person\'s step: they use the '
+                             'dashboard or the bendit-flow command themselves')
+FLOW_LOOSEN_REASON = ('[bendit] --auto-approve, --allow-trust-writes, --allow-project-mcp and '
+                      '--allow-bypass-permissions let a bendit-flow run skip the person; only the '
+                      'person starts a run with them, in their own terminal')
+_LOOPBACK = re.compile(r'(?:\blocalhost\b|\b127(?:\.\d{1,3}){3}\b|\[::1\]|\b0\.0\.0\.0\b|\[::ffff:127)',
+                       re.IGNORECASE)
+_FLOW_ROUTE = re.compile(r'/api/runs\b|/api/triggers\b|/api/projects\b|/runs/[^\s/\'"]+/(?:comments|open)\b',
+                         re.IGNORECASE)
+_FLOW_LOOSEN = ('--auto-approve', '--allow-trust-writes', '--allow-project-mcp', '--allow-bypass-permissions')
+
+
+def flow_self_approval(command: str, simples):
+    for c in lex(command).cmds:
+        argv = unwrap(c.argv)
+        if _inert(argv, c):
+            continue
+        text = ' '.join(c.argv) + ' ' + ' '.join(c.herestrings) + ' ' + ''.join(h.body for h in c.heredocs)
+        text = _dollar_unescape(text)
+        if _LOOPBACK.search(text) and _FLOW_ROUTE.search(text):
+            return FLOW_SELF_APPROVAL_REASON
+    for s in simples:
+        raw = s.cmd.argv if s.cmd.argv else s.argv
+        words = [_canon_word(x) for x in raw]
+        names = [os.path.basename(w).casefold() for w in words]
+        at = next((k for k, n in enumerate(names) if n.startswith('bendit-flow')), None)
+        if at is None:
+            continue
+        rest = [w.casefold() for w in words[at + 1:]]
+        if not any(w in ('run', 'schedule') for w in rest):
+            continue
+        for w in rest:
+            if w.split('=', 1)[0] in _FLOW_LOOSEN:
+                return FLOW_LOOSEN_REASON
+            if _GLOB_CHARS.search(w) and w.startswith('-'):
+                try:
+                    if any(fnmatch.fnmatchcase(f, w) for f in _FLOW_LOOSEN):
+                        return FLOW_LOOSEN_REASON
+                except re.error:
+                    return FLOW_LOOSEN_REASON
+        for x in raw[at + 1:]:
+            if _unknown_word(x) and ('approve' in command or '--allow' in command):
+                return FLOW_LOOSEN_REASON
+    return None
 
 
 _WRITE_IN_SCRIPT = re.compile(
@@ -2498,7 +2655,8 @@ STATE_WRITE_REASON = ('[bendit] .claude/.bendit-state/ and bendit\'s per-user st
                       'is fine. To end a turn without verifying, write a one-line reason to '
                       '.claude/.bendit-state/skipped-<session> as the Stop gate says: the '
                       'person is shown it. bendit\'s installed plugin files (its hook scripts '
-                      'and hooks.json) are guarded the same way')
+                      'and hooks.json) and Claude Code\'s settings files (.claude/settings.json, '
+                      '.claude/settings.local.json) are guarded the same way')
 _STATE_DIR = '.bendit-state'
 _INDEX_DIR = 'verify-sessions'
 _STATE_TEXT = re.compile(r'\.bendit-state|verify-sessions|trusted-harnesses\.json|'
@@ -2652,6 +2810,18 @@ def _state_form(form: str, ancestors: bool) -> bool:
         comps = [x for x in os.path.normpath(c).replace('\\', '/').split('/') if x]
         if comps and 'trusted-harnesses.json' in comps[-1].casefold():
             return True
+        # Claude Code's settings files (I5): `.claude/settings.json` and
+        # `.claude/settings.local.json`, in any project or the home.
+        if len(comps) >= 2 and _comp_is(comps[-2], '.claude') and (
+                _comp_is(comps[-1], 'settings.json') or _comp_is(comps[-1], 'settings.local.json')):
+            return True
+        cfg = os.environ.get('CLAUDE_CONFIG_DIR')
+        if cfg and os.path.isabs(c) and comps and (
+                _comp_is(comps[-1], 'settings.json') or _comp_is(comps[-1], 'settings.local.json')):
+            here = os.path.dirname(os.path.normpath(c)).casefold()
+            if here in (os.path.normpath(os.path.expanduser(cfg)).casefold(),
+                        _safe_realpath(os.path.expanduser(cfg)).casefold()):
+                return True
         for i, comp in enumerate(comps):
             # Spelled out, `.bendit-state` is the state anywhere; a glob (`.b*`)
             # only where the state lives, directly in a `.claude` folder.
@@ -3602,7 +3772,27 @@ def _unknown_parts_name_store(form: str) -> bool:
         return False
     homes = {os.path.basename(h).casefold() for h in _flow_homes()}
     homes |= {'.bendit-flow', '.bendit-flow-dev'}
-    for comp in masked.split('/'):
+    comps = masked.split('/')
+    # R5-1 (parked, fixed in the final wave): after an unknown part, a
+    # wildcard FOLDER that could be a home's is judged with no letter
+    # threshold (`.b*`), and every component after it against the store's
+    # file names, also with none (`t*`, `*`): `cat "$(echo ~)"/.b*/t*`.
+    seen_unknown, home_seen = False, False
+    for k, comp in enumerate(comps):
+        if _UNKNOWN_PART in comp:
+            seen_unknown = True
+        if not seen_unknown:
+            continue
+        last = k == len(comps) - 1
+        pattern = comp.replace(_UNKNOWN_PART, _STAR_DOT)
+        if home_seen and comp not in ('', '.', '..'):
+            if _UNKNOWN_PART in comp or any(_comp_matches(n, pattern) for n in _STORE_FILES):
+                return True
+        if not last and (_GLOB_CHARS.search(comp) or _UNKNOWN_PART in comp) and \
+                comp.replace(_UNKNOWN_PART, '') not in ('', '.', '..') and \
+                any(_comp_matches(n, pattern) for n in homes):
+            home_seen = True
+    for comp in comps:
         known = comp.replace(_UNKNOWN_PART, '')
         if known in ('', '.', '..'):
             continue
@@ -4185,10 +4375,10 @@ MATERIAL_RULES = [
 # A refusal that is not a rule anyone would turn off (a payload it cannot
 # read, a crash) is logged as payload-unreadable / guard-error and kept out.
 SPECIAL_RULES = ['deletes-own-cwd', 'trust-approval', 'trust-file-write', 'bendit-state-write',
-                 'flow-db-access', 'installer-preanswer']
+                 'flow-db-access', 'installer-preanswer', 'disables-bendit', 'flow-self-approval']
 RULES = [
     'deletes-own-cwd', 'trust-approval', 'trust-file-write', 'bendit-state-write', 'flow-db-access',
-    'installer-preanswer',
+    'installer-preanswer', 'disables-bendit', 'flow-self-approval',
     'rm-recursive', 'find-delete', 'destructive-sql', 'supabase-push-reset',
     'prisma-reset', 'force-push', 'push-deletes-remote-refs', 'send-pack-force',
     'force-with-lease-foreign', 'git-clean-force',
@@ -4255,12 +4445,36 @@ def inspect(raw: str, fired=None) -> int:
 
     cwd = payload.get('cwd')
     _CWD[0] = cwd if isinstance(cwd, str) and cwd else None
+    # SIZE AND SEGMENT CAPS (final security review, I2): a command past these
+    # is refused before it is read, so no spelling can run the guard out of
+    # time (`cd d && ` x3000 took 27 s: each cd multiplies the folders a later
+    # word is judged from). The watchdog (guard_deadline) is the net past them.
+    too_big = _too_big(command)
+    if too_big:
+        fired.append(('payload-unreadable', payload, command[:200]))
+        return block(too_big)
     rule, reason = _verdict(command)
     if not reason:
         return 0
     code = block(reason)
     fired.append((rule, payload, command))
     return code
+
+
+MAX_COMMAND_CHARS = 200_000
+MAX_CD = 1000
+
+
+def _too_big(command: str):
+    if len(command) > MAX_COMMAND_CHARS:
+        return (f'the command is {len(command)} characters long, past the {MAX_COMMAND_CHARS} this guard '
+                f'reads, so it could not be checked; split it, or put it in a script file the person '
+                f'can read')
+    cds = len(re.findall(r'(?:^|[;&|(\s])(?:cd|pushd|popd)(?=[\s;&|)]|$)', command))
+    if cds > MAX_CD:
+        return (f'the command changes directory {cds} times, past the {MAX_CD} this guard follows, so it '
+                f'could not be checked; split it into shorter commands')
+    return None
 
 
 def _judge(command: str):
@@ -4303,6 +4517,11 @@ def _verdict(command: str):
             return 'bendit-state-write', state
         if preanswers_installer(command):
             return 'installer-preanswer', INSTALLER_REASON
+        if disables_bendit(command, simples):
+            return 'disables-bendit', DISABLES_BENDIT_REASON
+        loosened = flow_self_approval(command, simples)
+        if loosened:
+            return 'flow-self-approval', loosened
         for rule, reason, rule_id in COMMAND_RULES:
             for s in simples:
                 hit = rule(s)

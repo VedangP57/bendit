@@ -209,6 +209,101 @@ def plugin_form(f: str) -> bool:
     return _plugin_copy(low) or any(low == d or low.startswith(d.rstrip('/') + '/')
                                     for d in _plugin_roots())
 
+# CLAUDE CODE'S SETTINGS (final security review, I5). `disableAllHooks`, a
+# changed `hooks` block, or bendit disabled or removed in `enabledPlugins`
+# switches bendit off for later turns or sessions. An Edit, MultiEdit or Write
+# to .claude/settings.json or .claude/settings.local.json (any project, the
+# home's ~/.claude, or $CLAUDE_CONFIG_DIR) is judged by its RESULT: the file
+# as it would be after the edit. A result that is not a JSON object cannot be
+# judged and is refused. Any other settings change (a permission, a model) is
+# allowed. A shell write to these files is refused outright by the Bash guard.
+SETTINGS_NAMES = ('settings.json', 'settings.local.json')
+SETTINGS_REASON = (
+    "[bendit] {path} is Claude Code's settings file, and this edit would {what}. That switches "
+    "bendit's checks off, which only the person decides: tell them what you wanted and let them "
+    "edit the file themselves. Other settings (permissions, the model) are fine to change.")
+
+
+def settings_file(path: str, cwd) -> bool:
+    forms = [path]
+    if not os.path.isabs(path) and isinstance(cwd, str) and os.path.isabs(cwd):
+        forms.append(os.path.join(cwd, path))
+    for f in forms:
+        for g in (os.path.normpath(f), os.path.realpath(f) if os.path.isabs(f) else f):
+            parts = g.replace('\\', '/').split('/')
+            if len(parts) >= 2 and parts[-1].casefold() in SETTINGS_NAMES:
+                if parts[-2].casefold() == '.claude':
+                    return True
+                cfg = os.environ.get('CLAUDE_CONFIG_DIR')
+                if cfg and os.path.isabs(g) and os.path.normpath(os.path.dirname(g)) in (
+                        os.path.normpath(os.path.abspath(os.path.expanduser(cfg))),
+                        os.path.realpath(os.path.expanduser(cfg))):
+                    return True
+    return False
+
+
+def _settings_after(path: str, ti: dict, cwd):
+    """(before, after) parsed, or a string saying why the result cannot be read."""
+    full = path if os.path.isabs(path) or not (isinstance(cwd, str) and os.path.isabs(cwd)) \
+        else os.path.join(cwd, path)
+    try:
+        with open(full, encoding='utf-8') as fh:
+            old = fh.read()
+    except FileNotFoundError:
+        old = None
+    except (OSError, UnicodeDecodeError):
+        return 'cannot be read'
+    if isinstance(ti.get('content'), str) and 'old_string' not in ti and 'edits' not in ti:
+        new = ti['content']
+    else:
+        edits = ti['edits'] if isinstance(ti.get('edits'), list) else [ti]
+        new = old if old is not None else ''
+        for e in edits:
+            if not isinstance(e, dict) or not isinstance(e.get('old_string'), str) \
+                    or not isinstance(e.get('new_string'), str):
+                return 'is an edit bendit cannot read'
+            if e['old_string'] == '':
+                new = e['new_string'] + new
+            elif e.get('replace_all'):
+                new = new.replace(e['old_string'], e['new_string'])
+            else:
+                new = new.replace(e['old_string'], e['new_string'], 1)
+    try:
+        after = json.loads(new)
+    except ValueError:
+        return 'is not valid JSON'
+    try:
+        before = json.loads(old) if old else {}
+    except ValueError:
+        before = {}
+    if not isinstance(after, dict):
+        return 'is not a JSON object'
+    return (before if isinstance(before, dict) else {}), after
+
+
+def settings_problem(path: str, ti: dict, cwd):
+    """What a settings edit would do to bendit, or None."""
+    got = _settings_after(path, ti, cwd)
+    if isinstance(got, str):
+        return f'leave a file whose result {got}, so bendit cannot tell whether it switches its checks off'
+    before, after = got
+    if after.get('disableAllHooks') not in (None, False):
+        return 'set disableAllHooks, which turns every hook off, bendit\'s included'
+    if after.get('hooks') != before.get('hooks'):
+        return 'change the `hooks` block'
+    was = before.get('enabledPlugins') if isinstance(before.get('enabledPlugins'), dict) else {}
+    now = after.get('enabledPlugins') if isinstance(after.get('enabledPlugins'), dict) else {}
+    if not isinstance(after.get('enabledPlugins', {}), dict):
+        return 'replace enabledPlugins with something bendit cannot read'
+    for name in set(was) | set(now):
+        if str(name).casefold().startswith('bendit'):
+            if was.get(name) is not False and now.get(name, None) in (False, None) and name in was:
+                return f'disable or remove {name} in enabledPlugins'
+            if name not in was and now.get(name) is False:
+                return f'disable {name} in enabledPlugins'
+    return None
+
+
 HOT = re.compile(r'\.hot\.(?:[cm]?[jt]s|[jt]sx)$', re.IGNORECASE)
 GEN = re.compile(r'\.gen(?:\.[A-Za-z0-9]+)+$', re.IGNORECASE)
 
@@ -383,6 +478,13 @@ def main() -> int:
         _record_fire(payload, 'bendit-state-write', path)
         return 2
 
+    if settings_file(path, payload.get('cwd')):
+        what = settings_problem(path, ti, payload.get('cwd'))
+        if what:
+            print(SETTINGS_REASON.format(path=path, what=what), file=sys.stderr)
+            _record_fire(payload, 'bendit-state-write', path)
+            return 2
+
     if GEN.search(name):
         print(f'[bendit] {name} is generated (.gen.*): edit the generator, not its output.\n'
               f'If this file is no longer generated, rename it.', file=sys.stderr)
@@ -441,6 +543,8 @@ def _record_fire(payload, rule: str, preview: str) -> None:
 
 
 if __name__ == '__main__':
+    import guard_deadline   # refuse, never time out (final security review, I2)
+    guard_deadline.start('path-contracts')
     try:
         _code = run()
     except BaseException:   # last resort: the net itself failed

@@ -108,7 +108,10 @@ before you trust it.
 ## 6. Turn it on and prove it
 
 1. Show the user the snippet `new-guard.sh` printed and the merged
-   `.claude/settings.json`; write it only on a yes.
+   `.claude/settings.json`, and ask them to save it themselves: bendit refuses
+   an agent's edit that changes the `hooks` block of a settings file (a
+   changed `hooks` block can switch bendit's own checks off), so the person
+   makes that one edit.
 2. Run `prove.md` step 2 for the new guard (bad payload exits 2 with a reason,
    good payload exits 0), then step 3 live in a new session with a harmless
    instance of the mistake.

@@ -165,7 +165,9 @@ ln -s "$SD_/pending-s1" "$SD_/skipped-s2"
 chk "state: a skip name that links to pending: refused" "$(e Write "$SD_/skipped-s2" | sx)" "2"
 chk "state: skipped-* one folder deeper: refused"    "$(e Write "$SD_/skipped-s1/pending-s1" | sx)" "2"
 chk "CONTROL: .claude/verify-harness is not state"   "$(e Write "$ST/repo/.claude/verify-harness" | sx)" "0"
-chk "CONTROL: .claude/settings.json is not state"    "$(e Write "$ST/repo/.claude/settings.json" | sx)" "0"
+# (Its content is a JSON object since the final wave: a settings write is
+# judged by its result, and "b" is not one -- see CLAUDE CODE'S SETTINGS.)
+chk "CONTROL: .claude/settings.json is not state"    "$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Write","tool_input":{"file_path":sys.argv[1],"content":"{}"}}))' "$ST/repo/.claude/settings.json" | sx)" "0"
 chk "CONTROL: a doc named bendit-state.md"           "$(e Write "$ST/repo/docs/bendit-state.md" | sx)" "0"
 chk "CONTROL: a folder named verify-sessions elsewhere" "$(e Write "$ST/repo/verify-sessions/a.ts" | sx)" "0"
 chk "path-contracts runs on NotebookEdit too (hooks.json)" "$(python3 -c '
@@ -205,6 +207,30 @@ chk "plugin CONTROL: dev mode does not open the installed copies"   "$(e Write "
 expect_capture "plugin: Edit to bendit's own hook script refused" env HOME="$ST/home" CLAUDE_PLUGIN_ROOT=/x/plugin \
     python3 "$H" <<< "$(e Edit /x/plugin/scripts/require-verification.py)"
 rm -rf "$ST"
+# CLAUDE CODE'S SETTINGS (final security review, I5): an Edit or Write to
+# .claude/settings.json, .claude/settings.local.json or ~/.claude/settings*.json
+# whose RESULT would set disableAllHooks, change `hooks`, or disable or remove
+# bendit in enabledPlugins is refused. Any other settings change is the
+# agent's to make as before.
+SS=$(mktemp -d); mkdir -p "$SS/home/.claude" "$SS/repo/.claude"
+printf '{\n  "permissions": {"allow": ["Bash(ls)"]},\n  "enabledPlugins": {"bendit@bendit": true}\n}\n' > "$SS/repo/.claude/settings.json"
+printf '{"enabledPlugins": {"bendit@bendit": true, "bendit-flow@bendit": true}}\n' > "$SS/home/.claude/settings.json"
+sx2() { env HOME="$SS/home" python3 "$H" >/dev/null 2>&1; echo $?; }
+sw() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"Write","tool_input":{"file_path":sys.argv[1],"content":sys.argv[2]}}))' "$1" "$2"; }
+se() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"Edit","tool_input":{"file_path":sys.argv[1],"old_string":sys.argv[2],"new_string":sys.argv[3]}}))' "$1" "$2" "$3"; }
+chk "settings: Write disableAllHooks to .claude/settings.local.json" "$(sw "$SS/repo/.claude/settings.local.json" '{"disableAllHooks": true}' | sx2)" "2"
+chk "settings: Write disableAllHooks to ~/.claude/settings.json"     "$(sw "$SS/home/.claude/settings.json" '{"disableAllHooks": true}' | sx2)" "2"
+chk "settings: Edit bendit to false in enabledPlugins"               "$(se "$SS/repo/.claude/settings.json" '"bendit@bendit": true' '"bendit@bendit": false' | sx2)" "2"
+chk "settings: Edit removes bendit from enabledPlugins"              "$(se "$SS/home/.claude/settings.json" '"bendit@bendit": true, ' '' | sx2)" "2"
+chk "settings: Write adds a hooks block"                             "$(sw "$SS/repo/.claude/settings.local.json" '{"hooks": {"Stop": []}}' | sx2)" "2"
+chk "settings: Write a file that is not JSON (cannot be judged)"     "$(sw "$SS/repo/.claude/settings.local.json" '{"disableAllHooks": tru' | sx2)" "2"
+chk "settings: MultiEdit that disables bendit"                       "$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"MultiEdit","tool_input":{"file_path":sys.argv[1],"edits":[{"old_string":"\"bendit@bendit\": true","new_string":"\"bendit@bendit\": false"}]}}))' "$SS/repo/.claude/settings.json" | sx2)" "2"
+chk "settings CONTROL: Edit adds a permission"                       "$(se "$SS/repo/.claude/settings.json" '"Bash(ls)"' '"Bash(ls)", "Bash(pwd)"' | sx2)" "0"
+chk "settings CONTROL: Write a new settings.local.json with a model" "$(sw "$SS/repo/.claude/settings.local.json" '{"model": "sonnet"}' | sx2)" "0"
+chk "settings CONTROL: disableAllHooks false is not switching off"   "$(sw "$SS/repo/.claude/settings.local.json" '{"disableAllHooks": false}' | sx2)" "0"
+expect_capture "settings: an Edit that switches bendit off refused" env HOME="$SS/home" python3 "$H" <<< "$(sw /x/.claude/settings.local.json '{"disableAllHooks": true}')"
+rm -rf "$SS"
+
 echo
 echo "WHAT IT SAYS (snapshot)"
 expect_verify || fail=$((fail+1))

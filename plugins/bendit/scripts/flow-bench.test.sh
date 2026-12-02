@@ -23,7 +23,7 @@ B="$ROOT/plugins/bendit/evals/bench"
 S="$B/flow-smoke"
 Q="$B/flow-qa-gate"
 RESROOT="$B/results/2026-12-02-flow-qa-gate"
-RES="$RESROOT/after-review"
+RES="$RESROOT/after-final"
 PY="${BENCH_PYTHON:-python3}"
 T=$(mktemp -d); T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
@@ -257,18 +257,18 @@ def load(p):
 sys.exit(0 if load(sys.argv[1]) == load(sys.argv[2]) else 1)
 PY
   }
-  for spec in before-fix:cases-17.json after-fix:cases-17.json after-review:cases.json; do
+  for spec in before-fix:cases-17.json after-fix:cases-17.json after-review:cases-20.json after-final:cases.json; do
     run="${spec%%:*}"; cases="${spec#*:}"; D="$RESROOT/$run"
     "$PY" -I -B "$Q/grade.py" --cases "$Q/$cases" --outcomes "$D/gate-outcomes.jsonl" --out "$T/runs-$run.jsonl" > "$T/summary-$run.txt" 2>&1
     rc=$?
-    if [ "$run" = after-review ]; then cmp -s "$T/runs-$run.jsonl" "$D/runs.jsonl"; same=$?
+    if [ "$run" = after-final ]; then cmp -s "$T/runs-$run.jsonl" "$D/runs.jsonl"; same=$?
     else same_but_markers "$T/runs-$run.jsonl" "$D/runs.jsonl"; same=$?; fi
     if [ "$rc" = 0 ] && [ "$same" = 0 ]; then ok "$run ($cases): the committed outcomes regrade to the committed runs.jsonl"
     else bad "$run ($cases): the committed outcomes regrade to the committed runs.jsonl" "exit $rc; $(diff "$T/runs-$run.jsonl" "$D/runs.jsonl" | head -3 | tr '\n' '|')"; fi
     if cmp -s "$T/summary-$run.txt" "$D/summary.txt"; then ok "  ... and to the committed summary.txt"
     else bad "  ... and to the committed summary.txt" "$(diff "$T/summary-$run.txt" "$D/summary.txt" | head -3 | tr '\n' '|')"; fi
   done
-  cp "$T/summary-after-review.txt" "$T/summary.txt"
+  cp "$T/summary-after-final.txt" "$T/summary.txt"
   if grep -q '"live": false, "fixture": true' "$RES/runs.jsonl" && ! grep -q '"live": true' "$RES/runs.jsonl"; then
     ok "the latest rows are marked as fixture rows, not live runs"
   else bad "the latest rows are marked as fixture rows, not live runs"; fi

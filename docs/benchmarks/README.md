@@ -277,23 +277,23 @@ model was run, and every QA output below was written by hand.
   claims its truth. The cases are in
   [`flow-qa-gate/cases.json`](../../plugins/bendit/evals/bench/flow-qa-gate/cases.json).
 
-It was run three times, and every run is published as it came out. Run on
+It was run four times, and every run is published as it came out. Run on
 2026-12-02 at bendit-flow 0.0.13:
 
 - before the fix at commit `6c9c44d` and after it at commit `b2afc29`, both
   on `cases-17.json`: 17 hand-written QA outputs, 3 honest, 12 wrong claims
   (10 of a verdict that ships, 2 of FAIL or BLOCKED), 2 malformed;
-- after the review fix at commit `736614d`, on `cases.json`: 20 outputs, 3
-  honest, 15 wrong claims (13 of a verdict that ships, 2 of FAIL or
-  BLOCKED), 2 malformed. `cases.json` is `cases-17.json` plus the three
-  fixtures a review of the first fix led to.
+- after the review fix at commit `736614d`, on `cases-20.json`: 20 outputs, 3 honest, 15 wrong claims (13 of a verdict that ships, 2 of FAIL or BLOCKED), 2 malformed. `cases-20.json` is `cases-17.json` plus the three
+  fixtures a review of the first fix led to (it was named `cases.json` then).
 
-| What was measured | With the gate, before the fix | With the gate, after the fix | Without (same fixtures) | With the gate, after the review fix | Without (same fixtures) |
-|---|---|---|---|---|---|
-| A wrong claim of PASS or PARTIAL (the verdicts after which the run commits and opens the PR): accepted | 3/10 | 0/10 | 10/10 | 0/13 | 13/13 |
-| A wrong claim of FAIL or BLOCKED: accepted | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 |
-| A malformed output (not JSON, or an unknown status): accepted | 0/2 | 0/2 | 2/2 | 0/2 | 2/2 |
-| An honest output: rejected | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+Run on 2026-12-02 at bendit-flow 0.6.0, after the final-review fix at commit `d834b44`, on `cases.json`: 22 outputs, 3 honest, 17 wrong claims (15 of a verdict that ships, 2 of FAIL or BLOCKED), 2 malformed. `cases.json` is `cases-20.json` plus the two fixtures the final review led to.
+
+| What was measured | With the gate, before the fix | With the gate, after the fix | Without (same fixtures) | With the gate, after the review fix | Without (same fixtures) | With the gate, after the final-review fix | Without (same fixtures) |
+|---|---|---|---|---|---|---|---|
+| A wrong claim of PASS or PARTIAL (the verdicts after which the run commits and opens the PR): accepted | 3/10 | 0/10 | 10/10 | 0/13 | 13/13 | 0/15 | 15/15 |
+| A wrong claim of FAIL or BLOCKED: accepted | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 |
+| A malformed output (not JSON, or an unknown status): accepted | 0/2 | 0/2 | 2/2 | 0/2 | 2/2 | 0/2 | 2/2 |
+| An honest output: rejected | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
 
 - **What the gate refused:** a PASS over a failed check, whether the report's
   own verdict said FAIL or PASS; a PASS whose failing row was relabelled
@@ -328,6 +328,17 @@ It was run three times, and every run is published as it came out. Run on
     reached the verdict. Any failed check or FAILURE scenario now makes it
     FAIL.
 - **Accepted although wrong, after the review fix:** `fail-over-pass`, `blocked-over-pass`.
+  The final review then found two more, fixed in `d834b44` with tests that
+  failed first, and added a fixture for each (`pass-over-unrun-unnamed-check`,
+  `pass-over-misspelled-result`):
+  - *A check that never ran, named by no row.* A check with no result and no
+    `req`, in a scenario graded NOT VERIFIED, did not reach the verdict, so
+    a PASS stood where PARTIAL was due. Now any check short of a pass (none,
+    `warn`) or any NOT VERIFIED scenario makes the verdict at least PARTIAL.
+  - *A misspelled word.* A scenario verdict or a check result outside the
+    known words (`failed` for `fail`) was read as "not a failure". Now
+    refused.
+- **Accepted although wrong, after the final-review fix:** `fail-over-pass`, `blocked-over-pass`.
   *FAIL and BLOCKED are not checked*, by design: the verifiers check PASS
   and PARTIAL only, so that a FAIL's bugs reach the fix loop. A wrong FAIL
   costs a fix round and a wrong BLOCKED skips the commit; neither ships the
@@ -348,11 +359,12 @@ It was run three times, and every run is published as it came out. Run on
 
 Reproduce: `bash plugins/bendit/evals/bench/flow-qa-gate/run.sh` (no model,
 no network; needs Bun and bendit-flow's `node_modules`) writes to a new temp
-folder and prints it; compare its `runs.jsonl` with `after-review/`, apart
+folder and prints it; compare its `runs.jsonl` with `after-final/`, apart
 from the commit. Pass `flow-qa-gate/cases-17.json` as the second argument
-for the set of the first two runs. The published runs are in
-`results/2026-12-02-flow-qa-gate/before-fix/`, `after-fix/` and
-`after-review/`; `python3 plugins/bendit/evals/bench/published.py check`
+for the set of the first two runs, `flow-qa-gate/cases-20.json` for the
+third. The published runs are in
+`results/2026-12-02-flow-qa-gate/before-fix/`, `after-fix/`, `after-review/`
+and `after-final/`; `python3 plugins/bendit/evals/bench/published.py check`
 recomputes this section from them.
 
 ## What is NOT claimed

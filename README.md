@@ -120,7 +120,7 @@ browser and can start runs on a schedule.
   ([benchmark](docs/benchmarks/README.md#bendit-flow-the-qa-verdict-gate-on-fixtures)):
   hand-written QA outputs, run through bendit-flow's real done path with and
   without the check. In the latest run it accepted every honest output and
-  refused 13/13 wrong PASS or PARTIAL claims on fixtures. Earlier runs let
+  refused 15/15 wrong PASS or PARTIAL claims on fixtures. Earlier runs let
   some through; the fail-open paths they found are fixed, and every run is
   published. It does not check a FAIL or BLOCKED claim.
   That tests the check's code, not how often a model claims a wrong verdict.

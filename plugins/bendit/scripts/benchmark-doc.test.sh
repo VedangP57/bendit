@@ -136,7 +136,7 @@ else bad "a changed v0.5.2 re-check row fails the write-up" "rc=$rc $(printf '%s
 
 # 7. bendit-flow's QA gate: a with-gate outcome that changed under the write-up
 copy "$T/g"
-python3 - "$T/g/plugins/bendit/evals/bench/results/2026-12-02-flow-qa-gate/after-review/runs.jsonl" <<'PY'
+python3 - "$T/g/plugins/bendit/evals/bench/results/2026-12-02-flow-qa-gate/after-final/runs.jsonl" <<'PY'
 import json, sys
 p = sys.argv[1]
 rows = [json.loads(l) for l in open(p)]
@@ -146,7 +146,7 @@ r['evidence']['accepted'] = True; r['pass'] = False
 open(p, 'w').write(''.join(json.dumps(r) + '\n' for r in rows))
 PY
 out=$(python3 -I -B "$P" check --root "$T/g" 2>&1); rc=$?
-if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'does not contain: | A wrong claim of PASS or PARTIAL .* | 3/10 | 0/10 | 10/10 | 1/13 | 13/13 |'
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'does not contain: | A wrong claim of PASS or PARTIAL .* | 3/10 | 0/10 | 10/10 | 0/13 | 13/13 | 1/15 | 15/15 |'
 then ok "a changed bendit-flow QA-gate row (latest run) fails the write-up"
 else bad "a changed bendit-flow QA-gate row (latest run) fails the write-up" "rc=$rc $(printf '%s' "$out" | tail -3)"; fi
 
@@ -155,11 +155,11 @@ copy "$T/h"
 python3 - "$T/h/README.md" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
-assert 'refused 13/13 wrong' in s
-open(p, 'w').write(s.replace('refused 13/13 wrong', 'refused 10/13 wrong', 1))
+assert 'refused 15/15 wrong' in s
+open(p, 'w').write(s.replace('refused 15/15 wrong', 'refused 13/15 wrong', 1))
 PY
 out=$(python3 -I -B "$P" check --root "$T/h" 2>&1); rc=$?
-if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'bendit-flow: from task to PR": does not contain: refused 13/13'
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'bendit-flow: from task to PR": does not contain: refused 15/15'
 then ok "a README bendit-flow claim that is not the latest number fails"
 else bad "a README bendit-flow claim that is not the latest number fails" "rc=$rc $(printf '%s' "$out" | tail -3)"; fi
 

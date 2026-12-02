@@ -9,7 +9,7 @@
 #
 # OUT_DIR defaults to a NEW temp folder, so a reproduction never overwrites the
 # published runs in results/2026-12-02-flow-qa-gate/ (before-fix/ and after-fix/
-# used cases-17.json; after-review/ used cases.json). OUT_DIR must not exist yet.
+# used cases-17.json; after-review/ cases-20.json; after-final/ cases.json). OUT_DIR must not exist yet.
 # CASES_FILE defaults to cases.json. It writes gate-outcomes.jsonl (what each arm
 # did), runs.jsonl (one graded row per case and arm) and summary.txt.
 # Needs bun and bendit-flow's node_modules (cd plugins/bendit-flow && bun install).

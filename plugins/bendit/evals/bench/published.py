@@ -55,13 +55,15 @@ V052_RECHECK = RES + '/2026-11-23-v052-recheck/haiku-s3'
 # bendit-flow's QA verdict gate, with and without, on hand-written fixtures (flow-qa-gate/).
 # Measured three times: before-fix found three fail-open paths, fixed in bendit-flow; after-fix
 # re-ran the same 17 fixtures; the review of that fix found two more, fixed, and after-review ran
-# an extended set of 20. Each run names the fixture file it used.
+# an extended set of 20 (cases-20.json); the final review's two more (N1, N2), fixed, and
+# after-final ran 22 (cases.json), at the release version. Each run names the fixture file it used.
 FLOW_QA = RES + '/2026-12-02-flow-qa-gate'
 FLOW_QA_CASES = 'plugins/bendit/evals/bench/flow-qa-gate'
 FLOW_QA_RUNS = (
     ('before', FLOW_QA + '/before-fix', 'cases-17.json'),
     ('after', FLOW_QA + '/after-fix', 'cases-17.json'),
-    ('review', FLOW_QA + '/after-review', 'cases.json'),
+    ('review', FLOW_QA + '/after-review', 'cases-20.json'),
+    ('final', FLOW_QA + '/after-final', 'cases.json'),
 )
 
 # Numbers allowed in the documents that no results file holds. Keep it short.
@@ -514,8 +516,8 @@ def flow_qa(root, F, req):
     assert F['fq_cases_before'] == F['fq_cases_after']
     for k in kinds:   # trusting the claim does not depend on the fix
         assert F['fq_without_%s_before' % k] == F['fq_without_%s_after' % k], k
-    assert len({F['fq_version_' + w] for w, _, _ in FLOW_QA_RUNS}) == 1
-    row = '| %s | %s | %s | %s | %s | %s |'
+    assert len({F['fq_version_' + w] for w, _, _ in FLOW_QA_RUNS if w != 'final'}) == 1
+    row = '| %s | %s | %s | %s | %s | %s | %s | %s |'
     labels = (
         ('ships', 'A wrong claim of PASS or PARTIAL (the verdicts after which the run commits and opens the PR): accepted'),
         ('noship', 'A wrong claim of FAIL or BLOCKED: accepted'),
@@ -524,7 +526,8 @@ def flow_qa(root, F, req):
     )
     req['doc'] += [
         row % (label, F['fq_with_%s_before' % k], F['fq_with_%s_after' % k], F['fq_without_%s_after' % k],
-               F['fq_with_%s_review' % k], F['fq_without_%s_review' % k])
+               F['fq_with_%s_review' % k], F['fq_without_%s_review' % k],
+               F['fq_with_%s_final' % k], F['fq_without_%s_final' % k])
         for k, label in labels
     ] + [
         'Run on %s at bendit-flow %s' % (F['fq_date'], F['fq_version_review']),
@@ -535,10 +538,14 @@ def flow_qa(root, F, req):
         'Accepted although wrong, before the fix:** %s.' % F['fq_missed_before'],
         'Accepted although wrong, after the fix:** %s.' % F['fq_missed_after'],
         'Accepted although wrong, after the review fix:** %s.' % F['fq_missed_review'],
-        'refused by %s' % F['fq_caught_by_review'],
+        'Run on %s at bendit-flow %s, after the final-review fix at commit `%s`, on `%s`: %s outputs, %s'
+        % (F['fq_date'], F['fq_version_final'], F['fq_commit_final'], F['fq_cases_final'], F['fq_n_final'],
+           F['fq_counts_final']),
+        'Accepted although wrong, after the final-review fix:** %s.' % F['fq_missed_final'],
+        'refused by %s' % F['fq_caught_by_final'],
     ]
     # the README's bendit-flow bullet quotes the latest run's number
-    req['readme_flow'] = ['refused %s wrong PASS or PARTIAL claims on fixtures' % _refused(F['fq_with_ships_review'])]
+    req['readme_flow'] = ['refused %s wrong PASS or PARTIAL claims on fixtures' % _refused(F['fq_with_ships_final'])]
 
 
 def _refused(accepted):

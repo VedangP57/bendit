@@ -148,7 +148,17 @@ export const pluginCommand = () =>
         "also mark Claude's first-run dialogs answered in ~/.claude.json (machine-wide)",
       )
       .action(async ({ agent, allowTrustWrites }) => {
-        if (!isCompiled) return fail(DEV_PLUGIN);
+        if (!isCompiled) {
+          // From source there is no plugin to install, but the first-run dialogs can still be
+          // answered: the claude-config WARN names this command for that in dev.
+          if (allowTrustWrites !== true) return fail(DEV_PLUGIN);
+          const answered = await answerClaudeDialogs(process.env);
+          if (!answered.ok) {
+            return fail(`Claude's first-run dialogs stay unanswered: ${answered.error}`);
+          }
+          console.log(`${DEV_PLUGIN}. Claude's first-run dialogs are answered.`);
+          return;
+        }
         await writeRemoteShortcut(realpathSync(process.execPath));
         process.exitCode = await installPlugins(agent, process.env, {
           allowTrustWrites: allowTrustWrites === true,

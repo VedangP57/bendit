@@ -14,6 +14,7 @@ import {
   readIfExists,
   warn,
 } from "@bendit-flow/sdk";
+import { isCompiled } from "@bendit-flow/sdk/internal";
 import * as z from "zod";
 
 // Claude asks once whether to trust a folder and shows a few more one-time dialogs on a new
@@ -164,10 +165,13 @@ export const answerClaudeDialogs = async (env: Env): Promise<Result<boolean>> =>
   }
 };
 
-// Only a warning: the next launch writes whatever is missing.
-export const claudeConfigCheck = (env: Env): Check => ({
+// Only a warning: the next launch writes whatever is missing. From source the fix names the dev
+// binary, whose plugin install answers only the dialogs (the plugin is the checkout).
+export const claudeConfigCheck = (env: Env, compiled: boolean = isCompiled): Check => ({
   name: "claude-config",
-  fix: ["bendit-flow plugin install"],
+  fix: [
+    compiled ? "bendit-flow plugin install" : "bendit-flow-dev plugin install --allow-trust-writes",
+  ],
   run: async () => {
     const path = claudeConfigPath(env);
     const config = parseClaudeConfig(await readIfExists(await realpathOr(path)));

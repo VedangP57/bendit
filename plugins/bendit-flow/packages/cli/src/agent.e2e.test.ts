@@ -33,7 +33,7 @@ const openAgent = (agent: "claude" | "codex", args: readonly string[]) => {
 };
 
 describe("bendit-flow claude|codex", () => {
-  test("SC68: bendit-flow claude --resume abc --help opens Claude with a shim under BENDIT_FLOW_HOME/shims first on PATH, the repo as --plugin-dir, the user's arguments, and its exit code", () => {
+  test("SC68: bendit-flow claude --resume abc --help opens Claude with a shim under BENDIT_FLOW_HOME/shims first on PATH, the repo as --add-dir and --plugin-dir, the user's arguments, and its exit code", () => {
     const ran = openAgent("claude", ["--resume", "abc", "--help"]);
     expect(ran.code).toBe(3);
     expect(dirname(ran.firstPath)).toBe(join(ran.home, "shims"));
@@ -42,6 +42,8 @@ describe("bendit-flow claude|codex", () => {
       JSON.stringify({
         enabledPlugins: { "bendit-flow@bendit": false },
       }),
+      "--add-dir",
+      realpathSync(REPO_ROOT),
       "--plugin-dir",
       realpathSync(REPO_ROOT),
       "--resume",
@@ -59,5 +61,49 @@ describe("bendit-flow claude|codex", () => {
     expect(ran.code).toBe(3);
     expect(dirname(ran.firstPath)).toBe(join(ran.home, "shims"));
     expect(ran.argv).toEqual(["exec", "hi"]);
+  });
+});
+
+// The claude-config WARN's dev fix: `plugin install` from source installs nothing (the plugin is the
+// checkout), but with --allow-trust-writes it answers Claude's first-run dialogs, as a release does.
+describe("bendit-flow-dev plugin install", () => {
+  const install = (args: readonly string[]) => {
+    const config = tempDir();
+    const run = spawnSync("bun", ["--no-env-file", CLI, "plugin", "install", ...args], {
+      cwd: tempDir(),
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: tempDir(),
+        CLAUDE_CONFIG_DIR: config,
+        BENDIT_FLOW_HOME: tempDir(),
+      },
+    });
+    const file = join(config, ".claude.json");
+    let written: Record<string, unknown> | undefined;
+    try {
+      written = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      written = undefined;
+    }
+    return { code: run.status, out: run.stdout + run.stderr, written };
+  };
+
+  test("--allow-trust-writes answers Claude's first-run dialogs in CLAUDE_CONFIG_DIR and says the plugin is this checkout", () => {
+    const ran = install(["--allow-trust-writes"]);
+    expect(ran.code).toBe(0);
+    expect(ran.written).toMatchObject({
+      hasCompletedOnboarding: true,
+      hasSeenAutoDefaultNotice: true,
+      hasSeenAutoModeOutsideReadPrompt: true,
+    });
+    expect(ran.out).toContain("bendit-flow-dev loads the plugin from this checkout");
+  });
+
+  test("CONTROL: without the flag it still refuses and writes nothing", () => {
+    const ran = install([]);
+    expect(ran.code).toBe(1);
+    expect(ran.written).toBeUndefined();
+    expect(ran.out).toContain("bendit-flow-dev loads the plugin from this checkout");
   });
 });

@@ -25,11 +25,11 @@ Before writing code, read [CLAUDE.md](./CLAUDE.md). It has the style rules every
 
 ## Set up a dev build
 
-You need Bun 1.4.3+, Node 22.12+, tmux 3.3+, git, jq, curl, the GitHub CLI logged in, and Claude Code or Codex. The README's requirements table has install commands for macOS and Linux.
+You need Bun 1.4.3+, Node 22.12+, tmux 3.3+, git, jq, curl, and Claude Code or Codex. The GitHub CLI (`gh`, logged in) is needed only for the PR stage. The README's requirements table has install commands for macOS and Linux.
 
 ```bash
 git clone https://github.com/VedangP57/bendit.git
-cd bendit-flow
+cd bendit/plugins/bendit-flow
 bun install
 bunx playwright install chromium
 cd packages/cli && bun link && cd ../..
@@ -44,7 +44,9 @@ bendit-flow-dev --version
 bendit-flow-dev doctor
 ```
 
-`bendit-flow-dev` runs the TypeScript in this checkout directly, so an edit shows on the next run with no build. Every `bendit-flow-dev run` or `bendit-flow-dev view` restarts a server that started before it, so the server runs your latest code too. It sits beside the release `bendit-flow` and never replaces it. The agent sessions it starts call `bendit-flow-dev` back whenever a skill says `bendit-flow`, and Claude loads this checkout as its plugin.
+`bendit-flow-dev` runs the TypeScript in this checkout directly, so an edit shows on the next run with no build. Every `bendit-flow-dev run` or `bendit-flow-dev view` restarts a server that started before it, so the server runs your latest code too. It sits beside the release `bendit-flow` and never replaces it. The agent sessions it starts call `bendit-flow-dev` back whenever a skill says `bendit-flow`, and Claude loads this checkout as its plugin (`--plugin-dir`). It also gets the checkout's plugin folder as one of its directories (`--add-dir`), so reading the skills there does not stop each stage with a prompt to read outside the working directories. A release `bendit-flow` passes neither: its skills come from the installed plugin.
+
+If `bendit-flow-dev doctor` warns on `claude-config` (Claude's first-run dialogs are not answered yet), its fix is `bendit-flow-dev plugin install --allow-trust-writes`. From source that installs no plugin (the checkout is the plugin); it only marks Claude's first-run dialogs answered in `~/.claude.json`, which is machine-wide. Without the flag, `bendit-flow-dev plugin install` refuses and says the plugin comes from this checkout.
 
 `bendit-flow-dev` keeps its runs, server and logs in `~/.bendit-flow-dev`, apart from the release's `~/.bendit-flow`. A run started by one does not show in the other. [Setup and first run](./docs/guide/07-setup-and-first-run.md) walks through the setup, the first demo runs, and what to do when something breaks.
 

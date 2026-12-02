@@ -190,7 +190,12 @@ export const claudeArgs = (options: ClaudeArgOptions): string[] => {
     ...(options.systemPrompt !== undefined ? ["--append-system-prompt", options.systemPrompt] : []),
     ...(options.name !== undefined ? ["--name", options.name] : []),
     ...(Object.keys(settings).length > 0 ? ["--settings", JSON.stringify(settings)] : []),
-    ...(options.pluginDir !== undefined ? ["--plugin-dir", options.pluginDir] : []),
+    // From source the skills are read in the checkout's plugin folder, outside the run's working
+    // directory: --add-dir lets the session read them without a prompt. It takes several folders,
+    // so it goes before --plugin-dir, which ends its list (the prompt is never read as a folder).
+    ...(options.pluginDir !== undefined
+      ? ["--add-dir", options.pluginDir, "--plugin-dir", options.pluginDir]
+      : []),
     ...(options.prompt !== undefined ? [options.prompt] : []),
   ];
 };

@@ -26,7 +26,7 @@ Codex works too. Install it with `npm i -g @openai/codex`. The rest of this page
 
 ```bash
 git clone https://github.com/VedangP57/bendit.git
-cd bendit-flow
+cd bendit/plugins/bendit-flow
 bun install
 ```
 
@@ -57,6 +57,7 @@ It prints one row per check marked `OK`, `WARN`, or `FAIL`, with the first fix s
 
 - **tmux older than 3.3.** `brew upgrade tmux`.
 - **gh: not logged in.** `gh auth login`. It is optional for the demo workflows and required for the real one.
+- **claude-config (WARN).** Claude's first-run dialogs are not answered yet. From source: `bendit-flow-dev plugin install --allow-trust-writes` (it installs no plugin, only marks the dialogs answered in `~/.claude.json`, machine-wide); a release binary: `bendit-flow plugin install --allow-trust-writes`.
 
 You know it worked when the verdict line is `READY`, or `DEGRADED` with only warnings you understand. `BLOCKED` means a run would refuse to start.
 

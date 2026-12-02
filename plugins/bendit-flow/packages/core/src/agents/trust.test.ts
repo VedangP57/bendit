@@ -288,9 +288,19 @@ describe("claudeConfigCheck", () => {
     expect(outcome.detail).toContain("hasSeenAutoModeOutsideReadPrompt");
     expect(outcome.detail).not.toContain("hasCompletedOnboarding");
     expect(outcome.detail).not.toContain("hasSeenAutoDefaultNotice");
-    expect(claudeConfigCheck({ CLAUDE_CONFIG_DIR: home }).fix).toEqual([
+    expect(claudeConfigCheck({ CLAUDE_CONFIG_DIR: home }, true).fix).toEqual([
       "bendit-flow plugin install",
     ]);
+  });
+
+  // The owner's local test: from source the WARN named `bendit-flow plugin install`, a command of
+  // the release binary. In dev it names the dev binary's, with the flag that answers the dialogs.
+  test("the fix names bendit-flow-dev plugin install --allow-trust-writes in dev, and bendit-flow plugin install in a release", () => {
+    const env = { CLAUDE_CONFIG_DIR: tempDir() };
+    expect(claudeConfigCheck(env, false).fix).toEqual([
+      "bendit-flow-dev plugin install --allow-trust-writes",
+    ]);
+    expect(claudeConfigCheck(env, true).fix).toEqual(["bendit-flow plugin install"]);
   });
 
   test("SC711: a config holding all three machine-wide flags, one of them false, passes", async () => {

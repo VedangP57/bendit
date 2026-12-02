@@ -397,7 +397,12 @@ const CARD_SECONDS = 2.5;
 export const waitWords = (seconds: number): string =>
   seconds < 90 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`;
 
+// The font the card's words are drawn in, or null for a card without words: no font found, or
+// an ffmpeg built without its drawtext filter (Homebrew's, v0.6.0's macOS CI: a found font made
+// the join fail with "Filter not found", and the scenario lost its video).
 const cardFont = (): string | null => {
+  const filters = spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" });
+  if (filters.status !== 0 || !/^\s*\S+\s+drawtext\s/m.test(filters.stdout ?? "")) return null;
   const found = spawnSync("fc-match", ["-f", "%{file}", "sans"], { encoding: "utf8" });
   const file = (found.stdout ?? "").trim();
   return found.status === 0 && file !== "" && existsSync(file) ? file : null;

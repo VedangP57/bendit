@@ -32,12 +32,14 @@ const needsFfmpeg = ffmpegMissing ? "ffmpeg is not on PATH" : false;
 
 type Run = { readonly status: number; readonly stdout: string; readonly stderr: string };
 
-const run = (...args: readonly string[]): Run => {
+const runIn = (env: NodeJS.ProcessEnv, ...args: readonly string[]): Run => {
   const r = spawnSync("bun", [...REPORT_MEDIA, ...args], {
     encoding: "utf8",
+    env,
   });
   return { status: r.status ?? -1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 };
+const run = (...args: readonly string[]): Run => runIn(process.env, ...args);
 
 const sandbox = (name: string): string => mkdtempSync(join(tmpdir(), `bv-${name}-`));
 
@@ -402,6 +404,39 @@ test("a file recorded after a wait is joined behind a card that says the recordi
   assert.match(r.stdout, /^ok 01_run\.mp4 recorded — joined 2 files, 1 wait$/m);
   assert.ok(duration(join(dir, "01_run.mp4")) > 5.5);
   assert.equal(existsSync(join(dir, "01_run.file2.wait-90.mp4")), false);
+});
+
+// Homebrew's ffmpeg has no drawtext filter. With a font found, the card's words made the join
+// fail ("Filter not found"; v0.6.0's macOS CI): the card must then go in without words. Here the
+// font is always found (a stand-in fc-match) and ffmpeg's filter list never has drawtext (a
+// stand-in that passes every other call to the real one), so this runs the same everywhere.
+test("a font is found but ffmpeg cannot draw text: the wait card is joined without words", {
+  skip: needsFfmpeg,
+}, () => {
+  const dir = withScreenshots("wait-notext");
+  frame(dir, "01_run__01_open.png", 640, 480);
+  heavyRecording(dir, "01_run.file1.mp4");
+  heavyRecording(dir, "01_run.file2.wait-90.mp4");
+  const bin = sandbox("notext-bin");
+  const realFfmpeg = spawnSync("sh", ["-c", "command -v ffmpeg"], {
+    encoding: "utf8",
+  }).stdout.trim();
+  writeFileSync(
+    join(bin, "fc-match"),
+    `#!/bin/sh\nprintf '%s' '${fileURLToPath(import.meta.url)}'\n`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(bin, "ffmpeg"),
+    `#!/bin/sh\nfor a in "$@"; do [ "$a" = -filters ] && { echo ' T. drawbox  V->V  Draw a box.'; exit 0; }; done\nexec '${realFfmpeg}' "$@"\n`,
+    { mode: 0o755 },
+  );
+
+  const r = runIn({ ...process.env, PATH: `${bin}:${process.env.PATH}` }, dir);
+
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^ok 01_run\.mp4 recorded — joined 2 files, 1 wait$/m);
+  assert.ok(duration(join(dir, "01_run.mp4")) > 5.5);
 });
 
 const videoSize = (path: string): string =>

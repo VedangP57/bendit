@@ -33,14 +33,28 @@ export const withCleanEnv = (command: string): string => `${LOADER_ENV_UNSET} ${
 // failing exit becomes 2 with a plain reason; the hook's own exit 2 and its stderr pass on as is.
 // It also runs the guard under an alarm a little short of the hook's 30 s timeout (final security
 // review, I2): a guard Claude Code stops at its timeout lets the call through, and a synchronous
-// check cannot be cut short from inside. perl's alarm ends it with SIGALRM (exit 142), which
-// refuses like any crash; with no perl the guard runs as before, capped by its size limits.
+// check cannot be cut short from inside. perl forks the guard into a process group of its own and,
+// at the alarm, kills that whole group and exits 142, which refuses like any crash. The group
+// matters: `/bin/sh -c` forks the guard as its child (dash always, bash for a command list such
+// as withCleanEnv's), so an alarm that killed only the shell left the guard running, holding the
+// hook's stdout and stderr open, and the hook ended only when the guard did (Linux CI, v0.6.0).
+// perl sets its own ALRM handler, so an ALRM the caller ignored (inherited across exec) cannot
+// switch the alarm off. With no perl the guard runs as before, capped by its size limits.
 export const GUARD_ALARM_SECONDS = 25;
-export const refuseOnCrash = (command: string, handler: string): string => {
+const ALARM_PERL =
+  "my $t = shift; my $p = fork; defined $p or exit 127; " +
+  "if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 } " +
+  "setpgrp($p, $p); $SIG{ALRM} = sub { kill 9, -$p; kill 9, $p; exit 142 }; alarm $t; " +
+  "waitpid($p, 0) == $p or exit 127; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)";
+export const refuseOnCrash = (
+  command: string,
+  handler: string,
+  alarmSeconds: number = GUARD_ALARM_SECONDS,
+): string => {
   const reason = `bendit-flow: the ${handler} guard could not run (exit $s), so this call was refused.`;
   const timed =
-    `if command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV or exit 127' ` +
-    `${GUARD_ALARM_SECONDS} /bin/sh -c ${shellQuote(command)}; else ${command}; fi`;
+    `if command -v perl >/dev/null 2>&1; then perl -e ${shellQuote(ALARM_PERL)} ` +
+    `${alarmSeconds} /bin/sh -c ${shellQuote(command)}; else ${command}; fi`;
   return `${LOADER_ENV_UNSET} { ${timed}; } || { s=$?; [ "$s" -eq 2 ] || echo "${reason}" >&2; exit 2; }`;
 };
 

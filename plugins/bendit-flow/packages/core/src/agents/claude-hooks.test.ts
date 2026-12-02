@@ -56,22 +56,39 @@ const assistant = (content: unknown) =>
 // and a synchronous check cannot cut itself short. The hook command runs it under an alarm.
 describe("refuseOnCrash", () => {
   test("a guard that hangs past its alarm is refused with exit 2; a quick one passes its own exit", () => {
-    const short = (command: string) =>
-      refuseOnCrash(command, "test-guard").replace(
-        `exec @ARGV or exit 127' ${GUARD_ALARM_SECONDS} `,
-        "exec @ARGV or exit 127' 1 ",
-      );
-    expect(short("x")).not.toBe(refuseOnCrash("x", "test-guard"));
-    const started = Date.now();
-    const hung = spawnSync("/bin/sh", ["-c", short("sleep 30")], { input: "{}", encoding: "utf8" });
-    expect(hung.status).toBe(2);
-    expect(hung.stderr).toContain("test-guard guard could not run");
-    expect(Date.now() - started).toBeLessThan(10_000);
+    const short = (command: string) => refuseOnCrash(command, "test-guard", 1);
+    expect(refuseOnCrash("x", "test-guard")).toBe(
+      refuseOnCrash("x", "test-guard", GUARD_ALARM_SECONDS),
+    );
+    // `sleep 30` alone, and as the shell's CHILD (`; :` keeps bash from exec'ing it, as dash
+    // never does): the alarm must end the guard itself, not only the shell that started it, or
+    // the hook waits on its open stdout until the guard ends (Linux CI, v0.6.0: 20 s).
+    for (const hang of ["sleep 30", "sleep 30; :"]) {
+      const started = Date.now();
+      const hung = spawnSync("/bin/sh", ["-c", short(hang)], { input: "{}", encoding: "utf8" });
+      expect({ hang, status: hung.status }).toEqual({ hang, status: 2 });
+      expect(hung.stderr).toContain("test-guard guard could not run");
+      expect(Date.now() - started).toBeLessThan(10_000);
+    }
+    // An ALRM the caller ignores is inherited across exec; the alarm still fires.
+    const ignoring = spawnSync(
+      "perl",
+      ["-e", '$SIG{ALRM} = "IGNORE"; exec @ARGV', "/bin/sh", "-c", short("sleep 30; :")],
+      { input: "{}", encoding: "utf8" },
+    );
+    expect(ignoring.status).toBe(2);
     const quick = spawnSync("/bin/sh", ["-c", short("cat >/dev/null; exit 0")], { input: "{}" });
     expect(quick.status).toBe(0);
     const refuses = spawnSync("/bin/sh", ["-c", short("echo no >&2; exit 2")], { input: "{}" });
     expect(refuses.status).toBe(2);
-  });
+    const crashes = spawnSync("/bin/sh", ["-c", short("kill -9 $$")], { input: "{}" });
+    expect(crashes.status).toBe(2);
+    const reads = spawnSync("/bin/sh", ["-c", short("cat; exit 0")], {
+      input: "{}",
+      encoding: "utf8",
+    });
+    expect(reads.stdout).toBe("{}");
+  }, 15_000);
 });
 
 // Final re-review 2, closing check: a compiled Bun binary obeys BUN_OPTIONS, so

@@ -13,11 +13,10 @@ import {
   benditFlowHome,
   type ILogger,
   type Result,
-  readOrCreateOptInKey,
   spawnDetached,
   withLock,
 } from "@bendit-flow/sdk";
-import { isCompiled, selfArgv, VERSION } from "@bendit-flow/sdk/internal";
+import { isCompiled, readOrCreateOptInKey, selfArgv, VERSION } from "@bendit-flow/sdk/internal";
 import {
   logPath,
   pidPath,

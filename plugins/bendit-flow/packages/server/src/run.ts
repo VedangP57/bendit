@@ -18,7 +18,6 @@ import {
   type WorkflowPlan,
 } from "@bendit-flow/core";
 import {
-  API_OPT_INS_KEY,
   type Event,
   type IAgentProvider,
   type IGit,
@@ -31,9 +30,6 @@ import {
   loadRunConfig,
   loadStartConfig,
   type Notifier,
-  OPT_IN_KEY_HEADER,
-  optInKeyMatches,
-  optInsTurnedOn,
   type PermissionMode,
   type PolicyLayer,
   type ResolvedTiers,
@@ -49,10 +45,14 @@ import {
   type WorkflowRun,
 } from "@bendit-flow/sdk";
 import {
+  API_OPT_INS_KEY,
   devPluginDir,
   foldModelSwitch,
   type ISessionStore,
   launchOptIns,
+  OPT_IN_KEY_HEADER,
+  optInKeyMatches,
+  optInsTurnedOn,
   type RunDraft,
   readHomeEnv,
   resolvePolicies,

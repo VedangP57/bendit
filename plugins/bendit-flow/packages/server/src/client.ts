@@ -1,4 +1,5 @@
-import { type ILogger, noopLogger, OPT_IN_KEY_HEADER, type Result } from "@bendit-flow/sdk";
+import { type ILogger, noopLogger, type Result } from "@bendit-flow/sdk";
+import { OPT_IN_KEY_HEADER } from "@bendit-flow/sdk/internal";
 import type { ClientResponse } from "hono/client";
 import { hc } from "hono/client";
 import type { SuccessStatusCode } from "hono/utils/http-status";

@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -41,6 +42,9 @@ import {
   execWithTimeout,
   type IStorage,
   noopLogger,
+  OPT_IN_KEY_FILE,
+  OPT_IN_KEY_HEADER,
+  readOrCreateOptInKey,
   runDirOf,
   sessionEnv,
   WorkflowRunSchema,
@@ -147,10 +151,14 @@ const buildDeps = async (
 const runBody = (extra: object = {}) =>
   JSON.stringify({ project: "demo", workflow: "ok.yaml", inputs: {}, ...extra });
 
-const postRun = (app: ReturnType<typeof createApi>, extra: object = {}) =>
+const postRun = (
+  app: ReturnType<typeof createApi>,
+  extra: object = {},
+  headers: Record<string, string> = {},
+) =>
   app.request("/runs", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     body: runBody(extra),
   });
 
@@ -680,9 +688,68 @@ describe("POST /runs", () => {
     expect(home.policies?.sources.allowProjectMcp).toBe("user");
     expect(home.policies?.values.autoApprove).toBeUndefined();
 
-    const flagged = await start("", { policies: { allowTrustWrites: true } });
+    const flagged = await start("ALLOW_API_OPT_INS=true\n", {
+      policies: { allowTrustWrites: true },
+    });
     expect(flagged.policies?.sources.allowTrustWrites).toBe("cli");
     expect(flagged.launched[0]?.allowTrustWrites).toBe(true);
+  });
+
+  // A caller on this machine is not always the person: the agent can curl the local server. On a
+  // server with no sign-in, an opt-in in the request is honoured only from the person's own CLI
+  // (it sends the key in the bendit-flow home, which bendit keeps the agent from reading) or when
+  // the person's home allows API opt-ins (ALLOW_API_OPT_INS=true). Final security review, I3.
+  test.each([
+    ["autoApprove", { autoApprove: true }],
+    ["allowTrustWrites", { allowTrustWrites: true }],
+    ["allowProjectMcp", { allowProjectMcp: true }],
+  ])(
+    "an API start asking for %s with no opt-in key is 403 and starts nothing",
+    async (_n, policies) => {
+      const deps = await buildDeps(launchesOk);
+      await tempWorkspace(deps.storage);
+      const res = await postRun(createApi(deps), { policies });
+      expect(res.status).toBe(403);
+      const error = await errorOf(res);
+      expect(error.code).toBe("forbidden");
+      expect(error.message).toContain("only from your own bendit-flow CLI");
+      expect(await deps.storage.runs.listRuns()).toEqual([]);
+      const wrong = await postRun(
+        createApi(deps),
+        { policies },
+        { [OPT_IN_KEY_HEADER]: "not-the-key" },
+      );
+      expect(wrong.status).toBe(403);
+    },
+  );
+
+  test("an API start with the home's opt-in key, or with API opt-ins allowed, may ask for an opt-in", async () => {
+    const deps = await buildDeps(launchesOk);
+    await tempWorkspace(deps.storage);
+    const key = readOrCreateOptInKey(deps.home);
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(statSync(join(deps.home, OPT_IN_KEY_FILE)).mode & 0o777).toBe(0o600);
+    const keyed = await postRun(
+      createApi(deps),
+      { policies: { autoApprove: true } },
+      { [OPT_IN_KEY_HEADER]: key ?? "" },
+    );
+    expect(keyed.status).toBe(201);
+    writeFileSync(join(deps.home, ".env"), "ALLOW_API_OPT_INS=true\n");
+    const allowed = await postRun(createApi(deps), {
+      name: "second",
+      policies: { autoApprove: true },
+    });
+    expect(allowed.status).toBe(201);
+  });
+
+  test("CONTROL: an API start with no opt-in, or one that tightens, needs no key", async () => {
+    const deps = await buildDeps(launchesOk);
+    await tempWorkspace(deps.storage);
+    expect((await postRun(createApi(deps), { policies: { interaction: false } })).status).toBe(201);
+    expect(
+      (await postRun(createApi(deps), { name: "off", policies: { autoApprove: false } })).status,
+    ).toBe(201);
   });
 
   test.each([

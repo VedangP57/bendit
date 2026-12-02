@@ -13,6 +13,7 @@ import {
   benditFlowHome,
   type ILogger,
   type Result,
+  readOrCreateOptInKey,
   spawnDetached,
   withLock,
 } from "@bendit-flow/sdk";
@@ -105,12 +106,22 @@ export const checkServerUrl = (url: string): Result<string> => {
   return { ok: false, error: `${url} must use https:// unless the server is on this machine` };
 };
 
+// The person's opt-in key, made on first use; none when the home cannot hold it (then an opt-in
+// needs ALLOW_API_OPT_INS=true in the home's .env).
+const optInKeyOf = (home: string): { optInKey?: string } => {
+  if (!existsSync(home)) mkdirSync(home, { recursive: true, mode: 0o700 });
+  const key = readOrCreateOptInKey(home);
+  return key === undefined ? {} : { optInKey: key };
+};
+
 // Read on every call, since the first server start writes the port. A local command sends no
 // token, so a gated server on this machine refuses it with the way to sign in.
 export const benditFlowClient = (home: string = benditFlowHome()): BenditFlowClient => {
   const origin = publicOrigin(serverDomain(home, readPort(home) ?? 1));
   return createBenditFlowClient({
     url: localUrl(home),
+    // THE OPT-IN KEY (sdk policies.ts): this CLI, run by the person, may turn on an opt-in.
+    ...optInKeyOf(home),
     unauthenticated: `this server needs you signed in: run bendit-flow login --server ${origin}, then use --remote on your commands`,
     log: cliLog(),
   });

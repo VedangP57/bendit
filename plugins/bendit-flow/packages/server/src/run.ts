@@ -18,6 +18,7 @@ import {
   type WorkflowPlan,
 } from "@bendit-flow/core";
 import {
+  API_OPT_INS_KEY,
   type Event,
   type IAgentProvider,
   type IGit,
@@ -30,6 +31,9 @@ import {
   loadRunConfig,
   loadStartConfig,
   type Notifier,
+  OPT_IN_KEY_HEADER,
+  optInKeyMatches,
+  optInsTurnedOn,
   type PermissionMode,
   type PolicyLayer,
   type ResolvedTiers,
@@ -68,6 +72,7 @@ import { deleteRun, holdsCheckout, pickProject, refuseBody } from "./projects.ts
 import {
   type DoctorBody,
   DoctorBodySchema,
+  isGated,
   ListRunsQuerySchema,
   type ResumeRunBody,
   ResumeRunBodySchema,
@@ -403,6 +408,24 @@ const startRun = async (
   deps: RunDeps & GitDeps,
   body: StartRunBody,
 ) => {
+  // THE OPT-IN KEY (sdk policies.ts): on a server with no sign-in, any local caller -- the agent
+  // included -- reaches this route, so an opt-in it turns on needs the person's key or their
+  // home's ALLOW_API_OPT_INS=true. A gated server has already checked who is calling.
+  const asked = optInsTurnedOn(body.policies);
+  if (
+    asked.length > 0 &&
+    !isGated(deps.home) &&
+    readHomeEnv(deps.home)[API_OPT_INS_KEY]?.trim().toLowerCase() !== "true" &&
+    !optInKeyMatches(deps.home, c.req.header(OPT_IN_KEY_HEADER))
+  ) {
+    return errorResponse(
+      c,
+      403,
+      "forbidden",
+      `this server has no sign-in, so it takes ${asked.join(", ")} only from your own bendit-flow CLI ` +
+        `(run it yourself in a terminal) or with ${API_OPT_INS_KEY}=true in your bendit-flow home's .env`,
+    );
+  }
   const user = c.get("caller")?.userId;
   const launched = await startProjectRun(body, deps, c.get("log").child({ component: "runs" }), {
     source: "api",

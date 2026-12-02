@@ -1,4 +1,4 @@
-import { type ILogger, noopLogger, type Result } from "@bendit-flow/sdk";
+import { type ILogger, noopLogger, OPT_IN_KEY_HEADER, type Result } from "@bendit-flow/sdk";
 import type { ClientResponse } from "hono/client";
 import { hc } from "hono/client";
 import type { SuccessStatusCode } from "hono/utils/http-status";
@@ -22,6 +22,8 @@ export type BenditFlowClientOptions = Readonly<{
   // what a 401 says instead of the server's own text, which cannot know how this caller logs in
   unauthenticated?: string;
   log?: ILogger;
+  // the person's opt-in key (policies.ts, THE OPT-IN KEY), sent by their own CLI to a local server
+  optInKey?: string;
   // what sends each request; the network's fetch unless the caller answers it in memory
   send?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 }>;
@@ -96,11 +98,15 @@ export const createBenditFlowClient = ({
   url,
   token,
   unauthenticated,
+  optInKey,
   log = noopLogger,
   send = (input, init) => fetch(input, init),
 }: BenditFlowClientOptions) => {
   const logged = loggedFetch(log.child({ component: "client" }), send);
-  const headers = token === undefined ? {} : { authorization: `Bearer ${token}` };
+  const headers = {
+    ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+    ...(optInKey === undefined ? {} : { [OPT_IN_KEY_HEADER]: optInKey }),
+  };
   const api = hc<ApiType>(`${url.replace(/\/+$/, "")}/api`, { fetch: logged, headers });
   const call = <R extends ClientResponse<unknown, number, "json">>(pending: Promise<R>) =>
     unwrap(pending, unauthenticated);

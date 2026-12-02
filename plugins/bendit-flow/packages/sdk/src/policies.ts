@@ -1,3 +1,6 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { closeSync, openSync, readFileSync, writeSync } from "node:fs";
+import { join } from "node:path";
 import { parse } from "yaml";
 import * as z from "zod";
 import type { Result } from "./contracts.ts";
@@ -94,6 +97,56 @@ export const userOptIns = (homeEnv: Readonly<Record<string, string | undefined>>
       homeEnv[key]?.trim().toLowerCase() === "true" ? [[name, true]] : [],
     ),
   );
+
+// THE OPT-IN KEY (final security review, I3). On a server with no sign-in, anything on this
+// machine can call the API -- the agent included (curl to the local port). An opt-in in a start
+// request is honoured there only when the request carries this key, which the person's own CLI
+// reads from their bendit-flow home (0600; bendit's guards keep the agent out of that home), or
+// when the person allows API opt-ins in their home: ALLOW_API_OPT_INS=true. Best effort: the
+// agent can still run the CLI itself; bendit's shell guard refuses `bendit-flow run` with an
+// opt-in flag in the spellings it can read.
+export const OPT_IN_KEY_FILE = "opt-in.key";
+export const OPT_IN_KEY_HEADER = "x-bendit-flow-opt-in-key";
+export const API_OPT_INS_KEY = "ALLOW_API_OPT_INS";
+
+const KEY_SHAPE = /^[0-9a-f]{64}$/;
+
+export const readOptInKey = (home: string): string | undefined => {
+  try {
+    const key = readFileSync(join(home, OPT_IN_KEY_FILE), "utf8").trim();
+    return KEY_SHAPE.test(key) ? key : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+// The key, created (0600, never over an existing file) the first time the person's CLI needs it.
+export const readOrCreateOptInKey = (home: string): string | undefined => {
+  const have = readOptInKey(home);
+  if (have !== undefined) return have;
+  try {
+    const fd = openSync(join(home, OPT_IN_KEY_FILE), "wx", 0o600);
+    try {
+      const key = randomBytes(32).toString("hex");
+      writeSync(fd, `${key}\n`);
+      return key;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return readOptInKey(home);
+  }
+};
+
+export const optInKeyMatches = (home: string, sent: string | undefined): boolean => {
+  const key = readOptInKey(home);
+  if (key === undefined || sent === undefined || sent.length !== key.length) return false;
+  return timingSafeEqual(Buffer.from(sent), Buffer.from(key));
+};
+
+// The opt-ins a request turns ON (true); turning one off loosens nothing.
+export const optInsTurnedOn = (layer: PolicyLayer | undefined): readonly OptInName[] =>
+  optInsIn(layer).filter((name) => layer?.[name] === true);
 
 // A trigger block's permissionMode is in the repo's workflow, so bypassPermissions there is used
 // only when the person allows it in their home: ALLOW_BYPASS_PERMISSIONS=true.

@@ -1,4 +1,5 @@
-# Case helpers for block-dangerous-bash.test.sh and block-dangerous-bash-lease.test.sh
+# Case helpers for block-dangerous-bash.test.sh, block-dangerous-bash-lease.test.sh and
+# block-dangerous-bash-state.test.sh
 # (sourced; not a suite). Each needs D, HOOK, pass, fail and expect.sh loaded.
 
 # run <expected_exit> <label> <command-string>

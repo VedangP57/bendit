@@ -130,9 +130,10 @@ is_serial() { local n; for n in "${SERIAL_SUITES[@]}"; do [ "$(basename "$1" .te
 # Slowest first, in this order.
 # block-dangerous-bash-lease: split out of block-dangerous-bash (one file ran past the
 # 240 s limit under the pool, 2026-12-02); both are among the slowest. Likewise
-# prove-features out of prove and require-verification-turns out of
-# require-verification (the macOS runner killed both at 240 s, v0.6.0).
-POOL_FIRST=(prove prove-features install session-brief drive block-dangerous-bash block-dangerous-bash-lease require-verification require-verification-turns selfcheck block-primary-checkout ci)
+# prove-features out of prove, require-verification-turns out of
+# require-verification and block-dangerous-bash-state out of block-dangerous-bash
+# (the macOS runner killed all three at 240 s, v0.6.0).
+POOL_FIRST=(prove prove-features install session-brief drive block-dangerous-bash block-dangerous-bash-state block-dangerous-bash-lease require-verification require-verification-turns selfcheck block-primary-checkout ci)
 is_first() { local n; for n in "${POOL_FIRST[@]}"; do [ "$(basename "$1" .test.sh)" = "$n" ] && return 0; done; return 1; }
 
 # One suite (or one stage run beside shell) per wrapper: its own session (so its

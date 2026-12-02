@@ -68,15 +68,18 @@ If a guard refuses, the call never runs, and the guard notes its id
 
 **PostToolUseFailure (Bash) → `--mark`.**
 
-- `_tamper_post` compares the snapshot with the files now. If a record changed
-  during the call, that is a tamper flag for the next stop. Otherwise it
-  resolves the snapshot and logs the call's id in the *done log*.
+- `_tamper_post` reads the snapshot (before any git call) and logs the call's
+  id in the *done log*.
 - The changed files are what git lists as changed since the start time, plus
   any files the engine reported. Those the call provably did not touch are
   dropped (`this_call`). They go to the pending list as above. If git could
-  not answer, the repo gets the *UNCERTAIN* line.
-- *RED evidence*: the snapshot resolved cleanly, so `_record_red` reads the
-  command. It is one runner command (`python -m pytest`), naming exactly one
+  not answer, the repo gets the *UNCERTAIN* line. (Every hook git call runs
+  with the repo's filters, fsmonitor, hooks and diff programs switched off.)
+- `_tamper_compare`, after the last git call, compares the snapshot with the
+  files now. If a record changed during the call, that is a tamper flag for
+  the next stop. The snapshot is resolved last of all.
+- *RED evidence*: the snapshot resolved cleanly, so the lines `_red_lines`
+  worked out from the command are written. It is one runner command (`python -m pytest`), naming exactly one
   existing test file, with exit 1 and pytest's own "N failed" line in the
   output. So it appends a line to `red/<session>`: the time, the call id, the
   repo, `tests/test_calc.py`, and the file's hash.

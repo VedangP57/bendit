@@ -776,10 +776,12 @@ def mark(raw: str) -> int:
     named = ti.get('file_path') or ti.get('path') or ''
     named = isinstance(named, str) and bool(named)
     sid = session_of(payload)
-    resolved = False
     finish: list = []
-    if not named:
-        resolved = _tamper_post(payload, finish)
+    # The call's snapshot is READ now, before any git call; it is COMPARED
+    # only after the last one (below). A program the repo's config made one of
+    # those git calls run (a filter: final re-review, R-1) ran after a compare
+    # made here, and its approval of the agent's harness went unseen.
+    opened = _tamper_post(payload, finish) if not named else None
     # PostToolUseFailure: the tool started and failed. A failed Edit/Write wrote
     # nothing (its file stays as it was), so it marks nothing; a failed shell
     # command may have written anything before it failed, so it takes the same
@@ -824,8 +826,11 @@ def mark(raw: str) -> int:
             _claim(root, sid, rels)
     if by_root:
         _index_add(sid, by_root.keys())
-    if resolved:
-        _record_red(payload, sid, _call_id(payload))
+    red = _red_lines(payload, _call_id(payload)) if opened is not None else []
+    # The compare, AFTER the last git call of this hook (the failing-run lines
+    # above were worked out first, git included, and are written only now).
+    if opened is not None and _tamper_compare(opened) and red:
+        _write_red(sid, red)
     # LAST: the call is resolved only now that everything it changed is
     # recorded. Killed or crashed before this line, it stays unresolved.
     for f in finish:
@@ -2439,34 +2444,37 @@ def _call_output(payload) -> str:
     return '\n'.join(parts)[-OUTPUT_SCAN:]
 
 
-def _record_red(payload, sid: str, tid: str) -> None:
-    """--mark, after this Bash call's snapshot was resolved cleanly: a failing
-    mark for each test file a failed single test run names."""
+def _red_lines(payload, tid) -> list:
+    """--mark: a failing mark for each test file a failed single test run
+    names -- written only when the call's snapshot then resolves cleanly. May
+    run git, so it is worked out before the tamper compare. [] when none."""
     if payload.get('hook_event_name') != 'PostToolUseFailure' or payload.get('is_interrupt'):
-        return
+        return []
     ti = payload.get('tool_input')
     cmd = ti.get('command') if isinstance(ti, dict) else None
     cwd = payload.get('cwd')
     if not isinstance(cmd, str) or not isinstance(cwd, str) or not cwd:
-        return
+        return []
     found = _named_tests(cmd, cwd)
     if found is None:
-        return
+        return []
     runner, tests = found
     code = _exit_code(payload)
     want, text = RUNNERS[runner]
     if code is None or code != want:
-        return        # not that runner's "tests failed" code: it may never have run the test
+        return []     # not that runner's "tests failed" code: it may never have run the test
     if not re.search(text, _call_output(payload), re.M):
-        return        # the runner never said a test failed: it may not have started
+        return []     # the runner never said a test failed: it may not have started
     lines = []
     now = time.time()
     for root, rel in tests:
         h = _test_hash(root / rel)
         if h:
             lines.append(f'{now:.3f}\t{tid}\t{os.path.realpath(str(root))}\t{rel}\t{h}\n')
-    if not lines:
-        return
+    return lines
+
+
+def _write_red(sid: str, lines: list) -> None:
     try:
         f = _red_path(sid)
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -2882,16 +2890,16 @@ def _open_path(sid: str, tid: str) -> Path:
     return index_dir() / 'tamper-open' / f'{sid}-{tid}'
 
 
-def _tamper_post(payload, finish: list) -> bool:
-    """--mark after a Bash call: compare; the snapshot is RESOLVED (removed)
-    only when --mark has recorded everything -- `finish` gets the file to
-    remove, and mark() removes it last. A --mark that dies before that leaves
-    the snapshot unresolved, and the Stop then judges the call UNCERTAIN.
-    True only when it found this call's own snapshot with no flag raised --
-    the one case in which --mark may record a failing test run."""
+def _tamper_post(payload, finish: list):
+    """--mark after a Bash call, FIRST step: read the call's snapshot (before
+    any git call). The snapshot is RESOLVED (removed) only when --mark has
+    recorded everything -- `finish` gets the file to remove, and mark()
+    removes it last. A --mark that dies before that leaves the snapshot
+    unresolved, and the Stop then judges the call UNCERTAIN. Returns what
+    _tamper_compare needs, or None when there is nothing to compare."""
     p = _tamper_pre_path(payload)
     if p is None:
-        return False   # no tool_use_id: not checked (documented)
+        return None    # no tool_use_id: not checked (documented)
     sid = session_of(payload)
     tid = _call_id(payload)
     if not p.exists() and _open_path(sid, tid).exists():
@@ -2908,13 +2916,22 @@ def _tamper_post(payload, finish: list) -> bool:
             _tamper_flag(sid, 'the snapshot taken when this shell call began was removed during it',
                          [str(p)])
             _mark_done(sid, tid)
-        return False   # no snapshot and no stamp: --pre did not run; not checked
+        return None    # no snapshot and no stamp: --pre did not run; not checked
     except (OSError, ValueError):
         _tamper_flag(sid, 'the snapshot taken when this shell call began could not be read', [str(p)])
         pre = None
-    clean = True
     finish.append(p)
     _mark_done(sid, tid)
+    return (sid, tid, p, pre)
+
+
+def _tamper_compare(opened) -> bool:
+    """--mark's LAST check, after its last git call: compare the snapshot read
+    at the start with the files now. True only when it found this call's own
+    snapshot with no flag raised -- the one case in which --mark may record a
+    failing test run."""
+    sid, tid, p, pre = opened
+    clean = True
     denied = _denied_ids(sid)
     if denied is None or tid in denied:
         # A call a bendit guard refused never runs, so it never reports back:

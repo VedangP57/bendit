@@ -1689,7 +1689,7 @@ class _Git:
         env = safe_git.env(keep_system=True, keep_config_env=True)
         env['LC_ALL'] = 'C'
         try:
-            r = subprocess.run(safe_git.argv(*self.opts, *args, read_hooks_path=True), cwd=self.cwd, env=env,
+            r = subprocess.run(safe_git.argv(*self.opts, *args, read_hooks_path=True, cwd=self.cwd), cwd=self.cwd, env=env,
                                input=stdin.encode(), stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, timeout=left)
         except subprocess.TimeoutExpired:

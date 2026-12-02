@@ -24,9 +24,24 @@ Every hook git call goes through argv()/env() here:
     push check must apply, and the program-running keys in it are overridden
     by the `-c` above. Callers that only read refs may pass no_global=True.
 
-NOT COVERED (documented): a repo-configured clean/smudge FILTER
-(`filter.<name>.clean` + .gitattributes) still runs when git re-hashes a
-file it cannot trust by its stat data, and git itself is found on PATH.
+  * NO FILTER DRIVER. A clean/smudge/process filter (`filter.<name>.*` in
+    any config git reads, named by a .gitattributes line) is a program git
+    runs when it re-hashes a file it cannot trust by its stat data -- inside
+    the hook's own `git status`. One the agent configured rewrote the
+    approval list during --mark and approved its own harness (final
+    re-review, R-1). So before a call that can touch file content, argv()
+    lists every configured filter name (`git config --get-regexp`, which runs
+    nothing) and passes `-c filter.<n>.clean= -c filter.<n>.smudge=
+    -c filter.<n>.process= -c filter.<n>.required=false` for each: an empty
+    command is no filter, and git passes `-c` on to every git it starts.
+    `status` also gets `--ignore-submodules=all`: a submodule's own config
+    could name filters this list never saw, and the gate never marks a file
+    inside a submodule from the superproject's status anyway. When the list
+    cannot be read, or a name cannot be written as `-c`, argv() returns a
+    git command that fails at once -- the caller's "git could not answer"
+    path (uncertain, fails closed), never a call with a filter live.
+
+NOT COVERED (documented): git itself is found on PATH.
 """
 from __future__ import annotations
 
@@ -50,15 +65,92 @@ _DROP = ('GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_EXTERNA
          'GIT_EXEC_PATH', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_PAGER', 'PAGER')
 
 
-def argv(*args, read_hooks_path: bool = False) -> list:
+# Commands that never read a file's content through a filter: no list needed.
+_NO_CONTENT = frozenset({'rev-parse', 'config', 'show-ref', 'symbolic-ref', 'var'})
+# A git command that fails at once (unknown option, exit 129): what argv()
+# returns when the filter names cannot be known.
+FAIL_CLOSED = ['git', '--bendit-could-not-switch-off-git-filters']
+_FILTERS: dict = {}
+
+
+def _target(args, cwd):
+    """(the directory git will run in, the subcommand, its index) for an
+    argv's args."""
+    d = cwd if cwd is not None else os.getcwd()
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == '-C' and i + 1 < len(args):
+            d = os.path.join(d, args[i + 1])
+            i += 2
+        elif a == '-c' and i + 1 < len(args):
+            i += 2
+        elif isinstance(a, str) and a.startswith('-'):
+            i += 1
+        else:
+            return d, a, i
+    return d, None, None
+
+
+def filter_names(d: str):
+    """Every filter name configured for git run in `d` (repo, worktree,
+    global, system and included config, and GIT_CONFIG_* -- the widest set
+    any hook call reads), or None when git could not say. Reading config
+    runs no program."""
+    key = os.path.realpath(d)
+    if key in _FILTERS:
+        return _FILTERS[key]
+    import subprocess
+    names = None
+    try:
+        p = subprocess.run(['git', '-C', d, *HARDENED, 'config', '--null', '--name-only',
+                            '--get-regexp', r'^filter\.'],
+                           capture_output=True, timeout=3, stdin=subprocess.DEVNULL,
+                           env=env(keep_system=True, keep_config_env=True))
+        if p.returncode in (0, 1):     # 1: no key matched
+            names = set()
+            for k in os.fsdecode(p.stdout).split('\0'):
+                if k.lower().startswith('filter.') and k.count('.') >= 2:
+                    names.add(k[len('filter.'):k.rindex('.')])
+    except (OSError, subprocess.SubprocessError):
+        names = None
+    _FILTERS[key] = None if names is None else sorted(names)
+    return _FILTERS[key]
+
+
+def no_filters(names) -> list:
+    """The `-c` options that switch each filter in `names` off, or None when a
+    name cannot be passed as a `-c` key."""
+    out: list = []
+    for n in names:
+        if not n or any(c in n for c in '=\n\0'):
+            return None
+        for k, v in (('clean', ''), ('smudge', ''), ('process', ''), ('required', 'false')):
+            out += ['-c', f'filter.{n}.{k}={v}']
+    return out
+
+
+def argv(*args, read_hooks_path: bool = False, cwd=None) -> list:
     """['git', <hardening>, *args]. read_hooks_path: for a caller that must
     READ the repo's own core.hooksPath (the push guard lists where the push's
     hooks live) -- the override is left out; such a caller runs only commands
-    that run no hook (rev-parse, config, for-each-ref, cherry, log)."""
+    that run no hook (rev-parse, config, for-each-ref, cherry, log). cwd: the
+    directory the caller runs git in (default: this process's), so the
+    filters of THAT repo are switched off."""
     h = HARDENED if not read_hooks_path else tuple(
         x for i, x in enumerate(HARDENED)
         if x != 'core.hooksPath=/dev/null' and not (x == '-c' and HARDENED[i + 1] == 'core.hooksPath=/dev/null'))
-    return ['git', *h, *args]
+    d, sub, at = _target(args, cwd)
+    if sub in _NO_CONTENT:
+        return ['git', *h, *args]
+    names = filter_names(d)
+    off = None if names is None else no_filters(names)
+    if off is None:
+        return list(FAIL_CLOSED)
+    args = list(args)
+    if sub == 'status':
+        args.insert(at + 1, '--ignore-submodules=all')
+    return ['git', *h, *off, *args]
 
 
 def env(base=None, no_global: bool = False, keep_system: bool = False,

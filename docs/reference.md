@@ -303,10 +303,19 @@ helper that calls `os._exit(0)` ends the process before any handler runs.
 Every git call a hook makes goes through `safe_git.py`: `-c core.fsmonitor=false
 -c core.untrackedCache=false -c core.hooksPath=/dev/null -c diff.external=`,
 `GIT_CONFIG_NOSYSTEM=1` (kept for the push guard and selfcheck's url-rule
-check, which must see what a push sees) and `GIT_OPTIONAL_LOCKS=0`, so no
-program the repo's git config names runs inside a hook. Not covered: a clean
-or smudge filter the repo configures (`filter.<name>.clean` with
-`.gitattributes`), which git may run while it re-reads a file.
+check, which must see what a push sees) and `GIT_OPTIONAL_LOCKS=0`. Before a
+call that can read file content, it lists every configured filter name
+(`git config --get-regexp '^filter\.'` over repo, worktree, global, system
+and included config; reading config runs nothing) and passes
+`-c filter.<n>.clean= -c filter.<n>.smudge= -c filter.<n>.process=
+-c filter.<n>.required=false` for each; `git status` also gets
+`--ignore-submodules=all`, since a submodule's own config could name filters
+the list never saw. When the list cannot be read, the call fails at once
+(the hook's "git could not answer" path). So no program the repo's git config
+names runs inside a hook. `--mark` reads a call's tamper snapshot before its
+first git call and compares it after its last. Cost: Git LFS's filter is off
+too, so an LFS file git must re-read can count as changed. Not covered: git
+itself is found on PATH.
 
 Plugin options: `integrationBranch` (the branch `/bendit:ship` and
 `/bendit:review-diff` compare against; empty means detect) and `zshGuard` (default on).

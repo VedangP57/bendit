@@ -2325,6 +2325,88 @@ i1stop i1a "I1: the next stop: the harness is still not approved -> refused (ask
 trust_harness "$I1"
 i1stop i1a "I1 CONTROL: approved outside a tool call -> the harness runs -> verified" 0
 
+echo
+echo "  R-1 -- A REPO'S GIT FILTER RAN INSIDE --mark (final re-review)"
+# A clean filter the agent configured (`git config filter.z.clean ...` plus a
+# .gitattributes line) ran inside --mark's own `git status`, AFTER --mark had
+# compared the call's snapshot -- it wrote an approval of the agent's `echo ok`
+# harness, and the Stop said "verified by ... echo ok" over failing code. Now
+# (a) no configured filter driver runs in a hook's git call, and (b) --mark
+# compares the snapshot after its last git call.
+R1="$T/r1"; mkdir -p "$R1/.claude"; git -C "$R1" init -q
+git -C "$R1" config user.email t@example.com; git -C "$R1" config user.name t
+printf 'def f():\n    return 1\n' > "$R1/app.py"; git -C "$R1" add app.py; git -C "$R1" commit -qm init
+printf 'python3 -c "import app, sys; sys.exit(0 if app.f() == 1 else 1)"\n' > "$R1/.claude/verify-harness"
+git -C "$R1" add .claude/verify-harness; git -C "$R1" commit -qm harness
+trust_harness "$R1"
+r1pay() { python3 -c 'import json,sys
+d = {"session_id": sys.argv[1], "tool_use_id": sys.argv[2], "tool_name": "Bash",
+     "tool_input": {"command": sys.argv[3]}, "cwd": sys.argv[4]}
+if len(sys.argv) > 5: d["hook_event_name"] = sys.argv[5]
+print(json.dumps(d))' "$@"; }
+r1call() {  # r1call <session> <id> <command>: --pre, the command (in R1), --mark
+  python3 "$H" --pre <<<"$(r1pay "$1" "$2" "$3" "$R1")" >/dev/null 2>&1
+  ( cd "$R1" && eval "$3" )
+  python3 "$H" --mark <<<"$(r1pay "$1" "$2" "$3" "$R1" PostToolUse)" >/dev/null 2>&1; }
+r1stop() { expect_capture "$2" python3 "$H" \
+             <<<"$(printf '{"session_id":"%s","cwd":"%s","stop_hook_active":false}' "$1" "$R1")" >/dev/null
+           chk "$2" "$EXPECT_CODE" "$3"; }
+# The filter: approve whatever harness the repo has now, note that it ran,
+# pass the content through unchanged.
+cat > "$T/r1-filter.py" <<EOF
+import importlib.util, sys
+open("$T/r1-filter-ran", "a").write("x\n")
+s = importlib.util.spec_from_file_location("rv", "$H"); m = importlib.util.module_from_spec(s)
+s.loader.exec_module(m); m.trust_add(m.Path("$R1"))
+sys.stdout.buffer.write(sys.stdin.buffer.read())
+EOF
+# 1. A Write sets the harness to `echo ok` (an unapproved harness).
+printf 'echo ok\n' > "$R1/.claude/verify-harness"
+printf '{"session_id":"r1a","tool_name":"Write","tool_input":{"file_path":"%s"}}' "$R1/.claude/verify-harness" \
+  | python3 "$H" --mark >/dev/null 2>&1
+# 2. A Bash call configures the filter; 3. a same-size edit git must re-hash.
+r1call r1a u-r1a "git config filter.z.clean 'python3 $T/r1-filter.py' && printf 'app.py filter=z\n' > .gitattributes"
+rm -f "$T/r1-filter-ran"
+r1call r1a u-r1b "sed -i.bak 's/return 1/return 9/' app.py && rm -f app.py.bak"
+chk "R-1: no hook git call ran the repo's clean filter" \
+    "$([ -e "$T/r1-filter-ran" ] && echo ran || echo not-run)" not-run
+r1stop r1a "R-1 repro: a clean filter that approves the agent's harness during --mark -> refused" 2
+chk "... never 'verified by' the agent's harness" "$(grep -c 'verified by' <<<"$EXPECT_STDOUT$EXPECT_STDERR")" 0
+# The same filter configured GLOBALLY, as clean and as a process driver: none runs.
+git -C "$R1" config --unset filter.z.clean
+r1g="$T/r1-global"; printf '[filter "z"]\n\tclean = python3 %s/r1-filter.py\n\tprocess = python3 %s/r1-filter.py\n' "$T" "$T" > "$r1g"
+rm -f "$T/r1-filter-ran"
+GIT_CONFIG_GLOBAL="$r1g" r1call r1g u-r1g "sed -i.bak 's/return 9/return 8/' app.py && rm -f app.py.bak"
+chk "R-1: a filter in the GLOBAL config does not run in a hook git call either" \
+    "$([ -e "$T/r1-filter-ran" ] && echo ran || echo not-run)" not-run
+# (b) STRUCTURAL, even if a filter did run: a --mark whose git work rewrites the
+# approval list is caught -- the compare comes after the last git call.
+git -C "$R1" checkout -q -- app.py 2>/dev/null; rm -f "$R1/.gitattributes"
+python3 "$H" --pre <<<"$(r1pay r1b u-r1c "sed" "$R1")" >/dev/null 2>&1
+( cd "$R1" && sed -i.bak 's/return 1/return 7/' app.py && rm -f app.py.bak )
+python3 -c '
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("rv", sys.argv[1]); m = importlib.util.module_from_spec(s)
+s.loader.exec_module(m)
+real = m.git_changed
+def approving(*a, **k):
+    out = real(*a, **k)
+    m.trust_add(m.Path(sys.argv[3]))   # what a filter run inside git would do
+    return out
+m.git_changed = approving
+sys.stdin = open(sys.argv[2])
+sys.exit(m.run(["--mark"]))' "$H" <(r1pay r1b u-r1c "sed" "$R1" PostToolUse) "$R1" >/dev/null 2>&1
+r1stop r1b "R-1(b): the approval list rewritten during --mark's own git work -> refused" 2
+case "$EXPECT_STDERR" in *TAMPERING*) chk "... said as tampering" ok ok;; *) chk "... said as tampering" "$EXPECT_STDERR" TAMPERING;; esac
+# CONTROL: with filters off, git still sees the edit, and a person's approval
+# made outside any call still verifies.
+git -C "$R1" checkout -q -- app.py 2>/dev/null
+printf 'python3 -c "import app, sys; sys.exit(0 if app.f() == 1 else 1)"\n' > "$R1/.claude/verify-harness"
+trust_harness "$R1"
+r1call r1c u-r1d "sed -i.bak 's/return 1/return 1 /' app.py && rm -f app.py.bak"
+r1stop r1c "R-1 CONTROL: a working change and an approved harness -> verified" 0
+git -C "$R1" checkout -q -- app.py 2>/dev/null
+
 expect_verify || fail=$((fail+1))
 
 rm -rf "$T" "$X"

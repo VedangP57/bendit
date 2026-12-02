@@ -181,7 +181,10 @@ closes (each with a test that failed first):
   bendit's own `git status` ran a program the repo's git config named
   (`core.fsmonitor`), which the agent can set; that program could kill the
   hook, and the command's edits went unrecorded. Every hook git call now runs
-  with fsmonitor, git hooks and external diff programs switched off. And
+  with fsmonitor, git hooks, external diff programs and every configured
+  clean, smudge or process filter switched off (a filter the agent configured
+  approved its own check from inside bendit's `git status`), and a command's
+  record is compared after bendit's last git call for it. And
   whatever any record says, a shell command whose start was seen but whose
   end never was (killed, crashed, cancelled, or denied by another plugin's
   hook) makes the next stop run your approved check, or refuse when there is
@@ -295,10 +298,9 @@ In plain words, what a review of bendit-flow found and this release closes:
   from pieces in a variable) is not caught. On macOS bendit-flow's key itself
   is in the keychain, not in a file; on Linux with no keychain the file route
   matters.
-- **Repo git settings that still run a program.** bendit's hooks switch off
-  git's fsmonitor, hooks and external diff programs, but not a clean or smudge
-  filter a repo configures (`filter.<name>.clean` with `.gitattributes`),
-  which git can run during `git status`.
+- **bendit's git calls switch off every filter, Git LFS included.** In an LFS
+  repo, a file git must re-read is compared unfiltered, so it can count as
+  changed and cost a check run. git itself is found on PATH.
 - **Developing bendit itself.** A bendit plugin folder inside the session's
   project (`claude --plugin-dir` pointing into the repo you work on) is that
   project's code, so its files are not guarded as bendit's own.

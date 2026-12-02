@@ -98,7 +98,7 @@ def _safe_git():
 def git(cwd, *args, timeout=1.5):
     """Run git in cwd. Stdout is returned unstripped: -z output is NUL-framed."""
     try:
-        r = subprocess.run(_safe_git().argv("--no-optional-locks", *args), cwd=cwd,
+        r = subprocess.run(_safe_git().argv("--no-optional-locks", *args, cwd=cwd), cwd=cwd,
                            capture_output=True, timeout=timeout, env=_safe_git().env())
     except subprocess.TimeoutExpired:
         return _unknown(TIMED_OUT)

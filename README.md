@@ -463,9 +463,11 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   `disableAllHooks`, change `hooks` or disable bendit are refused. With
   `allowManagedHooksOnly` in Claude Code's managed settings, plugin hooks do
   not run at all, and the doctor does not say so.
-- **Some repo git settings still run a program.** bendit's hooks run git with
-  fsmonitor, git hooks and external diff programs switched off; a clean or
-  smudge filter the repo configures can still run during `git status`.
+- **git is found on your PATH, and LFS files can cost a check run.**
+  bendit's hooks run git with fsmonitor, git hooks, external diff programs
+  and every configured clean, smudge or process filter switched off, so no
+  program a repo's git config names runs inside them. Git LFS's filter is off
+  too, so an LFS file git must re-read can count as changed.
 - **The exit code is the verdict.** A harness may print a JSON findings line
   (`{"pass": false, "findings": [...]}`) for the agent to read instead of the
   output tail, but what that line says never passes or fails a turn.

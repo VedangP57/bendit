@@ -571,7 +571,10 @@ verifying it". When the agent tries to end its turn, the gate decides, in this
 order:
 
 1. a `verified` stamp newer than the edits (written by a full passing
-   `/bendit:verify`) allows the stop;
+   `/bendit:verify`) allows the stop -- unless a tool call wrote it. A stamp
+   written during a tool call, `/bendit:verify`'s included, is never proof
+   (see the tamper check below): the gate goes on as if there were none, and
+   so runs the approved harness (3) itself;
 2. a skip note newer than the edits, with a one-line reason, allows the stop,
    and the reason is shown to you;
 3. `.claude/verify-harness`, a shell file the gate runs from the repo root, but
@@ -602,7 +605,11 @@ you see "verification skipped: …". A stop that arrives after a Stop hook
 already refused this turn (`stop_hook_active`, set by this gate or by another,
 such as bendit-flow's continue-workflow) is refused again only when something
 was marked since this gate's last refusal (or it has not refused yet), at most
-3 times a turn; its count lives in the session index (`refusals/<session>`). A
+3 times a turn; its count lives in the session index (`refusals/<session>`).
+Otherwise it is allowed, shown to you, and recorded in
+`.claude/.bendit-state/let-through-<session>`, which the session brief counts
+("N turns ended with code NOT verified in the last 7 days"). Any stop that rests on evidence a file could fake is said to
+you, for example `[bendit] <name>: verified by /bendit:verify at <time>`. A
 record the gate cannot use (a folder, a link, unreadable or unwritable) is
 treated as tampering: the gate refuses and asks you to remove it.
 
@@ -610,23 +617,41 @@ treated as tampering: the gate refuses and asks you to remove it.
 the gate is a script: fed a payload by hand, it writes its record exactly as a
 real stop would. So `--pre` snapshots the gate's record and each repo's
 `verified` stamp (content hash, mtime, inode, or absent) when a shell command
-starts, and `--mark` compares when it ends. A stop also checks every command
-that never reported back (another guard denied it, or it was interrupted) and
-marks it checked, so a stop run during a command is reported by that
-command's own `--mark`. Only the gate writes its record, and a stop never runs
-during a tool call, so any change made during one is tampering: the next stop
+starts, and `--mark` compares when it ends and resolves the snapshot; only
+`--mark` resolves one. Only the gate writes its record, and a stop never runs
+during a tool call, so a record changed during one is tampering: the next stop
 refuses, whatever the progress rule or the cap would say, throws the forged
-record (and a `verified` stamp written during the call) away, and tells you.
-`verified` may change during a call that runs bendit's verify (`verify.sh`,
-a verify skill's `bin/verify-<name>`). Not covered: a forgery that runs after
-its command returned (a background job), a program that also rewrites these
-snapshots, a command whose `--pre` did not run (an older hooks.json, no
-`tool_use_id`), and another session's `/bendit:verify` in the same repo while
-a command of this session runs (refused: fails closed).
-Otherwise it is allowed, shown to you, and recorded in
-`.claude/.bendit-state/let-through-<session>`, which the session brief counts
-("N turns ended with code NOT verified in the last 7 days"). Any stop that rests on evidence a file could fake is said to
-you, for example `[bendit] <name>: verified by /bendit:verify at <time>`.
+record away, writes its own, and tells you. A snapshot that vanished during
+its own command (whose `--pre` is known to have run) is tampering too.
+
+Every record the gate writes lists the commands whose snapshots are still
+unresolved. At a later stop, a listed command that has since reported back
+was running when the record was written: tampering. A listed command that
+still has not reported back (another guard denied it, it was interrupted, or
+its end hook never fired) leaves the record untrusted: it is not taken as
+"nothing changed", and the stop is refused once more, counted toward the cap;
+that command then counts as spent, so a denied command right before a refusal
+costs one extra refusal. A listed snapshot that vanished before it was spent
+is tampering. A stop also compares every unresolved snapshot, without
+resolving it: a record changed since, other than by a gate write that lists
+that command, is tampering.
+
+A `verified` stamp that changed during a tool call is never proof, whatever
+the command was (the gate cannot tell `/bendit:verify` from a command that
+only mentions verify.sh): at the next stop the gate ignores it and runs the
+approved `.claude/verify-harness` itself. Pass: verified; fail: refused. With
+no approved harness, the gate refuses and asks for one it can run, or a skip
+reason. A stamp written outside any tool call (by you, in a terminal) counts
+as before.
+
+Not covered: a forgery that runs after its command returned (a background
+job); a program that also rewrites these snapshots, the log of commands that
+reported back, or the list of distrusted stamps; a command with no
+`tool_use_id`, or whose `--pre` did not run (an older hooks.json), which is not
+checked; the gate run by hand twice inside one command whose end hook never
+fires (the second run spends the first one's suspicion). A stop of a session
+while one of its own commands still runs (a background agent's) is reported
+as tampering when that command finishes: fails closed.
 
 **Known gaps** (in the gate's header): its state files are guarded (an Edit or
 Write to them, or a shell command that names them, is refused), but a write

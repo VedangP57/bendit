@@ -42,13 +42,18 @@ own data.
   are not. That text rule is best effort (it misses, among others,
   `python3 <(cat gate)`, `python3 - < gate`, `/dev/stdin`, `/dev/fd/N`, `cat gate | python3`, `xargs python3`, `find -exec python3 {}`, `runpy.run_path(sys.argv[1])`). What holds is a **tamper check**: the Stop gate's
   record and the `verified` stamp are snapshotted when each shell command
-  starts and compared when it ends; a change made during a command makes the
-  next stop refuse, whatever the progress rule or the cap would say, discards
-  the forged record and tells you. Not covered by it: a forgery that runs after
-  its command returned (a background job), a program that also rewrites the
-  snapshots, a command whose start snapshot did not run, and another
-  session's `/bendit:verify` in the same repo during a command (refused:
-  fails closed). Best effort for the shell: not caught are a script file that
+  starts and compared when it ends. A record changed during a command makes
+  the next stop refuse, whatever the progress rule or the cap would say,
+  discards the forged record and tells you; so does a command whose start
+  snapshot vanished during it. Each record lists the commands that had not
+  reported back when it was written: if one of them reports back later, the
+  record was written during it (tampering); if one still has not, the record is
+  not trusted as "nothing changed" and the stop is refused once more, counted
+  toward the cap. A `verified` stamp written during a command is never proof
+  (see Changed). Not covered: a forgery that runs after its command returned
+  (a background job), a program that also rewrites the snapshots, a command
+  with no `tool_use_id` or whose start snapshot did not run, and the gate run
+  by hand twice inside one command whose end hook never fires. Best effort for the shell: not caught are a script file that
   imports the gate's code, a copy made with `cat`, and a path a program assembles from pieces at run time, or that a script file the command runs builds; a path held in a variable set by an earlier call; a list of paths fed through a `while read` loop; and deleting a folder far above a repo's state.
 - **A second refusal on progress, and an unverified-turn count.** When a Stop
   hook already refused this turn (bendit's own gate, or bendit-flow's
@@ -70,6 +75,15 @@ own data.
   published for you.
 
 ### Changed
+- **A `verified` stamp written during a tool call no longer ends a turn by
+  itself**, `/bendit:verify`'s included: the gate cannot tell verify.sh from a
+  command that only mentions it. At the next stop it runs the repo's approved
+  `.claude/verify-harness` itself (pass: verified; fail: refused), so a stop
+  after `/bendit:verify` runs the harness once more. A repo with no approved
+  harness can no longer end a turn on `/bendit:verify`'s stamp: the gate says
+  so and asks for a harness it can run (`/bendit:adopt --detailed` writes one)
+  or a skip reason. A stamp written outside any tool call, by you in a
+  terminal, counts as before.
 - **bendit's own check gets 600 seconds** instead of the shorter default.
 - **Every CI action is pinned** to an exact commit, and installs of tools in the
   bendit-flow workflows name an exact version.
@@ -125,7 +139,10 @@ In plain words, what a review of bendit-flow found and this release closes:
   refusal, whichever hook marked the stop as a repeat, up to 3 refusals a turn.
   Past the third, or with nothing new since the last, a stop is let through
   unverified (said to you, and counted by the session brief). A bendit-flow
-  run can be one long turn, so it can reach that limit.
+  run can be one long turn, so it can reach that limit. A shell command another
+  guard denied right before a refusal costs one extra refusal. A Stop of a
+  session while one of its own commands is still running (a background
+  agent's) is reported as tampering when that command finishes: fails closed.
 - `bendit-flow update` for Codex only is refused offline or with
   `--pre-release`; a release candidate cannot be installed alongside Claude;
   if Codex's marketplace re-add fails mid-update there is no rollback, and

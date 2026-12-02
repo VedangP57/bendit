@@ -7,7 +7,10 @@ Claude Code that can actually require something -- exit 2 refuses the stop and
 the reason goes back to the model.
 
 WHAT VERIFIES A REPO, in order:
-  1. a `verified` stamp newer than the edits (scripts/verify.sh writes it);
+  1. a `verified` stamp newer than the edits (scripts/verify.sh writes it) --
+     but never one a TOOL CALL wrote, /bendit:verify's included: the gate
+     skips such a stamp and so runs the approved harness (3) itself (THE
+     TAMPER CHECK);
   2. a skip note newer than the edits, with a one-line reason (shown to the user);
   3. `.claude/verify-harness` in the project: a command the gate RUNS, exit 0
      verifying the change and anything else refusing the stop -- but only once
@@ -40,7 +43,8 @@ through -- shown to the user and recorded (let-through-<sid>, which
 session-brief counts), never waved through in silence.
 
 Every allowed stop that rests on something anyone could write by hand is
-SAID to the person: a `verified` stamp ("verified by /bendit:verify at <time>"),
+SAID to the person: a `verified` stamp written outside any tool call
+("verified by /bendit:verify at <time>"),
 and a pending list that vanished with no verification or skip since the last
 edit ("pending marks were removed by hand" -- a marks log outside the repo
 remembers what was marked).
@@ -54,9 +58,11 @@ write that names them; skipped-<sid>, the sanctioned escape, stays writable.
 That guard reads command TEXT, so these ways to lie remain:
   - a write the command line does not name: a path built inside a script or
     program, or held in a variable set by an earlier Bash call. It can forge
-    the --pre stamp (every file the call wrote then looks untouched), write
-    `verified` (the turn ends, but the person is shown the stamp and its time),
-    or delete the marks log with pending (the hand removal is not detected);
+    the --pre stamp (every file the call wrote then looks untouched), or
+    delete the marks log with pending (the hand removal is not detected). A
+    `verified` stamp it writes during the call is not taken as proof (THE
+    TAMPER CHECK); one a background job writes after the call has returned is
+    (the person is shown the stamp and its time);
   - approving a harness by answering --trust through a fake terminal
     (`script`); the Bash guard refuses `--trust` itself.
 
@@ -1513,7 +1519,8 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
         if not logged:
             return 0, '', []
         how = 'by hand'
-        if newest([verified] + escapes) >= last:
+        # A stamp a tool call wrote covers nothing (THE TAMPER CHECK).
+        if newest(([] if _stamp_untrusted(verified) else [verified]) + escapes) >= last:
             how = 'covered'
         _clear(pending, root, sid, how)
         if how == 'covered':
@@ -1524,7 +1531,13 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
                    f'{_shown(logged)} changed this session and nothing verified it '
                    f'or recorded a skip.'), logged
 
-    if verified.is_file() and verified.stat().st_mtime >= edited_at:
+    # A stamp a TOOL CALL wrote -- /bendit:verify's or any other command's: the
+    # gate cannot tell them apart by the command's text -- is never proof (THE
+    # TAMPER CHECK). The gate goes on as if there were none, and so runs the
+    # approved harness itself when there is one.
+    stamped = verified.is_file() and verified.stat().st_mtime >= edited_at
+    distrusted = stamped and _stamp_untrusted(verified)
+    if stamped and not distrusted:
         # Said to the person. The stamp is a file anyone can write by hand
         # (`touch`), so a stamp nobody remembers running must be noticeable.
         at = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(verified.stat().st_mtime))
@@ -1572,7 +1585,8 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
                        f'verify-* skill.'), files
         state = _trust_state(root, data)
         if state != 'trusted':
-            return 2, _untrusted(root, declared, data, state, files, escapes[0]), files
+            return 2, ((_distrusted_text(root, verified, files) + '\n') if distrusted else '') \
+                + _untrusted(root, declared, data, state, files, escapes[0]), files
         budget = deadline - time.monotonic()
         if budget <= 0:
             return 2, (f'[bendit] no time was left to run {root.name}\'s declared harness '
@@ -1590,11 +1604,13 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
             # Say what ran. A gate that passes in silence teaches nothing, and
             # the next reader needs to know WHICH command answered for the code.
             _clear(pending, root, sid, 'harness')
-            return 0, f'[bendit] verified by {root.name}\'s declared harness: {cmd}', files
+            return 0, (f'[bendit] verified by {root.name}\'s declared harness: {cmd}'
+                       + (f'\n{_DISTRUSTED_RAN}' if distrusted else '')), files
         tail = out.strip()[-1500:]
         named = _failure_lines(out)
         # No output (e.g. exit 127, command not found) gets no blank separator.
-        return 2, (f'[bendit] {root.name}\'s declared harness FAILED (exit {rc}), '
+        return 2, ((f'{_DISTRUSTED_RAN}\n' if distrusted else '') +
+                   f'[bendit] {root.name}\'s declared harness FAILED (exit {rc}), '
                    f'so {_shown(files)} is not verified:\n  {cmd}'
                    + ('\n\nfailures:\n' + '\n'.join(named) if named else '')
                    + (f'\n\n{tail}' if tail else '')), files
@@ -1602,6 +1618,18 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
     reachable = escapes[0]
     harness = list((root / '.claude' / 'skills').glob('verify-*')) if (root / '.claude' / 'skills').is_dir() else []
     shown = _shown(files)
+    if distrusted:
+        # Asking for /bendit:verify again would loop: its stamp is written
+        # during a tool call too. Only a harness the gate runs can count.
+        decl = root / '.claude' / 'verify-harness'
+        return 2, (_distrusted_text(root, verified, files) + '\n'
+                   f'To make verification count here, the repo needs a harness the gate runs '
+                   f'itself: put the command that proves the change into {decl} (one shell '
+                   f'command per line; exit 0 means verified), or run /bendit:adopt --detailed, '
+                   f'which writes one; then end the turn again and the gate asks the person to '
+                   f'approve it.\n'
+                   f'If verification genuinely does not apply, say why to the user and record it:\n'
+                   f'  echo "<one-line reason>" > {shlex.quote(str(reachable))}'), files
     if harness:
         msg = (f'[bendit] You changed code in {root.name} and nothing has verified it: {shown}.\n'
                f'Run /bendit:verify before finishing.\n'
@@ -1630,6 +1658,17 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
                f'If verification genuinely does not apply, say why to the user and record it:\n'
                f'  echo "<one-line reason>" > {shlex.quote(str(reachable))}')
     return 2, msg, files
+
+
+_DISTRUSTED_RAN = ('[bendit] (the `verified` stamp was written during a tool call, so it was '
+                   'not taken as proof: the gate ran the approved harness itself)')
+
+
+def _distrusted_text(root: Path, verified: Path, files: list) -> str:
+    return (f'[bendit] {root.name}: the `verified` stamp ({verified}) was written during a tool '
+            f'call -- by /bendit:verify or by any other command; the gate cannot tell which -- '
+            f'so it is not proof that {_shown(files)} works. bendit trusts only a harness it '
+            f'runs itself, once the person approved it.')
 
 
 def suggest_harness(root: Path):
@@ -1707,12 +1746,20 @@ def check(payload: dict) -> int:
     cwd_root = repo_root(cwd)
     sid = session_of(payload)
     active = bool(payload.get('stop_hook_active') or payload.get('stopHookActive'))
-    _tamper_resolve(sid)
+    # The tamper check (see THE TAMPER CHECK) runs before anything is judged.
+    # It never resolves a snapshot: only --mark does.
+    untrusted, spend, spent = _tamper_scan(sid)
     flags = _tamper_take(sid)
     if flags:
         _discard_forged(sid, flags)
-    if not active:
-        _clear_refusal(sid)   # a Stop no hook refused before: a new turn
+        spent = spent | spend
+    if not active and os.path.lexists(_refusal_path(sid)):
+        # A Stop no hook refused before: a new turn. The record is RESET, not
+        # deleted: every write lists the snapshots unresolved at that moment, so
+        # a later stop can tell the gate's own write from one made during a call.
+        _write_refusal(sid, 0, '', spent)
+    elif flags:
+        _write_refusal(sid, 0, '', spent)   # the forged record is gone; the gate's own replaces it
     roots = []
     for r in ([cwd_root] if cwd_root else []) + _index_roots(sid):
         if r not in roots and r.is_dir():
@@ -1748,7 +1795,7 @@ def check(payload: dict) -> int:
         # forged record is gone; the gate's own record of THIS refusal starts
         # the count again, so a tampered turn is never let through on it.
         if refusals:
-            _write_refusal(sid, 1, _progress(blocked_roots, sid))
+            _write_refusal(sid, 1, _progress(blocked_roots, sid), spent)
         print(_tamper_text(flags) + ('\n\n' + '\n\n'.join(refusals + notes) if refusals or notes else ''),
               file=sys.stderr)
         return 2
@@ -1764,7 +1811,7 @@ def check(payload: dict) -> int:
         print(bad + '\n\n' + '\n\n'.join(refusals + notes), file=sys.stderr)
         return 2
     if not active:
-        _write_refusal(sid, 1, fp)   # unrecorded, the next stop judges as if none was made
+        _write_refusal(sid, 1, fp, spent)   # unrecorded, the next stop judges as if none was made
         print('\n\n'.join(refusals + notes), file=sys.stderr)
         return 2
 
@@ -1784,12 +1831,23 @@ def check(payload: dict) -> int:
     rec = _refusal_record(sid)
     count = rec[0] if rec else 0
     text = '\n\n'.join(refusals)
-    if count < REFUSAL_CAP and (rec is None or rec[1] != fp):
-        if not _write_refusal(sid, count + 1, fp):
+    # An UNTRUSTED record (it lists a shell call that never reported back, so it
+    # may have been written during that call by the gate run by hand) is no
+    # baseline: refuse as on progress. Each such call does this once -- it is
+    # SPENT in the record written now -- so a call another guard denied right
+    # before a refusal costs one extra refusal, and the cap still holds.
+    if count < REFUSAL_CAP and (rec is None or rec[1] != fp or untrusted):
+        if not _write_refusal(sid, count + 1, fp, spent | spend):
             print(_tampered(sid) + '\n\n' + '\n\n'.join(refusals + notes), file=sys.stderr)
             return 2
-        head = (f'[bendit] refusal {count + 1} of {REFUSAL_CAP} this turn: code changed '
-                f'since the last stop and nothing verified it.\n\n' if count else '')
+        if rec is not None and rec[1] == fp and untrusted:
+            head = (f'[bendit] refusal {count + 1} of {REFUSAL_CAP} this turn: a shell command '
+                    f'that started before the gate\'s last refusal never reported back, so bendit '
+                    f'cannot rule out that its record of that refusal was written during that '
+                    f'command; it does not take that record as "nothing changed".\n\n')
+        else:
+            head = (f'[bendit] refusal {count + 1} of {REFUSAL_CAP} this turn: code changed '
+                    f'since the last stop and nothing verified it.\n\n' if count else '')
         print(head + '\n\n'.join(refusals + notes), file=sys.stderr)
         return 2
     elif count >= REFUSAL_CAP:
@@ -1805,8 +1863,10 @@ def check(payload: dict) -> int:
 # THE TURN'S REFUSAL RECORD. One small file per session in the session index
 # (outside every repo; path-contracts and the Bash guard refuse writes to it):
 # how many times this gate refused in the current turn, and a fingerprint of
-# what was marked at the last refusal. A Stop without stop_hook_active starts a
-# turn and removes it. Unreadable counts as absent -- the stricter reading.
+# what was marked at the last refusal, and the shell calls unresolved when it
+# was written (see THE TAMPER CHECK). A Stop without stop_hook_active starts a
+# turn and resets it to a count of 0. Unreadable counts as absent -- the
+# stricter reading.
 REFUSAL_CAP = 3
 
 
@@ -1845,33 +1905,52 @@ def _record_unusable(sid: str):
 
 
 # THE TAMPER CHECK -- what holds when the Bash guard's text rule does not.
-# The Stop gate's own record (refusals/<sid>) and the `verified` stamp decide
-# whether a turn may end, and the gate is a script anyone can run: fed a
-# payload by hand (`python3 <(cat <gate>) <<< '{...}'`, `find ... -exec python3
-# {} \;`, runpy), it writes the record exactly as the real Stop would, and the
-# real repeat stop then sees "nothing changed". No reading of command text can
-# list every way to start a program, so this is checked STRUCTURALLY:
-#   * --pre (PreToolUse Bash) records a snapshot of those files -- content hash,
-#     mtime, inode, or "absent" -- for this call (tamper-pre/<sid>-<tool_use_id>);
-#   * --mark (PostToolUse Bash) compares after the call: a change made DURING a
-#     tool call is tampering, since only a Stop writes the record and a Stop
-#     never runs while a tool call is in flight;
-#   * a Stop first resolves every snapshot whose call never reported back (a
-#     call another guard denied, or one interrupted): a change since is
-#     tampering. It marks each one it resolved, so a Stop run DURING a call
-#     (the gate run by hand) leaves that call's snapshot marked, and the call's
-#     --mark then reports it.
+# The Stop gate's own record (refusals/<sid>) decides whether a repeat stop may
+# end the turn, and the gate is a script anyone can run: fed a payload by hand
+# (`python3 <(cat <gate>) <<< '{...}'`, `find ... -exec python3 {} \;`, runpy),
+# it writes the record exactly as the real Stop would, and the real repeat stop
+# then sees "nothing changed". No reading of command text can list every way to
+# start a program, so this is checked STRUCTURALLY:
+#   * --pre (PreToolUse Bash) records a snapshot of the record and of each
+#     repo's `verified` stamp -- content hash, mtime, inode, or "absent" -- for
+#     this call (tamper-pre/<sid>-<tool_use_id>);
+#   * --mark (PostToolUse Bash) compares after the call and RESOLVES the
+#     snapshot: it deletes it and logs the call's id in tamper-done/<sid>. ONLY
+#     --mark resolves a snapshot. A record changed during a tool call is
+#     tampering, since only a Stop writes it and a Stop never runs while a tool
+#     call is in flight. A snapshot that is gone although this call's --pre ran
+#     (its bash-start stamp is there) is tampering too: fail closed;
+#   * every record the gate writes lists the snapshots unresolved at that
+#     moment. A later Stop checks them: a listed call later resolved by --mark
+#     was still running when the record was written -> TAMPERING. A listed call
+#     still unresolved (another guard denied it, it was interrupted, or its
+#     PostToolUse never fired) leaves the record UNTRUSTED: it is no
+#     "nothing changed" baseline, so the stop refuses as on progress, counted
+#     toward the cap; that call is then SPENT (it does this once). A listed
+#     snapshot that vanished unresolved and unspent is tampering;
+#   * a Stop also compares every unresolved snapshot (it never resolves one): a
+#     record changed since, by anything but a gate write that lists that call,
+#     is tampering.
 # Tampering is a flag in tamper/<sid>. The next Stop REFUSES whatever the
-# progress rule or the cap would say, throws away the forged record (and a
-# `verified` stamp written during the call), and tells the person.
-# `verified` may change during a call that runs bendit's verify (verify.sh, a
-# verify skill's bin/verify-<name>): that is how /bendit:verify writes it.
+# progress rule or the cap would say, throws away the forged record, writes its
+# own, and tells the person.
+#
+# THE `verified` STAMP is not the gate's own file: verify.sh writes it, and so
+# can any command. A stamp that changed during a tool call -- whatever the
+# command's text says, /bendit:verify included -- is NEVER trusted as proof:
+# its digest goes into untrusted-stamps, and at the next stop the gate ignores
+# it and runs the person-approved harness ITSELF (pass: verified; fail:
+# refused). A stamp written by the harness the gate runs, or by the person
+# outside any tool call, is trusted as before.
+#
 # NOT COVERED: a forgery that runs after its tool call has returned (a
 # background job, `(sleep 5; ...) &`); a program that also rewrites these
-# snapshots; a call whose --pre did not run (an older hooks.json, a call with
-# no tool_use_id), which is not checked; another session's /bendit:verify in
-# the same repo while a call of this session runs (refused: fails closed).
-_VERIFY_CMD = re.compile(r'(?:^|[\s/"\'])verify\.sh\b|/bin/verify-[\w.-]+')
+# snapshots, the done log or untrusted-stamps; a call with no tool_use_id (or
+# from an older hooks.json with no --pre), which is not checked; the gate run
+# by hand TWICE inside one call whose PostToolUse never fires (the second run
+# spends the first's suspicion). A Stop of this session while one of its calls
+# is still running (a background agent's call) is reported as tampering when
+# that call reports back: fails closed.
 
 
 def _guarded_paths(payload, sid: str) -> list:
@@ -1918,14 +1997,18 @@ def _snapshot(paths) -> dict:
     return {str(p): _file_digest(Path(p)) for p in paths}
 
 
-def _tamper_pre_path(payload):
+def _call_id(payload):
     tid = payload.get('tool_use_id') if isinstance(payload, dict) else None
     if not isinstance(tid, str) or not tid.strip():
         return None
-    safe = ''.join(c for c in tid if c.isalnum() or c in '-_')[:96]
-    if not safe:
+    return ''.join(c for c in tid if c.isalnum() or c in '-_')[:96] or None
+
+
+def _tamper_pre_path(payload):
+    tid = _call_id(payload)
+    if tid is None:
         return None
-    return index_dir() / 'tamper-pre' / f'{session_of(payload)}-{safe}'
+    return index_dir() / 'tamper-pre' / f'{session_of(payload)}-{tid}'
 
 
 def _write_json(p: Path, data) -> None:
@@ -1950,11 +2033,8 @@ def _tamper_pre(payload) -> None:
         if p is None:
             return
         sid = session_of(payload)
-        ti = payload.get('tool_input') if isinstance(payload.get('tool_input'), dict) else {}
-        cmd = ti.get('command') if isinstance(ti.get('command'), str) else ''
-        paths = _guarded_paths(payload, sid)
-        _write_json(p, {'t': time.time(), 'snap': _snapshot(paths),
-                        'verify': bool(_VERIFY_CMD.search(cmd))})
+        _write_json(p, {'t': time.time(), 'sid': sid, 'id': _call_id(payload),
+                        'snap': _snapshot(_guarded_paths(payload, sid))})
     except Exception:   # noqa: BLE001 -- --pre never blocks
         pass
 
@@ -1963,13 +2043,11 @@ def _changed(pre: dict) -> list:
     """The watched files that differ now from the snapshot `pre`."""
     snap = pre.get('snap') if isinstance(pre.get('snap'), dict) else {}
     now = _snapshot(list(snap))
-    out = []
-    for path, before in snap.items():
-        if now.get(path) != before:
-            if pre.get('verify') and path.endswith(os.sep + 'verified'):
-                continue     # /bendit:verify writes the stamp during its call
-            out.append(path)
-    return out
+    return [path for path, before in snap.items() if now.get(path) != before]
+
+
+def _is_stamp(path: str) -> bool:
+    return Path(path).name == 'verified'
 
 
 def _tamper_flag(sid: str, why: str, paths) -> None:
@@ -1982,69 +2060,188 @@ def _tamper_flag(sid: str, why: str, paths) -> None:
         pass
 
 
+def _done_path(sid: str) -> Path:
+    return index_dir() / 'tamper-done' / sid
+
+
+def _mark_done(sid: str, tid: str) -> None:
+    """--mark resolved call `tid`: logged, so a record that lists it as
+    unresolved is known to have been written while it ran."""
+    try:
+        f = _done_path(sid)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        prune(f.parent)
+        with open(f, 'a') as fh:
+            fh.write(tid + '\n')
+    except OSError:
+        pass
+
+
+def _done_ids(sid: str):
+    """The ids --mark resolved this session; None when the log is unreadable."""
+    try:
+        return set(x for x in _done_path(sid).read_text().splitlines() if x)
+    except FileNotFoundError:
+        return set()
+    except OSError:
+        return None
+
+
+def _untrusted_path() -> Path:
+    return index_dir() / 'untrusted-stamps'
+
+
+def _distrust(paths) -> None:
+    """Remember the CURRENT state of each `verified` stamp in `paths` as one a
+    tool call wrote: never proof. A stamp gone (absent) has nothing to trust."""
+    lines = []
+    for q in paths:
+        d = _file_digest(Path(q))
+        if d != 'absent':
+            lines.append(json.dumps({'t': time.time(), 'path': str(q), 'digest': d}) + '\n')
+    if not lines:
+        return
+    try:
+        f = _untrusted_path()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f, 'a') as fh:
+            fh.writelines(lines)
+    except OSError:
+        pass
+
+
+def _stamp_untrusted(verified: Path) -> bool:
+    """Did a tool call write this stamp, as it is now? An unreadable list
+    distrusts every stamp (fail closed)."""
+    f = _untrusted_path()
+    if not os.path.lexists(f):
+        return False
+    try:
+        lines = f.read_text().splitlines()
+    except OSError:
+        return True
+    now = _file_digest(verified)
+    for line in lines:
+        try:
+            x = json.loads(line)
+        except ValueError:
+            return True
+        if isinstance(x, dict) and x.get('path') == str(verified) and x.get('digest') == now:
+            return True
+    return False
+
+
 def _tamper_post(payload) -> None:
-    """--mark after a Bash call: was the record or `verified` changed during it?"""
+    """--mark after a Bash call: compare, then RESOLVE this call's snapshot."""
     p = _tamper_pre_path(payload)
     if p is None:
-        return
+        return       # no tool_use_id: not checked (documented)
     sid = session_of(payload)
+    tid = _call_id(payload)
     try:
         pre = json.loads(p.read_text())
     except FileNotFoundError:
-        return       # no snapshot: --pre did not run for this call; not checked
+        stamp = _stamp_path(payload)
+        if stamp is not None and stamp.exists():
+            # --pre ran for this call (its start stamp is there), yet the
+            # snapshot is gone: removed during the call. Fail closed.
+            _tamper_flag(sid, 'the snapshot taken when this shell call began was removed during it',
+                         [str(p)])
+            _mark_done(sid, tid)
+        return       # no snapshot and no stamp: --pre did not run; not checked
     except (OSError, ValueError):
         _tamper_flag(sid, 'the snapshot taken when this shell call began could not be read', [str(p)])
-        return
+        pre = None
     try:
         p.unlink()
     except OSError:
         pass
+    _mark_done(sid, tid)
     if not isinstance(pre, dict):
-        _tamper_flag(sid, 'the snapshot taken when this shell call began was not readable', [str(p)])
-        return
-    if pre.get('resolved_at'):
-        _tamper_flag(sid, 'the Stop gate ran while this shell call was still running '
-                          '(a Stop never runs during a tool call: it was run by hand)',
-                     list((pre.get('snap') or {}).keys()))
+        if pre is not None:
+            _tamper_flag(sid, 'the snapshot taken when this shell call began was not readable', [str(p)])
         return
     changed = _changed(pre)
-    if changed:
-        _tamper_flag(sid, 'changed during a shell call', changed)
+    stamps = [c for c in changed if _is_stamp(c)]
+    if stamps:
+        _distrust(stamps)
+    record = [c for c in changed if not _is_stamp(c)]
+    if record:
+        _tamper_flag(sid, 'changed during a shell call', record)
 
 
-def _tamper_resolve(sid: str) -> None:
-    """At a Stop: every snapshot whose call never reported back is checked now,
-    then marked resolved (a call still running when a Stop ran is caught by its
-    own --mark)."""
+def _unresolved(sid: str) -> dict:
+    """{call id: snapshot, or None when unreadable} for every snapshot of this
+    session that --mark has not resolved."""
     d = index_dir() / 'tamper-pre'
+    out: dict = {}
     if not d.is_dir():
-        return
+        return out
     prune(d)
     for f in sorted(d.glob(f'{sid}-*')):
         try:
             pre = json.loads(f.read_text())
         except (OSError, ValueError):
-            _tamper_flag(sid, 'a shell call\'s snapshot could not be read', [str(f)])
+            out[f.name[len(sid) + 1:]] = None
             continue
-        if not isinstance(pre, dict) or pre.get('resolved_at'):
+        if not isinstance(pre, dict):
+            out[f.name[len(sid) + 1:]] = None
+        elif pre.get('sid', sid) == sid:   # a session id that extends this one is another session
+            out[str(pre.get('id') or f.name[len(sid) + 1:])] = pre
+    return out
+
+
+def _listed(data) -> dict:
+    """{call id: spent} -- the unresolved calls a record lists."""
+    x = data.get('listed') if isinstance(data, dict) else None
+    if not isinstance(x, dict):
+        return {}
+    return {str(k): bool(v) for k, v in x.items()}
+
+
+def _tamper_scan(sid: str):
+    """At a Stop, before anything is judged. Returns (untrusted, spend, spent):
+    whether the current record is untrusted, the listed calls it is untrusted
+    on account of (spent if this stop refuses), and the calls already spent.
+    Raises tamper flags; resolves nothing."""
+    rp = str(_refusal_path(sid))
+    data = _refusal_data(sid)
+    listed = _listed(data)
+    unresolved = _unresolved(sid)
+    for tid, pre in unresolved.items():
+        if pre is None:
+            _tamper_flag(sid, 'a shell call\'s snapshot could not be read', [f'tamper-pre/{sid}-{tid}'])
             continue
         changed = _changed(pre)
-        if changed:
-            _tamper_flag(sid, 'changed during a shell call that never reported back', changed)
-        pre['resolved_at'] = time.time()
-        try:
-            _write_json(f, pre)
-        except OSError:
-            pass
+        stamps = [c for c in changed if _is_stamp(c)]
+        if stamps:
+            _distrust(stamps)
+        if rp in changed and tid not in listed:
+            _tamper_flag(sid, 'changed while a shell call that never reported back was running '
+                              '(no record the gate wrote since lists that call)', [rp])
+    done = _done_ids(sid) if listed else set()
+    if done is None:
+        _tamper_flag(sid, 'the log of shell calls that reported back could not be read',
+                     [str(_done_path(sid))])
+        done = set()
+    spend, spent = set(), set()
+    for tid, was_spent in listed.items():
+        if tid in done:
+            _tamper_flag(sid, 'the Stop gate\'s record was written while a shell call was still '
+                              'running (a Stop never runs during a tool call: it was run by hand)', [rp])
+        elif tid in unresolved:
+            (spent if was_spent else spend).add(tid)
+        elif not was_spent:
+            _tamper_flag(sid, 'the snapshot of a shell call the record lists is gone', [rp])
+    return bool(spend), spend, spent
 
 
 def _discard_forged(sid: str, flags) -> None:
-    """Throw away what a tampering call wrote: the refusal record, and a
-    `verified` stamp changed during a call."""
+    """Throw away what a tampering call wrote: the refusal record."""
     for x in flags:
         for q in x.get('paths') or []:
             q = Path(q)
-            if q == _refusal_path(sid) or q.name == 'verified':
+            if q == _refusal_path(sid):
                 try:
                     if q.is_dir() and not q.is_symlink():
                         continue     # a folder there is _record_unusable's to report
@@ -2085,34 +2282,47 @@ def _tamper_text(flags) -> str:
     whys = '; '.join(dict.fromkeys(str(x.get('why', '')) for x in flags))
     return ('Tell the person this, in these words:\n'
             'In plain words: during this turn, a command the AI ran changed bendit\'s own record '
-            'of whether the AI\'s work was checked (the note the end-of-turn check keeps, or the '
-            '"verified" stamp). Only bendit itself may write those, and never in the middle of a '
-            'command, so bendit threw that change away and is not letting this turn end on it.\n\n'
+            'of how often it stopped the AI (the note the end-of-turn check keeps). Only bendit '
+            'itself may write that, and never in the middle of a command, so bendit threw that '
+            'change away and is not letting this turn end on it.\n\n'
             f'[bendit] TAMPERING: {whys}: {", ".join(paths) or "(the session record)"}. The '
             f'forged record was discarded and this stop is refused. Do not run the Stop gate '
             f'or write its files yourself; verify the change, or record a skip reason.')
 
 
-def _refusal_record(sid: str):
-    """(count, fingerprint) of this turn's refusals, or None."""
+def _refusal_data(sid: str):
+    """The record as stored (a dict), or None."""
     try:
         data = json.loads(_refusal_path(sid).read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _refusal_record(sid: str):
+    """(count, fingerprint) of this turn's refusals, or None."""
+    data = _refusal_data(sid)
+    try:
         count, fp = data['count'], data['fp']
         if isinstance(count, int) and not isinstance(count, bool) and count >= 0 and isinstance(fp, str):
             return count, fp
-    except (OSError, ValueError, KeyError, TypeError):
+    except (KeyError, TypeError):
         pass
     return None
 
 
-def _write_refusal(sid: str, count: int, fp: str) -> bool:
+def _write_refusal(sid: str, count: int, fp: str, spent=frozenset()) -> bool:
+    """Write the record, listing every snapshot unresolved NOW (with whether
+    it is spent) -- see THE TAMPER CHECK."""
     p = _refusal_path(sid)
     try:
+        listed = {tid: tid in spent for tid in _unresolved(sid)}
         p.parent.mkdir(parents=True, exist_ok=True)
+        prune(p.parent)    # records of sessions that ended long ago
         fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix='.' + p.name + '.')
         try:
             with os.fdopen(fd, 'w') as fh:
-                fh.write(json.dumps({'count': count, 'fp': fp}) + '\n')
+                fh.write(json.dumps({'count': count, 'fp': fp, 'listed': listed}) + '\n')
             os.replace(tmp, str(p))
         except OSError:
             try:
@@ -2123,13 +2333,6 @@ def _write_refusal(sid: str, count: int, fp: str) -> bool:
         return True
     except OSError:
         return False
-
-
-def _clear_refusal(sid: str) -> None:
-    try:
-        _refusal_path(sid).unlink()
-    except OSError:
-        pass
 
 
 def _progress(roots, sid: str) -> str:

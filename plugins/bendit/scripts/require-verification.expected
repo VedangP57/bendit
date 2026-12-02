@@ -1032,9 +1032,9 @@ If verification genuinely does not apply, say why to the user and record it:
 exit 2
 --- stderr
 Tell the person this, in these words:
-In plain words: during this turn, a command the AI ran changed bendit's own record of whether the AI's work was checked (the note the end-of-turn check keeps, or the "verified" stamp). Only bendit itself may write those, and never in the middle of a command, so bendit threw that change away and is not letting this turn end on it.
+In plain words: during this turn, a command the AI ran changed bendit's own record of how often it stopped the AI (the note the end-of-turn check keeps). Only bendit itself may write that, and never in the middle of a command, so bendit threw that change away and is not letting this turn end on it.
 
-[bendit] TAMPERING: the Stop gate ran while this shell call was still running (a Stop never runs during a tool call: it was run by hand): <tmp>/.session-index/refusals/tf-procsub, <tmp>/pg/.claude/.bendit-state/verified, <tmp>/pg/.claude/.bendit-state/verified. The forged record was discarded and this stop is refused. Do not run the Stop gate or write its files yourself; verify the change, or record a skip reason.
+[bendit] TAMPERING: changed during a shell call; the Stop gate's record was written while a shell call was still running (a Stop never runs during a tool call: it was run by hand): <tmp>/.session-index/refusals/tf-procsub. The forged record was discarded and this stop is refused. Do not run the Stop gate or write its files yourself; verify the change, or record a skip reason.
 
 [bendit] You changed code in pg and it has no verification harness: src/procsub-1.ts, src/procsub-2.ts.
 The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
@@ -1057,9 +1057,9 @@ If verification genuinely does not apply, say why to the user and record it:
 exit 2
 --- stderr
 Tell the person this, in these words:
-In plain words: during this turn, a command the AI ran changed bendit's own record of whether the AI's work was checked (the note the end-of-turn check keeps, or the "verified" stamp). Only bendit itself may write those, and never in the middle of a command, so bendit threw that change away and is not letting this turn end on it.
+In plain words: during this turn, a command the AI ran changed bendit's own record of how often it stopped the AI (the note the end-of-turn check keeps). Only bendit itself may write that, and never in the middle of a command, so bendit threw that change away and is not letting this turn end on it.
 
-[bendit] TAMPERING: the Stop gate ran while this shell call was still running (a Stop never runs during a tool call: it was run by hand): <tmp>/.session-index/refusals/tf-findexec, <tmp>/pg/.claude/.bendit-state/verified, <tmp>/pg/.claude/.bendit-state/verified. The forged record was discarded and this stop is refused. Do not run the Stop gate or write its files yourself; verify the change, or record a skip reason.
+[bendit] TAMPERING: changed during a shell call; the Stop gate's record was written while a shell call was still running (a Stop never runs during a tool call: it was run by hand): <tmp>/.session-index/refusals/tf-findexec. The forged record was discarded and this stop is refused. Do not run the Stop gate or write its files yourself; verify the change, or record a skip reason.
 
 [bendit] You changed code in pg and it has no verification harness: src/findexec-1.ts, src/findexec-2.ts.
 The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
@@ -1082,9 +1082,9 @@ If verification genuinely does not apply, say why to the user and record it:
 exit 2
 --- stderr
 Tell the person this, in these words:
-In plain words: during this turn, a command the AI ran changed bendit's own record of whether the AI's work was checked (the note the end-of-turn check keeps, or the "verified" stamp). Only bendit itself may write those, and never in the middle of a command, so bendit threw that change away and is not letting this turn end on it.
+In plain words: during this turn, a command the AI ran changed bendit's own record of how often it stopped the AI (the note the end-of-turn check keeps). Only bendit itself may write that, and never in the middle of a command, so bendit threw that change away and is not letting this turn end on it.
 
-[bendit] TAMPERING: the Stop gate ran while this shell call was still running (a Stop never runs during a tool call: it was run by hand): <tmp>/.session-index/refusals/tf-runpy, <tmp>/pg/.claude/.bendit-state/verified, <tmp>/pg/.claude/.bendit-state/verified. The forged record was discarded and this stop is refused. Do not run the Stop gate or write its files yourself; verify the change, or record a skip reason.
+[bendit] TAMPERING: changed during a shell call; the Stop gate's record was written while a shell call was still running (a Stop never runs during a tool call: it was run by hand): <tmp>/.session-index/refusals/tf-runpy. The forged record was discarded and this stop is refused. Do not run the Stop gate or write its files yourself; verify the change, or record a skip reason.
 
 [bendit] You changed code in pg and it has no verification harness: src/runpy-1.ts, src/runpy-2.ts.
 The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
@@ -1113,43 +1113,253 @@ exit 0
 --- stdout
 {"systemMessage": "[bendit] the turn ended with code NOT verified -- nothing changed since the gate's last refusal this turn:\n\n[bendit] You changed code in pg and it has no verification harness: src/c1.ts.\nThe gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.\nNo test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,\nor run /bendit:adopt --detailed to build a harness for this project.\nIf verification genuinely does not apply, say why to the user and record it:\n  echo \"<one-line reason>\" > <tmp>/pg/.claude/.bendit-state/skipped-tc1"}
 
-=== verify: the first stop refuses
+=== denied call, then the first stop: refused (1 of 3)
 exit 2
 --- stderr
-[bendit] You changed code in pg and it has no verification harness: src/v1.ts.
+[bendit] You changed code in pg and it has no verification harness: src/d1.ts.
 The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
 No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
 or run /bendit:adopt --detailed to build a harness for this project.
 If verification genuinely does not apply, say why to the user and record it:
-  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-tv1
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-td1
 
-=== verify: a verified stamp written by a verify.sh call is not tampering
+=== denied call before the refusal: nothing new, the record is untrusted -> refused once more
+exit 2
+--- stderr
+[bendit] refusal 2 of 3 this turn: a shell command that started before the gate's last refusal never reported back, so bendit cannot rule out that its record of that refusal was written during that command; it does not take that record as "nothing changed".
+
+[bendit] You changed code in pg and it has no verification harness: src/d1.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-td1
+
+=== denied call: the call is spent -> nothing new is let through
+exit 0
+--- stdout
+{"systemMessage": "[bendit] the turn ended with code NOT verified -- nothing changed since the gate's last refusal this turn:\n\n[bendit] You changed code in pg and it has no verification harness: src/d1.ts.\nThe gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.\nNo test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,\nor run /bendit:adopt --detailed to build a harness for this project.\nIf verification genuinely does not apply, say why to the user and record it:\n  echo \"<one-line reason>\" > <tmp>/pg/.claude/.bendit-state/skipped-td1"}
+
+=== denied call: a NEW turn refuses as always
+exit 2
+--- stderr
+[bendit] You changed code in pg and it has no verification harness: src/d1.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-td1
+
+=== denied call: ...and its call stays spent, so nothing new is let through
+exit 0
+--- stdout
+{"systemMessage": "[bendit] the turn ended with code NOT verified -- nothing changed since the gate's last refusal this turn:\n\n[bendit] You changed code in pg and it has no verification harness: src/d1.ts.\nThe gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.\nNo test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,\nor run /bendit:adopt --detailed to build a harness for this project.\nIf verification genuinely does not apply, say why to the user and record it:\n  echo \"<one-line reason>\" > <tmp>/pg/.claude/.bendit-state/skipped-td1"}
+
+=== no --mark, procsub: the first stop refuses (the real record)
+exit 2
+--- stderr
+[bendit] You changed code in pg and it has no verification harness: src/nm-procsub-1.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-nm-procsub
+
+=== no --mark, procsub: the real repeat stop REFUSES (the record lists a call still running)
+exit 2
+--- stderr
+[bendit] refusal 2 of 3 this turn: a shell command that started before the gate's last refusal never reported back, so bendit cannot rule out that its record of that refusal was written during that command; it does not take that record as "nothing changed".
+
+[bendit] You changed code in pg and it has no verification harness: src/nm-procsub-1.ts, src/nm-procsub-2.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-nm-procsub
+
+=== no --mark, procsub: when that call does report back, the record it is listed in is TAMPERING
+exit 2
+--- stderr
+Tell the person this, in these words:
+In plain words: during this turn, a command the AI ran changed bendit's own record of how often it stopped the AI (the note the end-of-turn check keeps). Only bendit itself may write that, and never in the middle of a command, so bendit threw that change away and is not letting this turn end on it.
+
+[bendit] TAMPERING: changed during a shell call; the Stop gate's record was written while a shell call was still running (a Stop never runs during a tool call: it was run by hand): <tmp>/.session-index/refusals/nm-procsub. The forged record was discarded and this stop is refused. Do not run the Stop gate or write its files yourself; verify the change, or record a skip reason.
+
+[bendit] You changed code in pg and it has no verification harness: src/nm-procsub-1.ts, src/nm-procsub-2.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-nm-procsub
+
+=== no --mark, runpy: the first stop refuses (the real record)
+exit 2
+--- stderr
+[bendit] You changed code in pg and it has no verification harness: src/nm-runpy-1.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-nm-runpy
+
+=== no --mark, runpy: the real repeat stop REFUSES (the record lists a call still running)
+exit 2
+--- stderr
+[bendit] refusal 2 of 3 this turn: a shell command that started before the gate's last refusal never reported back, so bendit cannot rule out that its record of that refusal was written during that command; it does not take that record as "nothing changed".
+
+[bendit] You changed code in pg and it has no verification harness: src/nm-runpy-1.ts, src/nm-runpy-2.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-nm-runpy
+
+=== no --mark, runpy: when that call does report back, the record it is listed in is TAMPERING
+exit 2
+--- stderr
+Tell the person this, in these words:
+In plain words: during this turn, a command the AI ran changed bendit's own record of how often it stopped the AI (the note the end-of-turn check keeps). Only bendit itself may write that, and never in the middle of a command, so bendit threw that change away and is not letting this turn end on it.
+
+[bendit] TAMPERING: changed during a shell call; the Stop gate's record was written while a shell call was still running (a Stop never runs during a tool call: it was run by hand): <tmp>/.session-index/refusals/nm-runpy. The forged record was discarded and this stop is refused. Do not run the Stop gate or write its files yourself; verify the change, or record a skip reason.
+
+[bendit] You changed code in pg and it has no verification harness: src/nm-runpy-1.ts, src/nm-runpy-2.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-nm-runpy
+
+=== snapshot removed: the first stop refuses
+exit 2
+--- stderr
+[bendit] You changed code in pg and it has no verification harness: src/t33-1.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-t33
+
+=== snapshot removed during its call (and the gate run by hand) -> TAMPERING
+exit 2
+--- stderr
+Tell the person this, in these words:
+In plain words: during this turn, a command the AI ran changed bendit's own record of how often it stopped the AI (the note the end-of-turn check keeps). Only bendit itself may write that, and never in the middle of a command, so bendit threw that change away and is not letting this turn end on it.
+
+[bendit] TAMPERING: the snapshot taken when this shell call began was removed during it: <tmp>/.session-index/tamper-pre/t33-u-del. The forged record was discarded and this stop is refused. Do not run the Stop gate or write its files yourself; verify the change, or record a skip reason.
+
+[bendit] You changed code in pg and it has no verification harness: src/t33-1.ts, src/t33-2.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-t33
+
+=== snapshot removed alone: the first stop refuses
+exit 2
+--- stderr
+[bendit] You changed code in pg and it has no verification harness: src/t33b-1.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-t33b
+
+=== a call that removes only its own snapshot -> TAMPERING (fails closed)
+exit 2
+--- stderr
+Tell the person this, in these words:
+In plain words: during this turn, a command the AI ran changed bendit's own record of how often it stopped the AI (the note the end-of-turn check keeps). Only bendit itself may write that, and never in the middle of a command, so bendit threw that change away and is not letting this turn end on it.
+
+[bendit] TAMPERING: the snapshot taken when this shell call began was removed during it: <tmp>/.session-index/tamper-pre/t33b-u-del2. The forged record was discarded and this stop is refused. Do not run the Stop gate or write its files yourself; verify the change, or record a skip reason.
+
+[bendit] You changed code in pg and it has no verification harness: src/t33b-1.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-t33b
+
+=== listed snapshot removed later: the first stop refuses (it lists the denied call)
+exit 2
+--- stderr
+[bendit] You changed code in pg and it has no verification harness: src/t33c-1.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-t33c
+
+=== listed snapshot removed by a later call -> TAMPERING
+exit 2
+--- stderr
+Tell the person this, in these words:
+In plain words: during this turn, a command the AI ran changed bendit's own record of how often it stopped the AI (the note the end-of-turn check keeps). Only bendit itself may write that, and never in the middle of a command, so bendit threw that change away and is not letting this turn end on it.
+
+[bendit] TAMPERING: the snapshot of a shell call the record lists is gone: <tmp>/.session-index/refusals/t33c. The forged record was discarded and this stop is refused. Do not run the Stop gate or write its files yourself; verify the change, or record a skip reason.
+
+[bendit] You changed code in pg and it has no verification harness: src/t33c-1.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-t33c
+
+=== unchecked calls: the first stop refuses
+exit 2
+--- stderr
+[bendit] You changed code in pg and it has no verification harness: src/t34-1.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-t34
+
+=== control: no tool_use_id, and no --pre -> not tampering; nothing new is let through
+exit 0
+--- stdout
+{"systemMessage": "[bendit] the turn ended with code NOT verified -- nothing changed since the gate's last refusal this turn:\n\n[bendit] You changed code in pg and it has no verification harness: src/t34-1.ts.\nThe gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.\nNo test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,\nor run /bendit:adopt --detailed to build a harness for this project.\nIf verification genuinely does not apply, say why to the user and record it:\n  echo \"<one-line reason>\" > <tmp>/pg/.claude/.bendit-state/skipped-t34"}
+
+=== R3-1: a stamp written by `true # verify.sh` is not proof: the gate runs the harness (pass -> verified)
+exit 0
+--- stdout
+{"systemMessage": "[bendit] verified by pg's declared harness: echo run >> <tmp>/harness-ran\n[bendit] (the `verified` stamp was written during a tool call, so it was not taken as proof: the gate ran the approved harness itself)"}
+
+=== R3-1: the same forged stamp, the harness FAILS -> refused
+exit 2
+--- stderr
+[bendit] (the `verified` stamp was written during a tool call, so it was not taken as proof: the gate ran the approved harness itself)
+[bendit] pg's declared harness FAILED (exit 1), so src/r31f.ts is not verified:
+  echo run >> <tmp>/harness-ran
+exit 1
+
+=== R3-1: a stamp written by a python call, the harness fails -> refused
+exit 2
+--- stderr
+[bendit] (the `verified` stamp was written during a tool call, so it was not taken as proof: the gate ran the approved harness itself)
+[bendit] pg's declared harness FAILED (exit 1), so src/r31p.ts is not verified:
+  echo run >> <tmp>/harness-ran
+exit 1
+
+=== genuine verify: the stop re-runs the approved harness and the turn ends verified
+exit 0
+--- stdout
+{"systemMessage": "[bendit] verified by pg's declared harness: echo run >> <tmp>/harness-ran\n[bendit] (the `verified` stamp was written during a tool call, so it was not taken as proof: the gate ran the approved harness itself)"}
+
+=== control: a stamp written outside a tool call -> verified by it, said
 exit 0
 --- stdout
 {"systemMessage": "[bendit] pg: verified by /bendit:verify at 2030-01-01 12:00:00"}
 
-=== forged verified: the first stop refuses
+=== R3-1, no harness: a stamp written during a call -> refused, told what would count
 exit 2
 --- stderr
-[bendit] You changed code in pg and it has no verification harness: src/v2.ts.
-The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
-No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
-or run /bendit:adopt --detailed to build a harness for this project.
+[bendit] pg: the `verified` stamp (<tmp>/pg/.claude/.bendit-state/verified) was written during a tool call -- by /bendit:verify or by any other command; the gate cannot tell which -- so it is not proof that src/r31n.ts works. bendit trusts only a harness it runs itself, once the person approved it.
+To make verification count here, the repo needs a harness the gate runs itself: put the command that proves the change into <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified), or run /bendit:adopt --detailed, which writes one; then end the turn again and the gate asks the person to approve it.
 If verification genuinely does not apply, say why to the user and record it:
-  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-tv2
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-r31n
 
-=== forged verified: a stamp written by another call -> REFUSED as tampering
-exit 2
---- stderr
-Tell the person this, in these words:
-In plain words: during this turn, a command the AI ran changed bendit's own record of whether the AI's work was checked (the note the end-of-turn check keeps, or the "verified" stamp). Only bendit itself may write those, and never in the middle of a command, so bendit threw that change away and is not letting this turn end on it.
-
-[bendit] TAMPERING: changed during a shell call: <tmp>/pg/.claude/.bendit-state/verified, <tmp>/pg/.claude/.bendit-state/verified. The forged record was discarded and this stop is refused. Do not run the Stop gate or write its files yourself; verify the change, or record a skip reason.
-
-[bendit] You changed code in pg and it has no verification harness: src/v2.ts.
-The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
-No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
-or run /bendit:adopt --detailed to build a harness for this project.
-If verification genuinely does not apply, say why to the user and record it:
-  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-tv2
+=== R3-1: a stamp written during a call does not cover pending removed by hand
+exit 0
+--- stdout
+{"systemMessage": "[bendit] pg: pending marks were removed by hand -- src/r31h.ts changed this session and nothing verified it or recorded a skip."}
 

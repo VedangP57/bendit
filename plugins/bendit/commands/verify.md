@@ -26,7 +26,11 @@ kit itself (`BENDIT_KIT_ROOT`, then a copy vendored under
 `... kit` says which copy it used.
 
 Exit 0 and the Stop gate's `verified` stamp come only from a full run where
-everything passed. Zero scenarios is a failure, not a pass.
+everything passed. Zero scenarios is a failure, not a pass. The Stop gate does
+not take a stamp written during a tool call as proof on its own: at the next
+stop it runs the repo's approved `.claude/verify-harness` itself, so the
+harness runs once more there. With no approved harness, the stamp does not end
+the turn.
 
 ## Reading the result
 

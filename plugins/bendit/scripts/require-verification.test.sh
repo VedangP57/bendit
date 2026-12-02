@@ -1478,18 +1478,151 @@ p=$(printf '{"session_id":"tc1","tool_use_id":"u-denied","tool_name":"Bash","too
 python3 "$H" --pre <<<"$p" >/dev/null 2>&1
 pwant tc1 true "tamper control: a quiet call and a denied one, then nothing new -> let through" 0
 chk "... said as nothing changed, not as tampering" "$(said "$EXPECT_STDOUT" | grep -c 'nothing changed since')" 1
-# /bendit:verify writes `verified` during its call: that is not tampering.
-marks tv1 "$PG/src/v1.ts"
-pwant tv1 false "verify: the first stop refuses" 2
-bcall tv1 u-verify "bash '$SD/verify.sh' >/dev/null 2>&1; mkdir -p .claude/.bendit-state; touch -t 203001011200 .claude/.bendit-state/verified"
-pwant tv1 true "verify: a verified stamp written by a verify.sh call is not tampering" 0
-# ...but the same stamp written by any other call is.
-rm -f "$PG/.claude/.bendit-state/verified"
-marks tv2 "$PG/src/v2.ts"
-pwant tv2 false "forged verified: the first stop refuses" 2
-bcall tv2 u-forge-verified "python3 -c 'import os; open(os.path.join(\".claude\", \".bendit\" + \"-state\", \"verified\"), \"w\").close()'"
-pwant tv2 true "forged verified: a stamp written by another call -> REFUSED as tampering" 2
-chk "... and the forged stamp is gone" "$([ -e "$PG/.claude/.bendit-state/verified" ] && echo kept || echo gone)" gone
+# A DENIED CALL RIGHT BEFORE A REFUSAL (ruling T9b1 round 4, R3-2): the record
+# lists it as unresolved, so the next "nothing changed" stop cannot trust the
+# record -- the gate run by hand during a call whose PostToolUse never fires
+# looks exactly like this. It refuses once more (counted), then the call is
+# spent: one extra refusal, and the cap still holds.
+marks td1 "$PG/src/d1.ts"
+p=$(printf '{"session_id":"td1","tool_use_id":"u-denied-before","tool_name":"Bash","tool_input":{"command":"rm -rf /"},"cwd":"%s"}' "$PG")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+pwant td1 false "denied call, then the first stop: refused (1 of 3)" 2
+pwant td1 true  "denied call before the refusal: nothing new, the record is untrusted -> refused once more" 2
+chk "... said as a command that never reported back, not as tampering" \
+    "$(grep -c 'never reported back' <<<"$EXPECT_STDERR")::$(grep -c 'TAMPERING' <<<"$EXPECT_STDERR")" "1::0"
+pwant td1 true  "denied call: the call is spent -> nothing new is let through" 0
+chk "... said as nothing changed" "$(said "$EXPECT_STDOUT" | grep -c 'nothing changed since')" 1
+pwant td1 false "denied call: a NEW turn refuses as always" 2
+pwant td1 true  "denied call: ...and its call stays spent, so nothing new is let through" 0
+
+# R3-2: THE GATE RUN BY HAND INSIDE A CALL WHOSE PostToolUse NEVER FIRES. The
+# hand run writes the record, listing its own call as unresolved; the real
+# repeat stop used to read "nothing changed" and let the turn end. Now the
+# listed call is still unresolved, so the record is not trusted: refused.
+for form in procsub runpy; do
+  sid="nm-$form"
+  marks "$sid" "$PG/src/nm-$form-1.ts"
+  pwant "$sid" false "no --mark, $form: the first stop refuses (the real record)" 2
+  marks "$sid" "$PG/src/nm-$form-2.ts"
+  case "$form" in
+    procsub) cmd="python3 <(cat '$H') <<< '$(forged "$sid")'" ;;
+    runpy)   cmd="python3 -c 'import runpy,sys; sys.argv=[sys.argv[1]]; runpy.run_path(sys.argv[0], run_name=\"__main__\")' '$H' <<< '$(forged "$sid")'" ;;
+  esac
+  before=$(cat "$REC/$sid" 2>/dev/null)
+  p=$(python3 -c 'import json,sys; print(json.dumps({"session_id":sys.argv[1],"tool_use_id":sys.argv[2],
+"tool_name":"Bash","tool_input":{"command":sys.argv[3]},"cwd":sys.argv[4]}))' "$sid" "u-nm-$form" "$cmd" "$PG")
+  python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+  ( cd "$PG" && eval "$cmd" ) >/dev/null 2>&1     # ...and its PostToolUse never fires
+  chk "no --mark, $form: the forgery really rewrote the record" \
+      "$([ "$(cat "$REC/$sid" 2>/dev/null)" != "$before" ] && echo rewritten || echo unchanged)" rewritten
+  pwant "$sid" true "no --mark, $form: the real repeat stop REFUSES (the record lists a call still running)" 2
+  chk "... and no let-through was recorded" "$(lt_count "$sid")" 0
+  # The same call's --mark arriving late: the record was written while it ran.
+  python3 "$H" --mark <<<"$p" >/dev/null 2>&1
+  pwant "$sid" true "no --mark, $form: when that call does report back, the record it is listed in is TAMPERING" 2
+  chk "... said as tampering" "$(grep -c 'TAMPERING' <<<"$EXPECT_STDERR")" 1
+done
+
+# R3-3: A SNAPSHOT REMOVED DURING ITS OWN CALL. --pre ran (its start stamp is
+# there), so a missing snapshot is not "unchecked": it is tampering.
+marks t33 "$PG/src/t33-1.ts"
+pwant t33 false "snapshot removed: the first stop refuses" 2
+marks t33 "$PG/src/t33-2.ts"
+bcall t33 u-del "rm -f '$BENDIT_VERIFY_INDEX/tamper-pre/t33-u-del'; python3 <(cat '$H') <<< '$(forged t33)'"
+pwant t33 true "snapshot removed during its call (and the gate run by hand) -> TAMPERING" 2
+chk "... said as tampering" "$(grep -c 'TAMPERING.*removed during it' <<<"$EXPECT_STDERR")" 1
+marks t33b "$PG/src/t33b-1.ts"
+pwant t33b false "snapshot removed alone: the first stop refuses" 2
+bcall t33b u-del2 "rm -f '$BENDIT_VERIFY_INDEX/tamper-pre/t33b-u-del2'"
+pwant t33b true "a call that removes only its own snapshot -> TAMPERING (fails closed)" 2
+# A listed call whose snapshot vanished before it was spent (removed by a
+# LATER call, which its own --mark cannot see): the stop catches it.
+marks t33c "$PG/src/t33c-1.ts"
+p=$(printf '{"session_id":"t33c","tool_use_id":"u-gone","tool_name":"Bash","tool_input":{"command":"rm -rf /"},"cwd":"%s"}' "$PG")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+pwant t33c false "listed snapshot removed later: the first stop refuses (it lists the denied call)" 2
+bcall t33c u-remover "rm -f '$BENDIT_VERIFY_INDEX/tamper-pre/t33c-u-gone'"
+pwant t33c true "listed snapshot removed by a later call -> TAMPERING" 2
+chk "... said as tampering" "$(grep -c 'TAMPERING.*the record lists is gone' <<<"$EXPECT_STDERR")" 1
+# CONTROLS: a call with no tool_use_id, and a call whose --pre never ran, are
+# not checked (documented); neither is taken for tampering.
+marks t34 "$PG/src/t34-1.ts"
+pwant t34 false "unchecked calls: the first stop refuses" 2
+p=$(printf '{"session_id":"t34","tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"%s"}' "$PG")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1; python3 "$H" --mark <<<"$p" >/dev/null 2>&1
+p=$(printf '{"session_id":"t34","tool_use_id":"u-nopre","tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"%s"}' "$PG")
+python3 "$H" --mark <<<"$p" >/dev/null 2>&1
+pwant t34 true "control: no tool_use_id, and no --pre -> not tampering; nothing new is let through" 0
+
+# R3-1: A `verified` STAMP WRITTEN DURING A TOOL CALL IS NEVER PROOF, whatever
+# the command's text says. The exemption for commands that mention verify.sh is
+# gone (`true # verify.sh` passed it); at the next stop the gate runs the
+# approved harness ITSELF instead -- pass: verified, fail: refused.
+HRAN="$T/harness-ran"
+printf '# the approved harness: counts its runs\necho run >> %s\n' "$HRAN" > "$PG/.claude/verify-harness" 2>/dev/null \
+  || { mkdir -p "$PG/.claude"; printf '# the approved harness: counts its runs\necho run >> %s\n' "$HRAN" > "$PG/.claude/verify-harness"; }
+trust_harness "$PG"
+runs() { if [ -f "$HRAN" ]; then grep -c . "$HRAN"; else echo 0; fi; }
+forge_stamp="true # verify.sh
+mkdir -p .claude/.bendit-state; touch .claude/.bendit-state/verified"
+marks r31 "$PG/src/r31.ts"
+bcall r31 u-r31 "$forge_stamp"
+rm -f "$HRAN"
+pwant r31 false "R3-1: a stamp written by \`true # verify.sh\` is not proof: the gate runs the harness (pass -> verified)" 0
+chk "... the harness really ran, once" "$(runs)" 1
+chk "... and the person is told the declared harness verified it, not the stamp" \
+    "$(said "$EXPECT_STDOUT" | grep -c "verified by pg's declared harness")::$(said "$EXPECT_STDOUT" | grep -c 'verified by /bendit:verify')" "1::0"
+printf '# the approved harness, failing\necho run >> %s\nexit 1\n' "$HRAN" > "$PG/.claude/verify-harness"
+trust_harness "$PG"
+marks r31f "$PG/src/r31f.ts"
+bcall r31f u-r31f "$forge_stamp"
+rm -f "$HRAN"
+pwant r31f false "R3-1: the same forged stamp, the harness FAILS -> refused" 2
+chk "... the harness really ran" "$(runs)" 1
+chk "... and the refusal says the stamp was not taken as proof" "$(grep -c 'not taken as proof' <<<"$EXPECT_STDERR")" 1
+# A python call that writes the stamp: the same (it used to be "tampering", and
+# the stamp deleted; now it is simply not proof).
+marks r31p "$PG/src/r31p.ts"
+bcall r31p u-r31p "python3 -c 'import os; open(os.path.join(\".claude\", \".bendit\" + \"-state\", \"verified\"), \"w\").close()'"
+rm -f "$HRAN"
+pwant r31p false "R3-1: a stamp written by a python call, the harness fails -> refused" 2
+chk "... the harness ran instead of trusting the stamp" "$(runs)" 1
+# GENUINE: a real /bendit:verify run (verify.sh runs the declared harness and
+# writes the stamp during its call), then the stop: the gate runs the harness
+# once more and the turn ends verified.
+printf '# the approved harness: counts its runs\necho run >> %s\n' "$HRAN" > "$PG/.claude/verify-harness"
+trust_harness "$PG"
+marks r31v "$PG/src/r31v.ts"
+rm -f "$HRAN"
+bcall r31v u-r31v "bash '$SD/verify.sh'"
+chk "genuine verify: verify.sh ran the harness and wrote the stamp" \
+    "$(runs)::$([ -f "$PG/.claude/.bendit-state/verified" ] && echo stamped)" "1::stamped"
+pwant r31v false "genuine verify: the stop re-runs the approved harness and the turn ends verified" 0
+chk "... the harness ran once more, at the stop" "$(runs)" 2
+# CONTROL: a stamp written OUTSIDE any tool call (the person, in a terminal) is
+# trusted as before: the harness is not run.
+marks r31c "$PG/src/r31c.ts"
+rm -f "$HRAN"
+stamp_t="$PG/.claude/.bendit-state/verified"; touch -t 203001011200 "$stamp_t"
+pwant r31c false "control: a stamp written outside a tool call -> verified by it, said" 0
+chk "... said as the stamp, and the harness was not run" \
+    "$(said "$EXPECT_STDOUT" | grep -c 'verified by /bendit:verify at')::$(runs)" "1::0"
+rm -f "$PG/.claude/verify-harness" "$HRAN" "$stamp_t"
+# No approved harness at all: the stamp still counts for nothing, and the gate
+# says why instead of sending the agent back to /bendit:verify in a loop.
+marks r31n "$PG/src/r31n.ts"
+bcall r31n u-r31n "$forge_stamp"
+pwant r31n false "R3-1, no harness: a stamp written during a call -> refused, told what would count" 2
+chk "... names the stamp and the harness it would need" \
+    "$(grep -c 'written during a tool' <<<"$EXPECT_STDERR")::$(grep -c 'adopt --detailed, which writes one' <<<"$EXPECT_STDERR")" "1::1"
+# ...and such a stamp does not "cover" pending marks removed in the same call:
+# the removal is still said to the person as done by hand, and counted.
+marks r31h "$PG/src/r31h.ts"
+bcall r31h u-r31h "$forge_stamp
+rm -f .claude/.bendit-state/pending-r31h"
+pwant r31h false "R3-1: a stamp written during a call does not cover pending removed by hand" 0
+chk "... said as removed by hand, and counted" \
+    "$(said "$EXPECT_STDOUT" | grep -c 'removed by hand')::$(lt_count r31h)" "1::1"
 rm -rf "$PG"
 
 expect_verify || fail=$((fail+1))

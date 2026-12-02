@@ -1077,6 +1077,78 @@ describe("checkReportShape", () => {
     );
   });
 
+  // N1 (task 10 review, final wave): a check that never ran, naming no requirement, in a scenario
+  // graded NOT VERIFIED let a PASS through where PARTIAL is due.
+  test("a check that never ran (no result) and names no requirement makes a PASS at least PARTIAL", async () => {
+    const neverRun = { text: "The total updates.", proofs: [] };
+    const unrun = scenario({ n: "02", verdict: "NOT VERIFIED", steps: [step(neverRun)] });
+    const found = await texts(
+      shipped({ verdict: "PASS", coverage: [r1Row], scenarios: [passedR1, unrun] }),
+    );
+
+    expect(found).toContain(
+      "the stage returned PASS but coverage[] derives PARTIAL: return the verdict coverage[] gives",
+    );
+  });
+
+  test("a warn check makes a PASS at least PARTIAL", async () => {
+    const warned = scenario({ n: "02", steps: [step({ ...passed, result: "warn" })] });
+    const found = await texts(
+      shipped({ verdict: "PASS", coverage: [r1Row], scenarios: [passedR1, warned] }),
+    );
+
+    expect(found).toContain(
+      "the stage returned PASS but coverage[] derives PARTIAL: return the verdict coverage[] gives",
+    );
+  });
+
+  test("a scenario graded NOT VERIFIED makes a PASS at least PARTIAL", async () => {
+    const notVerified = scenario({ n: "02", verdict: "NOT VERIFIED", steps: [] });
+    const found = await texts(
+      shipped({ verdict: "PASS", coverage: [r1Row], scenarios: [passedR1, notVerified] }),
+    );
+
+    expect(found).toContain(
+      "the stage returned PASS but coverage[] derives PARTIAL: return the verdict coverage[] gives",
+    );
+  });
+
+  test("CONTROL: the same never-run check under PARTIAL is accepted", async () => {
+    const neverRun = { text: "The total updates.", proofs: [] };
+    const unrun = scenario({
+      n: "02",
+      verdict: "NOT VERIFIED",
+      steps: [step(neverRun)],
+      proofs: [],
+    });
+    const r2 = { req: "R2", scenario: "02", verdict: "NOT VERIFIED" };
+    expect(
+      await shipped(
+        { verdict: "PARTIAL", coverage: [r1Row, r2], scenarios: [passedR1, unrun] },
+        "PARTIAL",
+      ),
+    ).toEqual({ pass: true, findings: [] });
+  });
+
+  // N2: a misspelled scenario verdict or check result was read as "not FAILURE / not fail".
+  test("a scenario verdict outside SUCCESS, FAILURE, NOT VERIFIED and INVALID is refused", async () => {
+    const odd = scenario({ n: "02", verdict: "FAILLURE" });
+    const found = await texts(
+      shipped({ verdict: "PASS", coverage: [r1Row], scenarios: [passedR1, odd] }),
+    );
+
+    expect(found.join(" ")).toContain("scenario 02 has the verdict FAILLURE");
+  });
+
+  test("a check result outside pass, fail and warn is refused", async () => {
+    const odd = scenario({ n: "02", steps: [step({ ...passed, result: "failed" })] });
+    const found = await texts(
+      shipped({ verdict: "PASS", coverage: [r1Row], scenarios: [passedR1, odd] }),
+    );
+
+    expect(found.join(" ")).toContain("has a check whose result is failed");
+  });
+
   test("a scenario graded FAILURE makes the verdict FAIL even when its checks are not marked", async () => {
     const graded = scenario({ n: "02", verdict: "FAILURE" });
     const found = await texts(

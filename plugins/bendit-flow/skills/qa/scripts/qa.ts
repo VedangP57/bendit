@@ -442,8 +442,40 @@ const derivedVerdict = (
     scenarios.some((scenario) => text(scenario["verdict"]) === "FAILURE") ||
     scenarios.flatMap(checksOf).some((check) => text(check["result"]) === "fail");
   if (verdicts.includes("FAILURE") || failedAnywhere) return "FAIL";
-  return verdicts.includes("NOT VERIFIED") ? "PARTIAL" : "PASS";
+  // Anything short of a pass anywhere -- a check that never ran, a warn, a scenario graded NOT
+  // VERIFIED -- leaves the feature at most PARTIAL, whether or not a row names it (N1).
+  const shortAnywhere =
+    scenarios.some((scenario) => text(scenario["verdict"]) === "NOT VERIFIED") ||
+    scenarios.flatMap(checksOf).some((check) => text(check["result"]) !== "pass");
+  return verdicts.includes("NOT VERIFIED") || shortAnywhere ? "PARTIAL" : "PASS";
 };
+
+// The words a scenario verdict and a check result may be; anything else (a misspelling) is
+// refused rather than read as "not a failure" (N2). A check with no result has not run.
+const CHECK_RESULTS = ["pass", "fail", "warn", ""];
+
+const valueProblems = (scenarios: readonly Record<string, unknown>[]): readonly string[] => [
+  ...scenarios.flatMap((scenario, i) => {
+    const verdict = text(scenario["verdict"]);
+    const name = text(scenario["n"]) || String(i + 1);
+    return ROW_VERDICTS.includes(verdict)
+      ? []
+      : [
+          `scenario ${name} has the verdict ${verdict || "(none)"}: grade each scenario SUCCESS, FAILURE, NOT VERIFIED or INVALID`,
+        ];
+  }),
+  ...[
+    ...new Set(
+      scenarios
+        .flatMap(checksOf)
+        .map((check) => text(check["result"]))
+        .filter((result) => !CHECK_RESULTS.includes(result)),
+    ),
+  ].map(
+    (result) =>
+      `has a check whose result is ${result}: set pass, fail or warn, or leave a check that never ran without one`,
+  ),
+];
 
 const checksOf = (scenario: Record<string, unknown>): readonly Record<string, unknown>[] => {
   const steps = [
@@ -537,6 +569,7 @@ const verdictProblems = (data: unknown, status: string): readonly string[] => {
   const derived = derivedVerdict(coverage, list(report?.scenarios));
   const written = text(report?.verdict);
   return [
+    ...valueProblems(list(report?.scenarios)),
     ...(derived === status
       ? []
       : [

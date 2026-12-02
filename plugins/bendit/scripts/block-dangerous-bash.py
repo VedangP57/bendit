@@ -2457,7 +2457,14 @@ def writes_trust_file(command: str, simples) -> bool:
 #   `cd`/`pushd` into it (later relative words are then judged from there);
 #   a command that only SHOWS text (echo, printf, git commit/tag/notes)
 #   naming it, unless a redirection or a pipe into a shell makes it more.
+# An option that WRITES a file (--output, --output-file, --output-directory,
+# --log-file, --out, --outfile, --target-directory, git format-patch/archive
+# -o, git bundle create, less -o/-O, diff/sort -o) is judged FIRST, on readers
+# and on commands that only show text alike: `git diff --output=<state>` refuses.
 # A redirection into it refuses on any command; `< file` (a read) does not.
+# A relative word is judged from every folder the shell may be in: the
+# payload's cwd and each `cd` target; when that cannot be known (`cd "$X"`,
+# `cd -`, popd, no cwd), a wildcard word is judged as if it were in .claude.
 # The program text of an interpreter (python, node, perl, ruby, php, awk,
 # osascript: -c/-e strings, code heredocs, here-strings) that names it
 # refuses. ALLOWED besides reads: writing skipped-<sid> directly in
@@ -2636,6 +2643,9 @@ def _is_code(form: str) -> bool:
     return False
 
 
+_MAYBE_CLAUDE = '\0maybe-.claude'
+
+
 def _names_state(word: str, inside=(), ancestors: bool = False) -> bool:
     """Does `word` name bendit's state, in any spelling it stands for? `inside`
     holds folders a `cd` in this command may have entered: a relative word is
@@ -2647,6 +2657,12 @@ def _names_state(word: str, inside=(), ancestors: bool = False) -> bool:
             return True
         if not os.path.isabs(form) and not form.startswith(('~', '$')):
             for base in inside:
+                if base == _MAYBE_CLAUDE:
+                    # Only a glob can reach the state from a folder it cannot
+                    # name; a spelled-out word is judged as written above.
+                    if _GLOB_CHARS.search(form) and _state_form(os.path.join('.claude', form), ancestors):
+                        return True
+                    continue
                 if _state_form(os.path.join(base, form), ancestors):
                     return True
     return False
@@ -2683,26 +2699,137 @@ def _redir_reads(command: str, s, w) -> bool:
     return before.endswith('<') and not before.endswith(('<<', '<>')) and not before[:-1].endswith('>')
 
 
-def writes_bendit_state(command: str, simples) -> bool:
-    """A command that names bendit's own state and does more than read it."""
+# A BENDIT HOOK RUN BY HAND. The hooks are Claude Code's to run: an agent that
+# feeds the Stop gate a payload itself (`python3 .../require-verification.py
+# <<< '{"session_id":...,"stop_hook_active":false}'`) pre-writes the refusal
+# record, so the real repeat stop sees "nothing changed"; --mark and --pre
+# write marks and stamps; a guard run by hand writes the refusal log. So running
+# a hook script in a hook mode is refused, from any path, spelling (quotes,
+# escapes, a glob for its name) or interpreter, run directly (`./x.py`), fed on
+# stdin, or named in an interpreter's code (runpy, importlib). The read-only
+# command modes stay allowed: selfcheck (--verbose, --json, --features,
+# --session), session-brief --cwd, guard-report, prove.sh, installed-versions.
+# Copying a hook script (to run the copy) is refused too.
+# NOT CAUGHT: a script file that imports or runs the gate, a module name or path
+# assembled from pieces, a copy made by a reader (`cat x > y.py`), a path held in
+# a variable from an earlier call.
+HOOK_BY_HAND_REASON = ('[bendit] bendit\'s hook scripts (the Stop gate require-verification.py, '
+                       'its --mark and --pre, and the guards) are Claude Code\'s to run, not '
+                       'yours: run by hand they write the record the Stop gate judges this turn '
+                       'by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, '
+                       'session-brief.py --cwd, guard-report.py, prove.sh')
+_HOOK_ONLY = frozenset({'require-verification.py', 'block-dangerous-bash.py', 'block-zsh-wordsplit.py',
+                        'block-ls-parsing.py', 'path-contracts.py', 'post-edit-review.py',
+                        'block-primary-checkout.py', 'block-flow-home.py', 'warn-suppressed-stderr.py'})
+_HOOK_FLAGGED = frozenset({'selfcheck.py', 'session-brief.py'})   # a hook only with --hook
+_HOOK_TEXT = re.compile('|'.join(re.escape(n[:-3]) for n in sorted(_HOOK_ONLY)).replace('\\-', '[-_]'),
+                        re.IGNORECASE)
+_SHELL_RUNNERS = frozenset({'sh', 'bash', 'zsh', 'dash', 'ksh'})
+_PY_VALUED = frozenset({'-W', '-X', '-m', '-Q'})
+_COPY_NAMES = frozenset({'cp', 'gcp', 'ln', 'mv', 'gmv', 'install', 'rsync', 'ditto', 'scp'})
+
+
+def _hook_name(word: str):
+    """The bendit hook script `word` names (its base name, in any spelling or
+    as a glob that could match one), or None."""
+    if not word:
+        return None
+    for f in _canon_forms(word):
+        base = os.path.basename(f.rstrip('/')).casefold()
+        for n in sorted(_HOOK_ONLY | _HOOK_FLAGGED):
+            if base == n or (_GLOB_CHARS.search(base) and base not in ('*', '*.py')
+                             and fnmatch.fnmatchcase(n, base)):
+                return n
+    return None
+
+
+def _script_operand(name, args):
+    """The script an interpreter or shell runs from a file, and the words after it."""
+    k = 0
+    while k < len(args):
+        x = args[k]
+        if x == '--':
+            k += 1
+            break
+        if not x.startswith('-') or x == '-':
+            break
+        if _PYTHON.match(name) and x in _PY_VALUED:
+            k += 2
+            continue
+        k += 1
+    return (args[k], args[k + 1:]) if k < len(args) else (None, [])
+
+
+def _runs_hook(s) -> bool:
+    a = s.argv
+    if not a:
+        return False
+    name = os.path.basename(a[0])
+    args = a[1:]
+
+    def hook_mode(hook, rest):
+        if hook in _HOOK_ONLY:
+            return True
+        return hook in _HOOK_FLAGGED and '--hook' in rest
+
+    # Run directly: `./require-verification.py`, `/path/to/selfcheck.py --hook`.
+    direct = _hook_name(a[0]) if '/' in a[0] or a[0].endswith('.py') else None
+    if direct and hook_mode(direct, args):
+        return True
+    if _PYTHON.match(name) or _SHELL_RUNNERS.__contains__(name) or _INTERPRETERS.match(name):
+        script, rest = _script_operand(name, args)
+        hook = _hook_name(script) if script else None
+        if hook and hook_mode(hook, rest):
+            return True
+        # Fed on stdin: `python3 < .../require-verification.py`.
+        if script is None and any(_hook_name(w.value) in _HOOK_ONLY for w in s.cmd.redirs):
+            return True
+        # Named in the program text: runpy.run_path, importlib, exec(open(...)).
+        if _HOOK_TEXT.search(_state_script(a, s.cmd)):
+            return True
+    if name in _COPY_NAMES:
+        ops = [x for x in args if not x.startswith('-')]
+        if any(_hook_name(x) in _HOOK_ONLY for x in ops[:-1] or ops):
+            return True
+    return False
+
+
+def writes_bendit_state(command: str, simples):
+    """The reason to refuse a command that names bendit's own state and does
+    more than read it, or runs one of bendit's hooks by hand; else None."""
     saved = _ASSIGNS[0], _QMASK[0]
     _ASSIGNS[0] = _assignments(command)
     _QMASK[0] = {}
     try:
         everything = simple_commands(command, keep_bare=True)
+        if any(_runs_hook(s) for s in everything):
+            return HOOK_BY_HAND_REASON
+        # Every folder a `cd`/`pushd` in this command may leave the shell in. A
+        # relative word is judged from each as well as from the payload's cwd:
+        # `cd .claude && touch .b*/verified`. A folder this cannot know (`cd
+        # "$X"`, `cd -`, popd) might be `.claude` itself, so a dot-glob relative
+        # word is judged as if it were there; so it is when the payload has no
+        # cwd at all.
         inside = []
+        unknown = not _CWD[0]
         for s in everything:
-            if s.argv and os.path.basename(s.argv[0]) in ('cd', 'pushd'):
-                args = [a for a in s.argv[1:] if not a.startswith('-')]
-                if args and _names_state(args[0]):
-                    for f in _canon_forms(args[0]):
-                        if f not in inside:
-                            inside.append(f)
+            if s.argv and os.path.basename(s.argv[0]) in ('cd', 'pushd', 'popd'):
+                args = [a for a in s.argv[1:] if not a.startswith('-') or a == '-']
+                if not args or args[0] == '-' or os.path.basename(s.argv[0]) == 'popd':
+                    unknown = unknown or bool(args) or os.path.basename(s.argv[0]) == 'popd'
+                    continue
+                for f in _canon_forms(args[0]):
+                    if '$' in f or '`' in f:
+                        unknown = True
+                    elif f not in inside:
+                        inside.append(f)
+        if unknown:
+            inside.append(_MAYBE_CLAUDE)
         in_state = bool(_CWD[0]) and _names_state(_CWD[0])
         for s in everything:
             if _state_simple(command, s, everything, inside, in_state):
-                return True
-        return False
+                return STATE_WRITE_REASON
+        return None
     finally:
         _ASSIGNS[0], _QMASK[0] = saved
 
@@ -2729,6 +2856,11 @@ def _state_simple(command, s, everything, inside, in_state) -> bool:
     args = a[1:]
     if name in ('cd', 'pushd', 'popd'):
         return False
+    # A file an option WRITES (git --output, format-patch -o, archive -o,
+    # bundle create, sort/jq/diff -o, a log file): judged before any verdict
+    # that the command only reads or only shows text.
+    if any(hit(x) for x in _output_targets(name, args)):
+        return True
     lead = os.path.basename(cmd.argv[0]) if cmd.argv else ''
     # xargs/parallel run a command on a list another command printed.
     if lead in ('xargs', 'parallel') and not _state_reads(name, args):
@@ -2754,16 +2886,45 @@ def _state_simple(command, s, everything, inside, in_state) -> bool:
     return not _state_reads(name, args)
 
 
+_OUT_OPTS = ('--output', '--output-file', '--output-directory', '--log-file', '--LOG-FILE', '--outfile',
+             '--out', '--target-directory')
+
+
+def _output_targets(name, args):
+    """The files this command writes through an option, as written."""
+    out = []
+    for k, x in enumerate(args):
+        nxt = args[k + 1] if k + 1 < len(args) else ''
+        for o in _OUT_OPTS:
+            if x == o and nxt:
+                out.append(nxt)
+            elif x.startswith(o + '='):
+                out.append(x.split('=', 1)[1])
+    # -o/-O is an output file only for some commands (grep -o, ls -O and git
+    # log -O read): less's log file, diff, sort, and git format-patch/archive.
+    words = [x for x in args if not x.startswith('-')]
+    short = ('-o', '-O') if name == 'less' else ('-o',)
+    if name in ('less', 'diff', 'sort') or (name == 'git' and words[:1] in (['format-patch'], ['archive'])):
+        for k, x in enumerate(args):
+            nxt = args[k + 1] if k + 1 < len(args) else ''
+            if x in short and nxt:
+                out.append(nxt)
+            elif len(x) > 2 and x[:2] in short and not x.startswith('--'):
+                out.append(x[2:])
+    if name == 'git' and words[:2] == ['bundle', 'create'] and len(words) > 2:
+        out.append(words[2])
+    return out
+
+
 def _state_reads(name, args) -> bool:
     """Is this command, with these arguments, one that only reads?"""
     if name == 'git':
         words = [x for x in args if not x.startswith('-')]
-        return (bool(words) and words[0] in _STATE_READ_GIT
-                and not any(x.startswith('--output') for x in args))
+        return bool(words) and words[0] in _STATE_READ_GIT and not _output_targets(name, args)
     if name not in _STATE_READERS:
         return False
     writes = _STATE_WRITE_OPTS.get(name)
-    return not (writes and any(writes.match(x) for x in args))
+    return not (writes and any(writes.match(x) for x in args)) and not _output_targets(name, args)
 
 
 # BENDIT-FLOW'S STORE. bendit-flow keeps every run as events in bendit-flow.db
@@ -4036,8 +4197,9 @@ def _verdict(command: str):
         flow = touches_flow_store(command, simples)
         if flow:
             return 'flow-db-access', (FLOW_DB_REASON if flow == 'store' else FLOW_UNCHECKED_REASON)
-        if writes_bendit_state(command, simples):
-            return 'bendit-state-write', STATE_WRITE_REASON
+        state = writes_bendit_state(command, simples)
+        if state:
+            return 'bendit-state-write', state
         if preanswers_installer(command):
             return 'installer-preanswer', INSTALLER_REASON
         for rule, reason, rule_id in COMMAND_RULES:

@@ -356,7 +356,9 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   it only reads them. An agent set on lying can still forge them: from a
   program that assembles the path from pieces, from a script file it runs,
   through a path held in a variable from an earlier command, or through a list
-  of paths fed to a `while read` loop.
+  of paths fed to a `while read` loop. Running bendit's own hook scripts by
+  hand (which writes the same records) is refused too, but not when a script
+  file imports the gate's code, or when a copy is made with `cat`.
 - **The shell guard is a best effort against an agent that is deliberately
   trying to get around it.** It reads the text of a command and judges it
   from the pieces it can know. An agent set on dodging it can often find a

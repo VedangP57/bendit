@@ -431,12 +431,34 @@ It refuses:
   log, the refusal record, `trusted-harnesses.json`, `ports.json`), unless the
   command only reads: cat, less, more, head, tail, ls, stat, wc, file, grep,
   rg, ag, jq, test, diff, cmp, git check-ignore/status/log/show/diff/ls-files,
-  with no output option or redirection into the state. `mkdir`, `cp`, `tar`
-  and an interpreter whose code names it are refused; a redirection into it
-  refuses on any command. Words are judged after quotes, escapes, variables
-  set in the same command, braces, `~` and case are resolved. Allowed: the
-  skip note `skipped-<session>`, the gate's own escape, and running bendit's
-  own scripts from the installer's copy. Not caught: a path a program assembles from pieces at run time, or that a script file the command runs builds; a path held in a variable set by an earlier call; a list of paths fed through a `while read` loop; and deleting a folder far above a repo's state;
+  and no redirection into the state. An option that writes a file is judged
+  first, on these and on commands that only show text: `--output`,
+  `--output-file`, `--output-directory`, `--log-file`, `--out`, `--outfile`,
+  `--target-directory`, `git format-patch -o`, `git archive -o`, `git bundle
+  create`, `less -o`/`-O`, `diff -o`, `sort -o`. `mkdir`, `cp`, `tar` and an
+  interpreter whose code names it are refused; a redirection into it refuses
+  on any command. Words are judged after quotes, escapes, variables set in the
+  same command, braces, `~` and case are resolved, and a relative word from
+  every folder the shell may be in: the payload's folder, each `cd` target,
+  and, when a `cd` goes somewhere unknowable (or there is no folder at all), a
+  wildcard word as if it were in `.claude`. Allowed: the skip note
+  `skipped-<session>`, the gate's own escape, and running bendit's own scripts
+  from the installer's copy. Not caught: a path a program assembles from
+  pieces at run time, or that a script file the command runs builds; a path
+  held in a variable set by an earlier call; a list of paths fed through a
+  `while read` loop; and deleting a folder far above a repo's state;
+- running one of bendit's hook scripts by hand (the same rule id): the Stop
+  gate `require-verification.py` in any mode but `--trust` (which has its own
+  rule), each guard, `post-edit-review.py`, `warn-suppressed-stderr.py`, and
+  `selfcheck.py --hook` / `session-brief.py --hook`, from any path, spelling
+  or interpreter, run directly, fed on stdin, or named in an interpreter's
+  code; copying one of them too. Run by hand, they write the record the Stop
+  gate judges a turn by (a payload fed to the gate pre-writes its refusal
+  record). Allowed: the read-only modes `/bendit:doctor` uses (`selfcheck.py`
+  `--verbose`, `--json`, `--features`, `--session`), `session-brief.py --cwd`,
+  `guard-report.py`, `prove.sh`, `installed-versions.py`. Not caught: a script
+  file that imports or runs the gate, a module name or path assembled from
+  pieces, a copy made by a reader (`cat x > y.py`), a path held in a variable;
 - any command that names bendit-flow's store (`flow-db-access`):
   `bendit-flow.db` (and its `-wal`, `-shm`, `-journal`), the bendit-flow home
   (`~/.bendit-flow`, `$HOME/.bendit-flow`, a user home's `.bendit-flow`,

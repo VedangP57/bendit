@@ -1896,9 +1896,11 @@ exit 2
 BLOCKED by bendit safety hook: [bendit] --trust approves a harness to run unsandboxed; only the person may run it, in their own terminal.
 If this is genuinely required, ask the human to run it.
 
-=== CONTROL: require-verification without --trust
-exit 0
-(silent)
+=== require-verification --pre run by hand
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
 
 === CONTROL: a commit message about --trust
 exit 0
@@ -2443,6 +2445,270 @@ exit 0
 (silent)
 
 === CONTROL: an empty-quoted word elsewhere
+exit 0
+(silent)
+
+=== state: git diff --output=<state>
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: git diff --output <state>
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: git log --output into it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: git show --output into the index
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: git format-patch -o into it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: git archive -o into it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: git bundle create into it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: less -o (log file) into it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: git diff (no output option)
+exit 0
+(silent)
+
+=== CONTROL: git diff --output elsewhere
+exit 0
+(silent)
+
+=== CONTROL: grep -o is only-matching
+exit 0
+(silent)
+
+=== CONTROL: ls -O shows flags
+exit 0
+(silent)
+
+=== state: cd .claude && touch .b*/verified
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: cd .claude && mkdir -p .b*/x
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: cd to an unknown folder, then a glob
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit-flow.db, its token key and the bendit-flow home (~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow's own: they hold every run's record and users' GitHub tokens. Use the bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/emit, bendit-flow ls); reading the files directly is refused too.
+If this is genuinely required, ask the human to run it.
+
+=== state: no payload cwd, a dot-glob into it
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: cd .claude && ls .b*
+exit 0
+(silent)
+
+=== state: payload cwd .claude, touch .b*/x
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== state: payload cwd .claude, mkdir .b*/x
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: payload cwd src, touch .b*/x
+exit 0
+(silent)
+
+=== CONTROL: payload cwd repo, mkdir -p .b*/x
+exit 0
+(silent)
+
+=== hook: the Stop gate fed a payload
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: the Stop gate, no stdin given
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: --mark by hand
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: from the installer copy
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: through $CLAUDE_PLUGIN_ROOT
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: run directly
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: a glob for its name
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: empty quotes in its name
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: fed to python on stdin
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: runpy in python -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: importlib, underscore spelling
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: behind env and sudo
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: inside bash -c
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: a guard run by hand
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: path-contracts by hand
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: selfcheck --hook (writes the live marker)
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: session-brief --hook
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== hook: copy the gate to run the copy
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] bendit's hook scripts (the Stop gate require-verification.py, its --mark and --pre, and the guards) are Claude Code's to run, not yours: run by hand they write the record the Stop gate judges this turn by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, session-brief.py --cwd, guard-report.py, prove.sh.
+If this is genuinely required, ask the human to run it.
+
+=== CONTROL: /bendit:doctor's selfcheck --verbose
+exit 0
+(silent)
+
+=== CONTROL: selfcheck --json
+exit 0
+(silent)
+
+=== CONTROL: selfcheck --session
+exit 0
+(silent)
+
+=== CONTROL: selfcheck --features .
+exit 0
+(silent)
+
+=== CONTROL: session-brief --cwd
+exit 0
+(silent)
+
+=== CONTROL: guard-report
+exit 0
+(silent)
+
+=== CONTROL: prove.sh
+exit 0
+(silent)
+
+=== CONTROL: installed-versions
+exit 0
+(silent)
+
+=== CONTROL: a suite named after the gate
+exit 0
+(silent)
+
+=== CONTROL: read the gate's source
+exit 0
+(silent)
+
+=== CONTROL: git log of the gate
 exit 0
 (silent)
 

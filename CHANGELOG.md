@@ -36,7 +36,11 @@ own data.
   cmp and read-only git. The skip note the Stop gate asks for stays writable,
   and bendit's own code can still be run from the installer's copy. If the
   Stop gate's refusal record is not a file it can use, the gate refuses and
-  asks you to remove it. Best effort for the shell: not caught are a path a program assembles from pieces at run time, or that a script file the command runs builds; a path held in a variable set by an earlier call; a list of paths fed through a `while read` loop; and deleting a folder far above a repo's state.
+  asks you to remove it. Running one of bendit's hook scripts by hand (the Stop
+  gate with a payload, `--mark`, `--pre`, a guard, `selfcheck.py --hook`) is
+  refused too; `/bendit:doctor`'s read-only modes are not. Best effort for the
+  shell: not caught are a script file that imports the gate's code, a copy
+  made with `cat`, and a path a program assembles from pieces at run time, or that a script file the command runs builds; a path held in a variable set by an earlier call; a list of paths fed through a `while read` loop; and deleting a folder far above a repo's state.
 - **A second refusal on progress, and an unverified-turn count.** When a Stop
   hook already refused this turn (bendit's own gate, or bendit-flow's
   continue-workflow), bendit's Stop gate refuses again if code changed since its

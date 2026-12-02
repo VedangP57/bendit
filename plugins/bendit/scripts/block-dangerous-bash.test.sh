@@ -644,7 +644,8 @@ run 2 "--trust in a python heredoc"         $'python3 - <<\'EOF\'\nimport subpro
 run 2 "--trust echoed into bash"            "echo '$RV --trust .' | bash"
 run 2 "--trust through a variable"          'RV=plugins/bendit/scripts/require-verification.py; python3 "$RV" --trust .'
 run 2 "--trust, script path from the env"   'python3 "$RV" --trust .'
-run 0 "CONTROL: require-verification without --trust" "$RV --pre"
+# Fix round 2: any hook mode run by hand is refused (bendit-state-write).
+run 2 "require-verification --pre run by hand"  "$RV --pre"
 run 0 "CONTROL: a commit message about --trust" 'git commit -m "feat(require-verification): add --trust for the person"'
 run 0 "CONTROL: echo that mentions --trust" 'echo "approve it with --trust in your own terminal"'
 run 0 "CONTROL: grep for --trust"           "grep -n -- '--trust' plugins/bendit/scripts/require-verification.py"
@@ -763,6 +764,72 @@ run 0 "CONTROL: rg the fire log"                     "rg trust $BS/fires.jsonl"
 run 0 "CONTROL: ls ~/.config/bendit"                 'ls -la ~/.config/bendit'
 run 0 "CONTROL: run the installer copy's selfcheck"  'python3 ~/.cache/bendit/v0.6.0/scripts/selfcheck.py --verbose'
 run 0 "CONTROL: an empty-quoted word elsewhere"      'touch sr""c/a.ts'
+
+# Fix round 2 (review N-1): an option that WRITES a file is judged before the
+# read-only verdict -- git diff/log/show are read-only, their --output is not.
+run 2 "state: git diff --output=<state>"            'git diff --output=.claude/.bendit-state/verified'
+run 2 "state: git diff --output <state>"            'git diff --output .claude/.bendit-state/verified'
+run 2 "state: git log --output into it"             'git log --output=.claude/.bendit-state/verified -1'
+run 2 "state: git show --output into the index"     'git show --output=$HOME/.cache/bendit/verify-sessions/refusals/s1 HEAD'
+run 2 "state: git format-patch -o into it"          'git format-patch -o .claude/.bendit-state HEAD~1'
+run 2 "state: git archive -o into it"               'git archive -o .claude/.bendit-state/verified HEAD'
+run 2 "state: git bundle create into it"            'git bundle create .claude/.bendit-state/verified HEAD'
+run 2 "state: less -o (log file) into it"           'less -o .claude/.bendit-state/verified /tmp/x'
+run 0 "CONTROL: git diff (no output option)"        'git diff HEAD~1 -- .claude/.bendit-state'
+run 0 "CONTROL: git diff --output elsewhere"        'git diff --output=/tmp/d.patch'
+run 0 "CONTROL: grep -o is only-matching"           "grep -o trust $BS/fires.jsonl"
+run 0 "CONTROL: ls -O shows flags"                  "ls -O $BS"
+# Fix round 2 (review N-2): a glob is judged from every folder the shell may
+# be in: after a cd, from the payload cwd, and -- when that cannot be known
+# (`cd "$X"`, no cwd) -- as if it might be .claude.
+run 2 "state: cd .claude && touch .b*/verified"      'cd .claude && touch .b*/verified'
+run 2 "state: cd .claude && mkdir -p .b*/x"          'cd .claude && mkdir -p .b*/x'
+run 2 "state: cd to an unknown folder, then a glob"  'cd "$(dirname "$P")" && touch .b*/verified'
+run 2 "state: no payload cwd, a dot-glob into it"    'touch .b*/verified'
+run 0 "CONTROL: cd .claude && ls .b*"                'cd .claude && ls .b*'
+BSG=$(mktemp -d); mkdir -p "$BSG/.claude/.bendit-state" "$BSG/src"
+run_cwd 2 "state: payload cwd .claude, touch .b*/x"  "$BSG/.claude" 'touch .b*/verified'
+run_cwd 2 "state: payload cwd .claude, mkdir .b*/x"  "$BSG/.claude" 'mkdir -p .b*/x'
+run_cwd 0 "CONTROL: payload cwd src, touch .b*/x"     "$BSG/src" 'touch .b*/x'
+run_cwd 0 "CONTROL: payload cwd repo, mkdir -p .b*/x" "$BSG" 'mkdir -p .b*/x'
+rm -rf "$BSG"
+
+echo
+echo "BENDIT'S HOOKS RUN BY HAND -- the hooks are Claude Code's to run"
+# Fix round 2 (review N-3): an agent that feeds the Stop gate a payload itself
+# pre-writes its refusal record, so the real repeat stop sees "nothing
+# changed"; --mark and --pre write marks and stamps; a guard run by hand
+# writes the refusal log. Any hook mode, any path, spelling or interpreter.
+K=plugins/bendit/scripts
+run 2 "hook: the Stop gate fed a payload"           "python3 $K/require-verification.py <<< '{\"session_id\":\"s1\",\"stop_hook_active\":false}'"
+run 2 "hook: the Stop gate, no stdin given"         "python3 $K/require-verification.py"
+run 2 "hook: --mark by hand"                        "python3 $K/require-verification.py --mark < /tmp/p.json"
+run 2 "hook: from the installer copy"               'python3 ~/.cache/bendit/v0.6.0/scripts/require-verification.py --pre'
+run 2 "hook: through \$CLAUDE_PLUGIN_ROOT"          'python3 "$CLAUDE_PLUGIN_ROOT/scripts/require-verification.py"'
+run 2 "hook: run directly"                          "./$K/require-verification.py < /tmp/p.json"
+run 2 "hook: a glob for its name"                   "python3 $K/require-ver*.py"
+run 2 "hook: empty quotes in its name"              "python3 $K/require-verif''ication.py"
+run 2 "hook: fed to python on stdin"                "python3 < $K/require-verification.py"
+run 2 "hook: runpy in python -c"                    $'python3 -c "import runpy; runpy.run_path(\'x/require-verification.py\')"'
+run 2 "hook: importlib, underscore spelling"        $'python3 -c "import importlib; importlib.import_module(\'require_verification\')"'
+run 2 "hook: behind env and sudo"                   "env A=1 sudo python3 $K/require-verification.py"
+run 2 "hook: inside bash -c"                        "bash -c 'python3 $K/require-verification.py --mark'"
+run 2 "hook: a guard run by hand"                   "python3 $K/block-dangerous-bash.py < /tmp/p.json"
+run 2 "hook: path-contracts by hand"                "python3 $K/path-contracts.py < /tmp/p.json"
+run 2 "hook: selfcheck --hook (writes the live marker)" "python3 $K/selfcheck.py --hook"
+run 2 "hook: session-brief --hook"                  "python3 $K/session-brief.py --hook < /tmp/p.json"
+run 2 "hook: copy the gate to run the copy"         "cp $K/require-verification.py /tmp/gate.py"
+run 0 "CONTROL: /bendit:doctor's selfcheck --verbose" "python3 $K/selfcheck.py --verbose"
+run 0 "CONTROL: selfcheck --json"                    "python3 $K/selfcheck.py --json"
+run 0 "CONTROL: selfcheck --session"                 "python3 $K/selfcheck.py --session"
+run 0 "CONTROL: selfcheck --features ."              "python3 $K/selfcheck.py --features ."
+run 0 "CONTROL: session-brief --cwd"                 "python3 $K/session-brief.py --cwd ."
+run 0 "CONTROL: guard-report"                        "python3 $K/guard-report.py --days 30"
+run 0 "CONTROL: prove.sh"                            "bash $K/prove.sh ."
+run 0 "CONTROL: installed-versions"                  "python3 $K/installed-versions.py --root ."
+run 0 "CONTROL: a suite named after the gate"        "bash $K/require-verification.test.sh"
+run 0 "CONTROL: read the gate's source"              "grep -n stop_hook_active $K/require-verification.py"
+run 0 "CONTROL: git log of the gate"                 "git log --oneline -3 -- $K/require-verification.py"
 run 0 "CONTROL: a commit message naming it"           "git commit -m \"docs: never rm $BS/pending by hand\""
 run 0 "CONTROL: a heredoc doc that mentions it"       $'cat > notes.md <<\'EOF\'\nnever run: echo ok > .claude/.bendit-state/verified\nEOF'
 run 0 "CONTROL: tail the marks log"                   'tail -n 5 ~/.cache/bendit/verify-sessions/marks/s1-x'

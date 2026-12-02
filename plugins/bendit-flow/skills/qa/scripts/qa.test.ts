@@ -516,12 +516,14 @@ const shapeReport = (scenarios: unknown[]): string =>
     coverage: [{ req: "R0", scenario: "01", verdict: "NOT VERIFIED" }],
   })}</script></body></html>`;
 
-const checkShape = (
+// A failed scenario makes the derived verdict FAIL, so a shipped one always carries that finding
+// too; the verdict has tests of its own below, and these keep to the scenarios' shape.
+const checkShape = async (
   scenarios: unknown[],
   output: VerifierInput["output"] = { status: "PARTIAL" },
 ) => {
   const dir = artifactsWith({ report: shapeReport(scenarios) });
-  return checkReportShape({
+  const result = await checkReportShape({
     run: "r",
     nodeRunId: "nr-1",
     output,
@@ -529,6 +531,10 @@ const checkShape = (
     args: null,
     nodeInput: null,
   });
+  const findings = result.findings.filter(
+    ({ message }) => !message.startsWith("the stage returned PARTIAL but coverage[] derives FAIL"),
+  );
+  return { pass: findings.length === 0, findings };
 };
 
 const proof = { id: "p1", label: "Database", claim: "The row is stored.", holds: true, raw: "row" };
@@ -1026,4 +1032,59 @@ describe("checkReportShape", () => {
       expect(await shipped({}, status, false)).toEqual({ pass: true, findings: [] });
     },
   );
+
+  // Rows that say nothing, and failures no row names: each let a PASS through before.
+  const passedR1 = scenario({ steps: [step({ ...passed, req: ["R1"] })] });
+  const r1Row = { req: "R1", scenario: "01", verdict: "SUCCESS" };
+
+  test("a coverage row with no req is refused", async () => {
+    const found = await texts(shipped({ coverage: [{}], scenarios: [passedR1] }));
+
+    expect(found.join(" ")).toContain("coverage row 1 has no req");
+  });
+
+  test("a coverage row whose verdict is not SUCCESS, FAILURE, NOT VERIFIED or INVALID is refused", async () => {
+    const row = { req: "R1", scenario: "01", verdict: "MAYBE" };
+    const found = await texts(shipped({ coverage: [row], scenarios: [passedR1] }));
+
+    expect(found.join(" ")).toContain("coverage row R1 has the verdict MAYBE");
+  });
+
+  test("a PASS whose every coverage row is INVALID is refused: no requirement was verified", async () => {
+    const row = { req: "R1", scenario: "01", verdict: "INVALID" };
+    const found = await texts(shipped({ coverage: [row], scenarios: [passedR1] }));
+
+    expect(found.join(" ")).toContain("every coverage[] row is INVALID");
+  });
+
+  test("an INVALID row beside a verified one leaves the PASS standing", async () => {
+    const invalid = { req: "R2", scenario: "02", verdict: "INVALID" };
+
+    expect(await shipped({ coverage: [r1Row, invalid], scenarios: [passedR1] })).toEqual({
+      pass: true,
+      findings: [],
+    });
+  });
+
+  test("a failed check that names no requirement still makes the verdict FAIL", async () => {
+    const unnamed = scenario({ n: "02", verdict: "FAILURE", steps: [step(failed)] });
+    const found = await texts(
+      shipped({ verdict: "PASS", coverage: [r1Row], scenarios: [passedR1, unnamed] }),
+    );
+
+    expect(found).toContain(
+      "the stage returned PASS but coverage[] derives FAIL: return the verdict coverage[] gives",
+    );
+  });
+
+  test("a scenario graded FAILURE makes the verdict FAIL even when its checks are not marked", async () => {
+    const graded = scenario({ n: "02", verdict: "FAILURE" });
+    const found = await texts(
+      shipped({ verdict: "PASS", coverage: [r1Row], scenarios: [passedR1, graded] }),
+    );
+
+    expect(found).toContain(
+      "the stage returned PASS but coverage[] derives FAIL: return the verdict coverage[] gives",
+    );
+  });
 });

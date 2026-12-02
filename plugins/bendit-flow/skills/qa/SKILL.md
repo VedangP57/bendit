@@ -623,7 +623,9 @@ them in *The Return*: that list is what a person releases by hand if no later ro
 `done` command with `--output -`, adding
 `--artifact '{"type":"proof-report","name":"proof-report","path":"artifacts/verification/proof-report.html"}'`
 on a round that wrote the report. A PASS or PARTIAL is refused without that artifact, without `coverage[]` rows,
-or when its status is not the verdict `coverage[]` derives.
+with a row that names no `req` or grades it other than `SUCCESS`, `FAILURE`, `NOT VERIFIED` or `INVALID`, with only
+`INVALID` rows, or when its status is not the verdict `coverage[]` derives. Any failed check or `FAILURE` scenario
+makes that verdict `FAIL`, whatever requirement it names.
 
 ```json
 {

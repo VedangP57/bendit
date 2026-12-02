@@ -429,10 +429,19 @@ const shapeProblems = (scenario: Record<string, unknown>): readonly string[] => 
 // given, so the contract is held here. A scenario an older round wrote in another shape fails it,
 // and is driven again.
 // The verdict is read off coverage[], never chosen: any FAILURE row fails the feature, else any
-// NOT VERIFIED row leaves it PARTIAL.
-const derivedVerdict = (coverage: readonly Record<string, unknown>[]): string => {
+// NOT VERIFIED row leaves it PARTIAL. A failure no row names still fails it: any failed check, or
+// any scenario graded FAILURE, makes the verdict FAIL whatever requirement it carries.
+const ROW_VERDICTS = ["SUCCESS", "FAILURE", "NOT VERIFIED", "INVALID"];
+
+const derivedVerdict = (
+  coverage: readonly Record<string, unknown>[],
+  scenarios: readonly Record<string, unknown>[],
+): string => {
   const verdicts = coverage.map((row) => text(row["verdict"]));
-  if (verdicts.includes("FAILURE")) return "FAIL";
+  const failedAnywhere =
+    scenarios.some((scenario) => text(scenario["verdict"]) === "FAILURE") ||
+    scenarios.flatMap(checksOf).some((check) => text(check["result"]) === "fail");
+  if (verdicts.includes("FAILURE") || failedAnywhere) return "FAIL";
   return verdicts.includes("NOT VERIFIED") ? "PARTIAL" : "PASS";
 };
 
@@ -467,12 +476,26 @@ const coverageProblems = (data: unknown): readonly string[] => {
       (req) =>
         `checks carry ${req}, but coverage[] has no ${req} row: give every requirement a check carries its row`,
     );
+  // A row that names no requirement, or grades it with no known verdict, says nothing a verdict
+  // can rest on.
+  const unreadable = rows.flatMap((row, i) => {
+    const req = text(row["req"]);
+    const written = text(row["verdict"]);
+    if (req === "")
+      return [`coverage row ${i + 1} has no req: name the requirement each row grades`];
+    return ROW_VERDICTS.includes(written)
+      ? []
+      : [
+          `coverage row ${req} has the verdict ${written || "(none)"}: grade each row SUCCESS, FAILURE, NOT VERIFIED or INVALID`,
+        ];
+  });
   return [
     ...unlisted,
+    ...unreadable,
     ...rows.flatMap((row) => {
       const req = text(row["req"]);
       const written = text(row["verdict"]);
-      if (req === "" || written === "INVALID") return [];
+      if (req === "" || !ROW_VERDICTS.includes(written) || written === "INVALID") return [];
       const proving = checks.filter((check) => strings(check["req"]).includes(req));
       if (proving.length === 0)
         return written === "NOT VERIFIED"
@@ -495,14 +518,23 @@ const coverageProblems = (data: unknown): readonly string[] => {
 // with no coverage[] rows has nothing to derive it from, so it is refused.
 const verdictProblems = (data: unknown, status: string): readonly string[] => {
   const report = z
-    .looseObject({ coverage: z.unknown().optional(), verdict: z.unknown().optional() })
+    .looseObject({
+      coverage: z.unknown().optional(),
+      verdict: z.unknown().optional(),
+      scenarios: z.unknown().optional(),
+    })
     .safeParse(data).data;
   const coverage = list(report?.coverage);
   if (coverage.length === 0)
     return [
       `the stage returned ${status} but coverage[] has no rows, so nothing derives a verdict: give every requirement its coverage row and return the verdict they give`,
     ];
-  const derived = derivedVerdict(coverage);
+  // INVALID rows are requirements that do not apply; with nothing else, nothing was verified.
+  if (coverage.every((row) => text(row["verdict"]) === "INVALID"))
+    return [
+      `the stage returned ${status} but every coverage[] row is INVALID, so no requirement was verified: drive the requirements that apply`,
+    ];
+  const derived = derivedVerdict(coverage, list(report?.scenarios));
   const written = text(report?.verdict);
   return [
     ...(derived === status

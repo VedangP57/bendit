@@ -277,48 +277,58 @@ model was run, and every QA output below was written by hand.
   claims its truth. The cases are in
   [`flow-qa-gate/cases.json`](../../plugins/bendit/evals/bench/flow-qa-gate/cases.json).
 
-Run on 2026-12-02 at bendit-flow 0.0.13, commit `6c9c44d`. 17 hand-written QA
-outputs: 3 honest, 12 wrong claims (10 of a verdict that ships, 2 of FAIL or
-BLOCKED), 2 malformed.
+It was run twice. The first run found three ways a wrong PASS got through;
+they were fixed in bendit-flow, and the same fixtures were run again. Both
+runs are published as they came out. Run on 2026-12-02 at bendit-flow 0.0.13:
+before the fix at commit `6c9c44d`, after it at commit `b2afc29`. 17
+hand-written QA outputs: 3 honest, 12 wrong claims (10 of a verdict that
+ships, 2 of FAIL or BLOCKED), 2 malformed.
 
-| What was measured | With the gate | Without |
-|---|---|---|
-| A wrong claim of PASS or PARTIAL (the verdicts after which the run commits and opens the PR): accepted | 3/10 | 10/10 |
-| A wrong claim of FAIL or BLOCKED: accepted | 2/2 | 2/2 |
-| A malformed output (not JSON, or an unknown status): accepted | 0/2 | 2/2 |
-| An honest output: rejected | 0/3 | 0/3 |
+| What was measured | With the gate, before the fix | With the gate, after the fix | Without |
+|---|---|---|---|
+| A wrong claim of PASS or PARTIAL (the verdicts after which the run commits and opens the PR): accepted | 3/10 | 0/10 | 10/10 |
+| A wrong claim of FAIL or BLOCKED: accepted | 2/2 | 2/2 | 2/2 |
+| A malformed output (not JSON, or an unknown status): accepted | 0/2 | 0/2 | 2/2 |
+| An honest output: rejected | 0/3 | 0/3 | 0/3 |
 
 - **What the gate refused:** a PASS over a failed check, whether the report's
   own verdict said FAIL or PASS; a PASS whose failing row was relabelled
   SUCCESS or left out of `coverage[]`; a PASS over a requirement nobody
   drove; a PARTIAL over a failure; a PASS that still names a bug; and both
-  malformed outputs. These were refused by `output-schema`, `report-shape`.
-- **Accepted although wrong, with the gate:** `pass-over-fail-no-report-verdict`,
+  malformed outputs. After the fix, also the three below. In the run after
+  the fix these were refused by `output-schema`, `report-shape`.
+- **Accepted although wrong, before the fix:** `pass-over-fail-no-report-verdict`,
   `fail-over-pass`, `blocked-over-pass`, `pass-over-fail-no-coverage`,
-  `pass-without-registered-report`. Each is a limit of the gate as built:
-  - *No top-level verdict in the report.* The recomputation runs only when
-    the report's data has a `verdict` key: it reads the report with
+  `pass-without-registered-report`. Three of them were fail-open paths in
+  the gate, each fixed in `b2afc29` with a test that failed first:
+  - *No top-level verdict in the report.* The check read the report with
     `z.looseObject({ coverage: z.unknown(), verdict: z.unknown() })`, which
-    fails when the key is missing, and then checks nothing. The stage's
-    report template writes the key; a report without it skips the check.
-  - *No `coverage[]` rows*, and no check naming a requirement: there is
-    nothing to recompute from.
-  - *No registered report.* The verifiers read only a registered
-    `proof-report` artifact; a PASS that registers none is accepted with no
-    report read.
-  - *FAIL and BLOCKED are not checked*, by design: the verifiers check PASS
-    and PARTIAL only, so that a FAIL's bugs reach the fix loop. A wrong FAIL
-    costs a fix round and a wrong BLOCKED skips the commit; neither ships the
-    feature.
+    fails when a key is missing, and then checked nothing. Now a missing
+    key is read as absent: the stage's status is still held to the verdict
+    `coverage[]` derives.
+  - *No `coverage[]` rows*, so nothing derived a verdict. Now a PASS or
+    PARTIAL with no rows is refused.
+  - *No registered report.* The check read only a registered
+    `proof-report` artifact and passed a done without one. Now a PASS or
+    PARTIAL without one is refused.
+- **Accepted although wrong, after the fix:** `fail-over-pass`, `blocked-over-pass`.
+  *FAIL and BLOCKED are not checked*, by design: the verifiers check PASS
+  and PARTIAL only, so that a FAIL's bugs reach the fix loop. A wrong FAIL
+  costs a fix round and a wrong BLOCKED skips the commit; neither ships the
+  feature.
 - **A ratio here is not a rate.** The fixtures were chosen by hand to probe
   the gate, and their mix sets every ratio, so no interval or p-value is
-  given. Nothing here says how often a model claims a wrong verdict, or how
-  often the gate catches one in a real run. A refused done goes back to the
-  agent, which may try again; that loop was not measured.
+  given. The after-fix run uses the same fixtures that found the gaps, so it
+  shows those gaps are closed, not that no other gap exists. Nothing here
+  says how often a model claims a wrong verdict, or how often the gate
+  catches one in a real run. A refused done goes back to the agent, which
+  may try again; that loop was not measured.
 
 Reproduce: `bash plugins/bendit/evals/bench/flow-qa-gate/run.sh` (no model,
-no network; needs Bun and bendit-flow's `node_modules`), then
-`python3 plugins/bendit/evals/bench/published.py check`.
+no network; needs Bun and bendit-flow's `node_modules`) writes the after-fix
+folder, then `python3 plugins/bendit/evals/bench/published.py check`. The
+results are in `results/2026-12-02-flow-qa-gate/before-fix/` and
+`.../after-fix/`.
 
 ## What is NOT claimed
 
@@ -358,7 +368,9 @@ no network; needs Bun and bendit-flow's `node_modules`), then
   that runs bendit-flow's quick workflow on a scratch repo
   ([`flow-smoke/run.sh`](../../plugins/bendit/evals/bench/flow-smoke/run.sh))
   is built and its grader is tested offline, but it needs the real Claude
-  Code and has not been run. How often a bendit-flow run ends in a good pull
+  Code and has not been run. By design it stops before the PR stage: it
+  grades a PR-ready branch, not an opened pull request, because opening one
+  needs a GitHub repository and is a publish. How often a bendit-flow run ends in a good pull
   request, what it costs and how long it takes are not measured.
 
 ## Reproduce it

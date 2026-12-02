@@ -297,10 +297,12 @@ the claimed verdict. It refuses to run outside bendit-flow's
 `scripts/test-env.sh` and gives bendit-flow a temp home. `grade.py` computes
 each case's truth from its report's per-check results, refuses a hand label
 that disagrees, and writes `runs.jsonl` and `summary.txt`. It measures the
-gate's code on chosen fixtures, not a model.
+gate's code on chosen fixtures, not a model. `before-fix/` is the first run,
+kept as found: it led to the fix in bendit-flow commit `b2afc29`;
+`after-fix/` is the same fixtures after it.
 
 ```bash
-bash plugins/bendit/evals/bench/flow-qa-gate/run.sh    # writes results/2026-12-02-flow-qa-gate/
+bash plugins/bendit/evals/bench/flow-qa-gate/run.sh    # writes results/2026-12-02-flow-qa-gate/after-fix/
 ```
 
 **The smoke** (`flow-smoke/`), an OWNER step: it runs the real Claude Code
@@ -320,8 +322,14 @@ runs `bendit-flow run` on `fixtures/prompt.txt`, waits for the run to end
 every verifier on an accepted done passed (and at least one ran), the last
 review approved, the branch is clean conventional commits ahead of main, and
 its own tests and the hidden tests in `fixtures/hidden` (never in the repo)
-pass on a copy of the branch. Then it removes the run, and stops the server
+pass on a copy of the branch. By design it stops before the PR stage: it
+grades a PR-ready branch, not an opened pull request (that needs a GitHub
+repository and is a publish). Then it removes the run, and stops the server
 if it started it. Exit 0 PASSED, 1 FAILED, 2 could not run or grade.
+
+`measure.ts` and `check-testdata.ts` are typechecked and linted by
+bendit-flow's `bun run typecheck` and `bun run lint` (`tsconfig.json` and
+`biome.json` in this folder).
 
 Offline checks, no model: `scripts/flow-bench.test.sh` (both graders, against
 recorded-shape run outputs and real scratch repos, pass and fail cases), and,

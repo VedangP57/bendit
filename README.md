@@ -119,11 +119,12 @@ browser and can start runs on a schedule.
   check, measured on fixtures
   ([benchmark](docs/benchmarks/README.md#bendit-flow-the-qa-verdict-gate-on-fixtures)):
   hand-written QA outputs, run through bendit-flow's real done path with and
-  without the check. It accepted every honest output and refused every wrong
-  PASS or PARTIAL claim, except where the report had no top-level verdict, no
-  `coverage[]` rows, or was not registered; it does not check a FAIL or
-  BLOCKED claim. That tests the check's code, not how often a model claims a
-  wrong verdict.
+  without the check. It accepted every honest output and refused 10/10 wrong
+  PASS or PARTIAL claims on fixtures (before a fix that this measurement led
+  to, three of them got through); it does not check a FAIL or BLOCKED claim.
+  That tests the check's code, not how often a model claims a wrong verdict.
+  The smoke run of bendit-flow is built but not yet run, and by design stops
+  at a PR-ready branch rather than opening a pull request.
 
 Install it with **one** of these. Run `bendit` first or with it: bendit-flow
 needs bendit installed.

@@ -201,16 +201,26 @@ In plain words, what a review of bendit-flow found and this release closes:
 - **One bendit-flow gate is measured, on hand-written fixtures only: QA's
   verdict check**, with and without the gate, through bendit-flow's real done
   path ([docs/benchmarks](docs/benchmarks/README.md#bendit-flow-the-qa-verdict-gate-on-fixtures)).
-  It accepted every honest QA output and refused every wrong PASS or PARTIAL
-  claim except three kinds: a report with no top-level verdict, a report with
-  no `coverage[]` rows, and no registered report. By design it does not check
+  The first run found three ways a wrong PASS got through: a report with no
+  top-level verdict, a report with no `coverage[]` rows, and a done with no
+  registered proof report. All three are fixed (below), and on the same
+  fixtures the gate now refuses every wrong PASS or PARTIAL claim and accepts
+  every honest output; both runs are published. By design it does not check
   a FAIL or BLOCKED claim. This tests the gate's code, not how often a model
   claims a wrong verdict.
 - **A bendit-flow smoke is built, not yet run.**
   `plugins/bendit/evals/bench/flow-smoke/run.sh` runs the quick workflow, cut
   before its PR node, on a scratch repo and grades the run with a script; it
-  needs the real Claude Code, so it is an owner step. No live bendit-flow run
-  has been graded.
+  needs the real Claude Code, so it is an owner step. By design it stops at a
+  PR-ready branch and opens no pull request. No live bendit-flow run has been
+  graded.
+
+### Fixed
+- **bendit-flow's QA gate no longer lets a shipped verdict go unchecked.** A
+  PASS or PARTIAL is now refused when it registers no proof report, when its
+  report has no `coverage[]` rows, or when its status is not the verdict
+  `coverage[]` derives, also when the report writes no top-level verdict
+  (before, a missing key made the check pass with nothing checked).
 
 ### Known limits
 - **The shell guard is best effort against an agent that is trying to dodge

@@ -22,7 +22,8 @@ ROOT="$(cd "$SD/../../.." && pwd)"
 B="$ROOT/plugins/bendit/evals/bench"
 S="$B/flow-smoke"
 Q="$B/flow-qa-gate"
-RES="$B/results/2026-12-02-flow-qa-gate"
+RESROOT="$B/results/2026-12-02-flow-qa-gate"
+RES="$RESROOT/after-fix"
 PY="${BENCH_PYTHON:-python3}"
 T=$(mktemp -d); T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
@@ -180,12 +181,17 @@ fi
 
 echo "--- 2. the QA-gate grader"
 if [ -f "$Q/grade.py" ] && [ -f "$Q/cases.json" ] && [ -f "$RES/gate-outcomes.jsonl" ]; then
-  "$PY" -I -B "$Q/grade.py" --cases "$Q/cases.json" --outcomes "$RES/gate-outcomes.jsonl" --out "$T/runs.jsonl" > "$T/summary.txt" 2>&1
-  rc=$?
-  if [ "$rc" = 0 ] && cmp -s "$T/runs.jsonl" "$RES/runs.jsonl"; then ok "the committed outcomes regrade to the committed runs.jsonl"
-  else bad "the committed outcomes regrade to the committed runs.jsonl" "exit $rc; $(diff "$T/runs.jsonl" "$RES/runs.jsonl" | head -3 | tr '\n' '|')"; fi
-  if cmp -s "$T/summary.txt" "$RES/summary.txt"; then ok "  ... and to the committed summary.txt"
-  else bad "  ... and to the committed summary.txt" "$(diff "$T/summary.txt" "$RES/summary.txt" | head -3 | tr '\n' '|')"; fi
+  # both runs, the first kept as found and the one after the fix
+  for run in before-fix after-fix; do
+    D="$RESROOT/$run"
+    "$PY" -I -B "$Q/grade.py" --cases "$Q/cases.json" --outcomes "$D/gate-outcomes.jsonl" --out "$T/runs-$run.jsonl" > "$T/summary-$run.txt" 2>&1
+    rc=$?
+    if [ "$rc" = 0 ] && cmp -s "$T/runs-$run.jsonl" "$D/runs.jsonl"; then ok "$run: the committed outcomes regrade to the committed runs.jsonl"
+    else bad "$run: the committed outcomes regrade to the committed runs.jsonl" "exit $rc; $(diff "$T/runs-$run.jsonl" "$D/runs.jsonl" | head -3 | tr '\n' '|')"; fi
+    if cmp -s "$T/summary-$run.txt" "$D/summary.txt"; then ok "  ... and to the committed summary.txt"
+    else bad "  ... and to the committed summary.txt" "$(diff "$T/summary-$run.txt" "$D/summary.txt" | head -3 | tr '\n' '|')"; fi
+  done
+  cp "$T/summary-after-fix.txt" "$T/summary.txt"
 
   "$PY" - "$Q/cases.json" "$T/cases-badlabel.json" <<'PY'
 import json, sys

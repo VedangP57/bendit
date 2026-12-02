@@ -7,13 +7,14 @@
 #
 #   bash plugins/bendit/evals/bench/flow-qa-gate/run.sh [OUT_DIR]
 #
-# OUT_DIR defaults to results/2026-12-02-flow-qa-gate. It gets gate-outcomes.jsonl
+# OUT_DIR defaults to results/2026-12-02-flow-qa-gate/after-fix (before-fix/ is the first run,
+# kept as found). It gets gate-outcomes.jsonl
 # (what each arm did), runs.jsonl (one graded row per case and arm) and summary.txt.
 # Needs bun and bendit-flow's node_modules (cd plugins/bendit-flow && bun install).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 FLOW="$(cd "$HERE/../../../../bendit-flow" && pwd)"
-OUT="${1:-$HERE/../results/2026-12-02-flow-qa-gate}"
+OUT="${1:-$HERE/../results/2026-12-02-flow-qa-gate/after-fix}"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 ( cd "$FLOW" && scripts/test-env.sh bun "$HERE/measure.ts" ) > "$OUT/gate-outcomes.jsonl"

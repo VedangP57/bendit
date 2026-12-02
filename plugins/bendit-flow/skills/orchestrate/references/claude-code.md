@@ -36,8 +36,10 @@ Read this when you are Claude Code. It names the tools that SKILL.md describes b
 - **Resume:** a resumed or replaced session receives `/orchestrate --resume NAME` as its
   first message.
 - **Stop hooks:** bendit's verification gate and bendit-flow's Stop hook both run when your turn
-  ends, and both read Claude Code's `stop_hook_active` flag. Once either has sent you back this
-  turn, the other does not refuse that turn again: bendit lets unverified code through (and tells
-  the user), and a failing bendit-flow check lets the turn end. So when a Stop hook sends you back,
-  finish what it names and verify your change yourself before you end the turn: the next stop
-  will not catch what you skipped.
+  ends, and both read Claude Code's `stop_hook_active` flag. After bendit-flow sends you back,
+  bendit's gate still refuses your next stop when code changed since its own last refusal this
+  turn, up to 3 refusals a turn; with nothing new, or after the third, it lets the turn end with
+  the code unverified (and tells the user). A failing bendit-flow check after bendit's refusal lets
+  the turn end. So when a Stop hook sends you back, finish what it names and verify your change
+  before you end the turn: past bendit's third refusal, the next stop will not catch what you
+  skipped.

@@ -120,8 +120,38 @@ const findBendit = (listJson: string, root: string) => {
   );
 };
 
-const offLine = (stdout: string): string =>
-  stdout.split("\n").find((line) => line.includes("OFF")) ?? firstLine(stdout);
+// bendit's self-check as JSON (selfcheck.py --json): a verdict, and one row per hook with its
+// tier (a required guard, or optional advice) and result. READY: every hook answered; DEGRADED:
+// only optional advice hooks did not; BLOCKED: a guard is off or could not be checked.
+const SelfcheckSchema = z.looseObject({
+  verdict: z.enum(["READY", "DEGRADED", "BLOCKED"]),
+  why: z.string(),
+  hooks: z.array(
+    z.looseObject({
+      hook: z.string(),
+      tier: z.string(),
+      result: z.string(),
+      error: z.string(),
+      fix: z.string(),
+    }),
+  ),
+});
+type Selfcheck = z.infer<typeof SelfcheckSchema>;
+
+const readSelfcheck = (stdout: string): Selfcheck | undefined => {
+  try {
+    const parsed = SelfcheckSchema.safeParse(JSON.parse(stdout));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const failingRows = (check: Selfcheck, tier: string): string =>
+  check.hooks
+    .filter((row) => row.tier === tier && row.result !== "ok")
+    .map((row) => `${row.hook} (${row.result}): ${row.error}; fix: ${row.fix}`)
+    .join("; ");
 
 const SettingsSchema = z.looseObject({
   disableAllHooks: z.boolean().optional(),
@@ -203,13 +233,33 @@ export const benditCheck = (
     const problem = launchProblem(await launchLayers(root, env, launch));
     if (problem !== undefined) return fail(problem);
     const selfcheck = `${found.installPath}/scripts/selfcheck.py`;
-    const checked = await exec("python3", [selfcheck], root);
-    if (checked.code !== 0)
-      return fail(`bendit ${found.version}: a hook is off: ${offLine(checked.stdout)}`);
+    const checked = await exec("python3", [selfcheck, "--json"], root);
+    const result = readSelfcheck(checked.stdout);
+    // No verdict to read is never a pass: an older bendit, a crash, a broken install.
+    if (result === undefined) {
+      return fail(
+        `bendit ${found.version}: its self-check gave no verdict (exit ${checked.code}): ` +
+          firstLine(checked.stdout || checked.stderr),
+      );
+    }
+    if (result.verdict === "BLOCKED" || (result.verdict === "READY" && checked.code !== 0)) {
+      return fail(
+        `bendit ${found.version}: BLOCKED, ${result.why}: ` +
+          (failingRows(result, "required") || firstLine(checked.stdout)),
+      );
+    }
+    if (result.verdict === "DEGRADED") {
+      return warn(
+        `bendit ${found.version}: DEGRADED, every guard answered but an optional advice hook ` +
+          `did not: ${failingRows(result, "optional")}`,
+      );
+    }
     return ok(
       `bendit ${found.version}: on for this repository and in launched sessions, every hook ` +
-        "answered its self-check. Its Stop gate and bendit-flow's share stop_hook_active: after " +
-        "either sends the agent back, the other lets that turn end instead of refusing",
+        "answered its self-check (READY). Its Stop gate and bendit-flow's share stop_hook_active: " +
+        "after bendit-flow sends the agent back, bendit's gate still refuses the next stop when " +
+        "code changed since its own last refusal, up to 3 refusals a turn; after that, or with " +
+        "nothing new, it lets the turn end and tells the person",
     );
   },
 });

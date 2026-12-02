@@ -457,7 +457,25 @@ describe("benditCheck", () => {
   const NO_USER = { CLAUDE_CONFIG_DIR: mkdtempSync(join(tmpdir(), "bendit-user-")) };
   const LAUNCH = { enabledPlugins: { "bendit@bendit": true } };
   const INSTALL = "/cache/bendit/bendit/0.6.0";
-  const SELFCHECK = `${INSTALL}/scripts/selfcheck.py`;
+  const SELFCHECK = `${INSTALL}/scripts/selfcheck.py --json`;
+  // A fake of bendit's `selfcheck.py --json`: the verdict and its rows.
+  const hookRow = (hook: string, tier: string, result: string, error = "", fix = "") => ({
+    hook,
+    event: "PreToolUse Bash",
+    tier,
+    result,
+    error,
+    fix,
+  });
+  const selfcheckJson = (verdict: string, why: string, rows: unknown[]) =>
+    JSON.stringify({ verdict, why, kit: INSTALL, total: rows.length, hooks: rows });
+  const READY = {
+    code: 0,
+    stdout: selfcheckJson("READY", "every hook answered its probe", [
+      hookRow("block-dangerous-bash.py", "required", "ok"),
+      hookRow("warn-suppressed-stderr.py", "optional", "ok"),
+    ]),
+  };
   const bendit = (extra: Record<string, unknown> = {}) => ({
     id: "bendit@bendit",
     version: "0.6.0",
@@ -491,9 +509,28 @@ describe("benditCheck", () => {
         [LIST]: { stdout: JSON.stringify([bendit()]) },
         [SELFCHECK]: {
           code: 1,
-          stdout: "block-dangerous-bash.py | PreToolUse Bash | OFF: python3 missing\n",
+          stdout: selfcheckJson("BLOCKED", "1 guard is OFF or unchecked", [
+            hookRow(
+              "block-dangerous-bash.py",
+              "required",
+              "OFF",
+              "python3 missing",
+              "install python3",
+            ),
+          ]),
         },
       },
+    ],
+    [
+      "the self-check prints no verdict (an older bendit, or a crash)",
+      {
+        [LIST]: { stdout: JSON.stringify([bendit()]) },
+        [SELFCHECK]: { code: 0, stdout: "selfcheck: all 12 hooks answered their probe\n" },
+      },
+    ],
+    [
+      "the self-check says READY but exits non-zero",
+      { [LIST]: { stdout: JSON.stringify([bendit()]) }, [SELFCHECK]: { ...READY, code: 1 } },
     ],
   ])("FAIL, so the doctor is BLOCKED, when %s", async (_label, replies) => {
     const { row, report } = await rowFor(replies);
@@ -508,21 +545,55 @@ describe("benditCheck", () => {
       [LIST]: { stdout: JSON.stringify([bendit()]) },
       [SELFCHECK]: {
         code: 1,
-        stdout: "hook | event | result\nblock-ls-parsing.py | PreToolUse Bash | OFF: cannot open\n",
+        stdout: selfcheckJson("BLOCKED", "1 guard is OFF or unchecked", [
+          hookRow("block-ls-parsing.py", "required", "OFF", "cannot open", "reinstall"),
+          hookRow("warn-suppressed-stderr.py", "optional", "ok"),
+        ]),
       },
     });
 
-    expect(row.detail).toContain("block-ls-parsing.py");
+    expect(row.detail).toContain("block-ls-parsing.py (OFF): cannot open; fix: reinstall");
+    expect(row.detail).not.toContain("warn-suppressed-stderr.py");
+  });
+
+  test("WARN, so the doctor is DEGRADED, when only an optional advice hook of bendit is off", async () => {
+    const { row, report } = await rowFor({
+      [LIST]: { stdout: JSON.stringify([bendit()]) },
+      [SELFCHECK]: {
+        code: 3,
+        stdout: selfcheckJson(
+          "DEGRADED",
+          "every guard answered; 1 optional hook did not (WARN above)",
+          [
+            hookRow("block-dangerous-bash.py", "required", "ok"),
+            hookRow(
+              "warn-suppressed-stderr.py",
+              "optional",
+              "WARN",
+              "exit 1, no output",
+              "reinstall",
+            ),
+          ],
+        ),
+      },
+    });
+
+    expect(row).toMatchObject({ name: "bendit", status: "warn" });
+    expect(row.detail).toContain("warn-suppressed-stderr.py (WARN)");
+    expect(row.detail).not.toContain("a hook is off");
+    expect(verdict(report)).toBe("DEGRADED bendit");
   });
 
   test("OK when bendit is on for this project and every one of its hooks answers its self-check", async () => {
     for (const entry of [bendit(), bendit({ scope: "user", projectPath: undefined })]) {
       const { row, calls, report } = await rowFor({
         [LIST]: { stdout: JSON.stringify([entry]) },
-        [SELFCHECK]: { code: 0, stdout: "selfcheck: all 12 hooks answered their probe\n" },
+        [SELFCHECK]: READY,
       });
 
       expect(row.status).toBe("ok");
+      expect(row.detail).toContain("READY");
+      expect(row.detail).toContain("up to 3 refusals a turn");
       expect(row.detail).toContain("bendit 0.6.0");
       expect(calls).toEqual([LIST, SELFCHECK]);
       expect(verdict(report)).toBe("READY");
@@ -539,7 +610,7 @@ describe("benditCheck", () => {
     writeFileSync(join(dir, file), JSON.stringify(settings));
     const { exec } = recordingExec({
       [LIST]: { stdout: JSON.stringify([bendit({ projectPath: root })]) },
-      [SELFCHECK]: { code: 0, stdout: "selfcheck: all 12 hooks answered their probe\n" },
+      [SELFCHECK]: READY,
     });
     return { root, user, exec };
   };

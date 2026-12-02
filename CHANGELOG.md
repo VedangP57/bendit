@@ -98,6 +98,19 @@ own data.
   check watches as append-only. Turns with only tests, only code, or no tests
   are judged as before. Not measured; `PostToolUseFailure` for a failed shell
   command is taken from Claude Code's docs, not yet seen live.
+- **`/bendit:test-health`.** It runs the approved `.claude/verify-harness`
+  several times (3 by default, at most 10) and reports, as computed by code:
+  flaky tests (failed in one run, passed in another), tests that fail in
+  every run, and slow tests. Before it runs anything, it checks the same
+  approval the Stop gate checks: an unapproved or changed harness is refused
+  and nothing runs. All the runs together stop at a time budget (540 s by
+  default). Per-test results come from an optional `tests` list on the
+  harness's JSON line, else its findings, else its FAIL lines. Anything it
+  cannot measure is reported as "not measured, because …", never as 0. Runs
+  are shuffled only when the harness passes the `BENDIT_SHUFFLE_SEED` it is
+  given to its runner, and the report says whether the harness's command names
+  it. It writes nothing, and it is not a verification. Not measured: whether
+  it finds flakes people then fix.
 - **Doctor tiers.** `/bendit:doctor`'s self-check ends with one verdict line:
   READY, DEGRADED (only an optional advice hook is not running) or BLOCKED (a
   guard is off or could not be checked). Advice hooks are marked `optional`

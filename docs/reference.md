@@ -281,7 +281,7 @@ same command. Which install Claude Code loads in that case is unverified.
 | Advice | a controlled vocabulary for agent prose (`scripts/controlled-vocabulary.py`, `/bendit:vocabulary`): flags inflated wording, requirements phrased as advice, and completion claims that name no observation; its `slop` category flags phrasing that reads as machine-written (puffery, promotional words, vague attribution, chatbot phrases, em dashes), adapted from the unslop list in poteto's noodle; no hook is wired; not yet measured | `/bendit:vocabulary` or `--check FILE` in your own CI; it reports and never blocks. `slop` findings never fail `--check` and `--fix` never edits them |
 | Advice | the refusal log, `.claude/.bendit-state/fires.jsonl`, and `/bendit:guard-report` (see [What fires](#what-fires-the-refusal-log)) | each guard appends a line after it refuses; the report only reads |
 | Advice | `/bendit:suggest-guards`: repeated corrections in this project's past sessions (and, with `--git`, its fix and revert commits), each with a proposed layer (see [Grow your own guard](#grow-your-own-guard)); a proposal whose quoted evidence is not in the source it names is refused; not yet measured | reads the transcripts; appends each proposal and your answer to `proposals.jsonl`, and changes nothing else unless you pick rows to build |
-| Advice | commands: `/bendit:ship`, `/bendit:review-diff` (each finding sorted into Act on, Consider, Noted or Dismissed, then a lead judgment that accepts or rejects each with a reason and names every check that ran), `/bendit:verify`, `/bendit:doctor`, `/bendit:vocabulary`, `/bendit:guard-report`, `/bendit:suggest-guards` | checklists the agent runs when asked |
+| Advice | commands: `/bendit:ship`, `/bendit:review-diff` (each finding sorted into Act on, Consider, Noted or Dismissed, then a lead judgment that accepts or rejects each with a reason and names every check that ran), `/bendit:verify`, `/bendit:doctor`, `/bendit:vocabulary`, `/bendit:guard-report`, `/bendit:suggest-guards`, `/bendit:test-health` (runs the approved harness N times and reports flaky, failing and slow tests; see [The Stop gate in detail](#the-stop-gate-in-detail)) | checklists the agent runs when asked; test-health writes nothing |
 
 Every hook runs as `python3 <plugin>/scripts/<name>.py` with a 10-second timeout
 (the Stop gate: 360 seconds). A blocking hook exits 2 with its reason on
@@ -624,6 +624,61 @@ are shown (the rest are counted). A line that does not parse, has another
 shape or lists no findings is ignored, and the tail is shown as before.
 Whether agents fix failures faster from findings than from the tail is not
 measured.
+
+**Test health (`/bendit:test-health`, `scripts/test-health.py`).** It runs
+the approved harness several times (`--runs`, default 3, at most 10) and
+reports what the code computed from those runs:
+
+- the harness as a whole: passed every run, FLAKY, or FAILING;
+- *flaky* tests: failed in one run and passed in another;
+- *failing* tests: failed in every completed run;
+- *partial* tests: failed in some runs and were not named in the rest;
+- *slow* tests: median `seconds` at or above `--slow`, default 1.0.
+
+It runs only `.claude/verify-harness`, and only while your approval of those
+exact bytes holds. This is the gate's own check, with the same command and the
+same runner. With no harness, an unapproved harness or a changed one, it
+refuses with exit 2 and runs nothing. It reads the file again before each run
+and stops if the file or its approval changed.
+
+The time is bounded. Each run gets the gate's per-run limit
+(`BENDIT_HARNESS_TIMEOUT`). All runs together get `--budget`: 540 s by
+default, at most 3600. A run the budget cuts short is reported as cut and is
+not counted.
+
+Per-test results come from three sources, in this order:
+
+1. a `tests` list on the structured-findings line, `{"pass": …, "tests":
+   [{"test": "name", "pass": true, "seconds": 0.4}]}`;
+2. otherwise, the findings;
+3. otherwise, the gate's own FAIL lines.
+
+A run that exited 0 passed every test, because the exit code is the verdict.
+A failing run that names no test leaves every test *unknown* for that run.
+Anything it cannot measure is printed as "not measured, because …", and in
+`--json` it is `null` with a `why`. It is never 0. The usual reasons are: one
+run only, a harness that names no failure, and no per-test times.
+
+**Order.** A harness is one shell command, so bendit cannot reorder its tests.
+Each run gets its own `BENDIT_SHUFFLE_SEED`, and the seeds are printed.
+Shuffling happens only when the harness passes the seed to its runner, for
+example `go test -shuffle=${BENDIT_SHUFFLE_SEED:-off}`,
+`jest --randomize --seed=…` or `vitest --sequence.shuffle --sequence.seed=…`.
+The report says whether the harness command names the variable. If it does
+not, the runs are "not known to be shuffled".
+
+It writes nothing: no `verified` stamp, no pending change, no mark, no
+fires.jsonl line. It is not a Stop-gate verdict, and the gate still runs the
+harness at the next stop.
+
+Exit codes:
+
+- 0: every completed run passed, nothing was flaky or failing, and nothing
+  timed out;
+- 1: a report with a problem in it;
+- 2: refused.
+
+Whether this finds flaky tests that people then fix is not measured.
 
 **RED evidence.** A test written together with the code it tests, and never
 seen failing, may pass whether or not that code works. So when a repo's
@@ -1201,6 +1256,7 @@ plugins/bendit/
                                     create-verification-skill
   commands/                         /bendit:adopt /bendit:new-guard /bendit:ship /bendit:review-diff /bendit:verify
                                     /bendit:doctor /bendit:vocabulary /bendit:guard-report /bendit:suggest-guards
+                                    /bendit:test-health
   lib/drive/                        the real-browser driver (drive.mjs) and its selftest
   templates/                        guard, AGENTS.md skeleton, verify-harness, eval case
   evals/                            measuring whether a rule changes behaviour

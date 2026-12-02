@@ -1316,6 +1316,14 @@ def _findings(out: str):
     return None
 
 
+def harness_command(data: bytes) -> str:
+    """The command a .claude/verify-harness file holds: its non-blank lines that
+    are not `#` comments, joined. Shared with test-health.py, so the command
+    /bendit:test-health runs is exactly the one this gate runs."""
+    return '\n'.join(l for l in data.decode('utf-8', 'replace').splitlines()
+                     if l.strip() and not l.lstrip().startswith('#')).strip()
+
+
 def _run_harness(cmd: str, root: Path, budget: float):
     """(returncode or None on timeout, output). Kills the WHOLE process group.
 
@@ -1668,8 +1676,7 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
         # `#` lines are comments, so the file can explain itself -- what it
         # runs, what it costs, and what to do if that cost grates. A
         # declaration nobody understands is one somebody deletes.
-        cmd = '\n'.join(l for l in data.decode('utf-8', 'replace').splitlines()
-                        if l.strip() and not l.lstrip().startswith('#')).strip()
+        cmd = harness_command(data)
         if not cmd:
             return 2, (f'[bendit] {declared} is empty, so nothing can verify {root.name}.\n'
                        f'Put a command in it, or delete it to go back to asking for a '

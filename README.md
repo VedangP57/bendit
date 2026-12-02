@@ -519,6 +519,7 @@ later, when you want them.
 | `/bendit:review-diff` | review everything this branch changes against common failure modes; each finding is sorted into act on, consider, noted or dismissed |
 | `/bendit:guard-report` | which guard rules refused something in the last 30 days, and which never fired |
 | `/bendit:suggest-guards` | find corrections you repeat in this project's past sessions, and propose the cheapest fix for each |
+| `/bendit:test-health` | run your approved test check a few times and report flaky, failing and slow tests (anything it cannot measure is said, never shown as 0; not a verification) |
 | `/bendit:new-guard <name>` | scaffold a new guard and its tests from a mistake you keep correcting |
 | `/bendit:vocabulary` | report or fix words used with more than one meaning, and flag machine-sounding phrases |
 

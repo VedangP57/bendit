@@ -97,6 +97,24 @@ hasnt "$SG" 'Bash(rm'
 hasnt "$SG" '.claude/settings.json'
 pin "$KIT/skills/adopt-bendit/references/grow.md" '/bendit:suggest-guards'
 
+echo; echo "TEST-HEALTH: APPROVED HARNESS ONLY, UNKNOWN IS NOT ZERO, NOT A VERDICT"
+TH="$CMD/test-health.md"
+pin "$TH" 'scripts/test-health.py" --runs 3'
+pin "$TH" 'Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/test-health.py *)'
+pin "$TH" 'Give the Bash call a timeout of 600000 ms'
+pin "$TH" '**Exit 2 means it refused and nothing ran.**'
+pin "$TH" 'Never run `--trust` yourself'
+pin "$TH" 'never run the harness some other way and call the result test health'
+pin "$TH" '**Anything reported as "not measured, because …" is unknown, not zero.**'
+pin "$TH" 'Never turn it into "no flaky tests" or'
+pin "$TH" 'Never say the runs were shuffled when the report says "not known to be'
+pin "$TH" 'This is not verification.'
+pin "$TH" 'Never tell the person the work'
+hasnt "$TH" 'Bash(rm'
+hasnt "$TH" 'Bash(sh'
+pin "$KIT/../../README.md" '| `/bendit:test-health` |'
+pin "$KIT/../../docs/reference.md" '`/bendit:test-health`'
+
 echo; echo "NEW-GUARD: PROVE IT ON A REAL PAST COMMAND, NEVER AN INVENTED ONE"
 NG="$CMD/new-guard.md"
 GW="$KIT/skills/adopt-bendit/references/grow.md"

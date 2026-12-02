@@ -266,7 +266,7 @@ same command. Which install Claude Code loads in that case is unverified.
 | **Enforced** | parsing the output of `ls` (a pipe into `wc`, `$(ls)`, a `for` list), only in a project whose `.claude/bendit.json` turns `ls-guard` on because `ls` there is a formatting alias or function; not yet measured | `PreToolUse` hook, exit 2 |
 | **Enforced** | edits in the primary checkout (not a `git worktree`) while it is on the integration branch (the `integrationBranch` field of the `primary-checkout-guard` entry in `.claude/bendit.json`, else `origin/HEAD`), only where `.claude/bendit.json` turns `primary-checkout-guard` on; the refusal gives the exact `git worktree add` command; not yet measured | `PreToolUse` hook on Edit, Write, MultiEdit and NotebookEdit, exit 2 |
 | **Enforced** | edits to files named `*.gen.*` ("edit the generator, not its output"); allocations in `*.hot.*` files (code that runs every frame or tick) | `PreToolUse` hook, exit 2 (opt in by file name; nothing fires until you rename a file) |
-| **Enforced** | edits to bendit's own state (`.claude/.bendit-state/*` except the skip note `skipped-<session>`, the session index with its `--pre` stamps, marks log, refusal record and failing-test-run record, `trusted-harnesses.json`), and bendit's installed plugin files (its hook scripts, `hooks.json`, every copy under `~/.claude/plugins`, the plugin registry; not a plugin root inside your project), by Edit, Write, MultiEdit or NotebookEdit (`path-contracts`, rule `bendit-state-write`) or by a shell command that names them (the Bash guard, same rule id); an Edit or Write of Claude Code's settings files (`.claude/settings.json`, `.claude/settings.local.json`, `~/.claude/settings*.json`) whose result would set `disableAllHooks`, change `hooks`, disable or remove bendit in `enabledPlugins`, or set or change an `env` key that reaches bendit's hooks (`PATH`, `PYTHON*`, `BENDIT_*`, `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PROJECT_DIR`, `CLAUDE_CONFIG_DIR`; removing one is allowed) (or that is not a JSON object), and any shell write to them; reading them is allowed. Every hook runs `python3 -I -S` | `PreToolUse` hook, exit 2; the shell half reads command text, so it is best effort (see [the Bash guard](#the-bash-guard)) |
+| **Enforced** | edits to bendit's own state (`.claude/.bendit-state/*` except the skip note `skipped-<session>`, the session index with its `--pre` stamps, marks log, refusal record and failing-test-run record, `trusted-harnesses.json`), and bendit's installed plugin files (its hook scripts, `hooks.json`, every copy under `~/.claude/plugins`, the plugin registry; not a plugin root inside your project), by Edit, Write, MultiEdit or NotebookEdit (`path-contracts`, rule `bendit-state-write`) or by a shell command that names them (the Bash guard, same rule id); an Edit or Write of Claude Code's settings files (`.claude/settings.json`, `.claude/settings.local.json`, `~/.claude/settings*.json`) whose result would set `disableAllHooks`, change `hooks`, disable or remove bendit in `enabledPlugins`, or set or change an `env` key that reaches bendit's hooks (`PATH`, `HOME`, `TMPDIR`, `SHELL`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, and any `PYTHON*`, `PERL*`, `LD_*`, `DYLD_*`, `GIT_*`, `XDG_*`, `CLAUDE_*` or `BENDIT_*` key; removing one is allowed) (or that is not a JSON object), and any shell write to them; reading them is allowed. Every hook runs `python3 -I -S` | `PreToolUse` hook, exit 2; the shell half reads command text, so it is best effort (see [the Bash guard](#the-bash-guard)) |
 | **Enforced** | ending a turn that edited code without running the project's verification command | `Stop` hook runs `.claude/verify-harness`; an escape exists and is always shown to you |
 | **Enforced** | a web app's behaviour in a real browser: a `scenarios/<name>.json` in the generated verify skill is run in Google Chrome by `lib/drive/drive.mjs` (Playwright 1.65.1, which `scripts/drive-setup.sh` installs into bendit's cache, never into the project; no browser is downloaded); only as far as your harness runs the verify skill's `verify`; not yet measured | the Stop gate runs the harness, `verify` runs every scenario, and a failing scenario fails the harness |
 | Check | that every guard can still run and refuse (python3 missing, a folder macOS made unreadable, a broken install) | `SessionStart` hook: silent when healthy; otherwise tells you and the agent which guards are off and how to fix it. Run `/bendit:doctor` any time: one verdict line, `READY`, `DEGRADED` (only an optional advice hook is not running; its row is `WARN`, never `OFF`) or `BLOCKED` (a guard is off or could not be checked), a `fix:` line under every failing row, and `selfcheck.py --json` for a program |
@@ -332,14 +332,19 @@ the first record). Each guard's wrapper and the Stop wrapper compute the same
 hash in the shell (`sha256sum`, or `shasum -a 256`) before Python runs, and
 refuse on a change or a missing record; the Stop wrapper lets a repeat stop
 through with a message to the person that the turn is NOT verified. Python
-runs as `python3 -I -S -X pycache_prefix=<session index>/pycache`: no
-`PYTHON*` variable, user or site packages, and no `.pyc` from the plugin's
-`__pycache__` read in place of the hashed
-source. The record is in every shell call's tamper snapshot.
-Dev mode (a plugin root inside `$CLAUDE_PROJECT_DIR`) is not checked. Not
-covered: a change made before the session started, and a command that
-rewrites bendit's own state as well (the record, or the compiled-code cache
-under the session index).
+runs as `python3 -I -S -B` (no `PYTHON*` variable, user or site packages),
+and each hook script sets `sys.pycache_prefix` to a folder that cannot exist
+before it imports any of its own modules, so no `.pyc` (from the plugin's
+`__pycache__` or any cache) is read in place of the hashed source; the
+stdlib modules a script imports first come from the interpreter's own
+install. The perl wall clock runs as `env -u PERL5OPT -u PERL5LIB -u PERLLIB
+-u PERL5DB perl`. The record is in every shell call's tamper snapshot.
+Dev mode (a plugin root inside `$CLAUDE_PROJECT_DIR`) is not checked. A
+missing record says to start a new session (a plugin installed or enabled
+mid-session has none); a changed file says to reinstall. Not covered: a
+change made before the session started, a command that rewrites bendit's own
+state as well (the record), and a program that rewrites the interpreter
+bendit runs on (python3, perl, git, their libraries; out of scope).
 
 Plugin options: `integrationBranch` (the branch `/bendit:ship` and
 `/bendit:review-diff` compare against; empty means detect) and `zshGuard` (default on).
@@ -485,7 +490,8 @@ It refuses:
   effort): a command naming a loopback address (`localhost`, `127.x.x.x`,
   `[::1]`, `0.0.0.0`) on the port bendit-flow's server recorded in its home
   (`server.port`; a port given only through a variable or a substitution
-  counts as that port; no recorded port, no refusal), with one of
+  counts as that port; httpie's `:PORT` shorthand is localhost; no recorded
+  port, no refusal), with one of
   bendit-flow's server routes (`/api/runs`, `/api/triggers`, `/api/projects`,
   `/runs/<id>/comments` or `/open`) and a sign that the request changes
   something (`POST`, `PUT`, `PATCH` or `DELETE`, curl's `-X`, `-d`, `-F`,
@@ -510,7 +516,10 @@ It refuses:
   rg, ag, jq, test, diff, cmp, git check-ignore/status/log/show/diff/ls-files,
   and no redirection into the state; a settings file may also be a pure
   source (`git add` or `git commit` with no `-c`, `cp` from it to a target
-  that is not a settings file), while `cp`, `mv` or `install` of a file that
+  that is not a settings file, `python3 -m json.tool` with it as the only
+  file), a `git apply` or `patch` whose patch file, heredoc or here-string
+  targets a settings file is a write (a patch fed through a pipe is not
+  seen), while `cp`, `mv` or `install` of a file that
   can be named `settings.json` or `settings.local.json` into a `.claude`
   folder (`-t .claude`, `.claude/`) is a write. An option that writes a file is judged
   first, on these and on commands that only show text: `--output`,

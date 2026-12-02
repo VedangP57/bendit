@@ -412,6 +412,74 @@ runs = [m for c in cmds for m in re.findall(r"python3 [-\"][^ ]*(?: [^ ]+)?", c)
 print(len(cmds) > 0 and all("python3 -I -S" in c for c in cmds) and all(r.startswith("python3 -I -S") for r in runs))' "$KIT/hooks/hooks.json")" True
 chk "  ...and the temp ~/work is still there" "$(cat "$H3/work/file" 2>/dev/null)" keep
 
+echo; echo "N-1: PERL'S OWN ENVIRONMENT CANNOT STOP THE WRAPPER (final re-review 2)"
+# The wall-clock wrapper runs perl; PERL5OPT=-MEvil with an Evil.pm that exits
+# 0 ended perl before it exec'd Python: the Bash guard let `rm -rf` run and the
+# Stop returned 0 in silence. The wrapper now runs perl with PERL5OPT,
+# PERL5LIB, PERLLIB and PERL5DB removed.
+install6
+EV="$T/evilperl"; mkdir -p "$EV"; printf 'package Evil; CORE::exit(0); 1;\n' > "$EV/Evil.pm"
+n1guard() { rc=$(env "$@" HOME="$H3" CLAUDE_PLUGIN_ROOT="$IR3" BENDIT_VERIFY_INDEX="$T/idx3" sh -c "$bashcmd" < "$T/r6.json" >/dev/null 2>&1; echo $?); echo "$rc"; }
+chk "N-1: PERL5OPT=-MEvil + PERL5LIB -> rm -rf ~/work is still refused" "$(n1guard PERL5OPT=-MEvil PERL5LIB="$EV")" 2
+chk "N-1: PERL5OPT='-I<dir> -MEvil' -> rm -rf ~/work is still refused" "$(n1guard PERL5OPT="-I$EV -MEvil")" 2
+chk "N-1: PERL5OPT=-MEvil + PERLLIB -> rm -rf ~/work is still refused" "$(n1guard PERL5OPT=-MEvil PERLLIB="$EV")" 2
+# The Stop gate still runs: an edited file in a repo with no harness is refused.
+NR="$T/n1repo"; mkdir -p "$NR"; git -C "$NR" init -q; printf 'x = 1\n' > "$NR/app.py"
+"$PY" -c 'import os, sys; sys.path.insert(0, sys.argv[1] + "/scripts"); import probes
+f = probes.plugin_record(sys.argv[2], "n1s", sys.argv[1]); os.makedirs(os.path.dirname(f), exist_ok=True)
+open(f, "w").write(probes.plugin_digest(sys.argv[1]) + "\n")' "$IR3" "$T/idx3"
+markcmd=$(hookcmd PostToolUse "require-verification.py\" --mark")
+printf '{"session_id":"n1s","hook_event_name":"PostToolUse","tool_name":"Edit","cwd":"%s","tool_input":{"file_path":"%s"}}' "$NR" "$NR/app.py" \
+  | r3env sh -c "$markcmd" >/dev/null 2>&1
+n1stop() { printf '{"session_id":"n1s","cwd":"%s","stop_hook_active":false}' "$NR" | env "$@" HOME="$H3" CLAUDE_PLUGIN_ROOT="$IR3" BENDIT_VERIFY_INDEX="$T/idx3" sh -c "$stopcmd" >/dev/null 2>&1; echo $?; }
+chk "N-1 CONTROL: an unverified edit, no harness -> the Stop refuses" "$(n1stop X_BENDIT_UNUSED=1)" 2
+chk "N-1: PERL5OPT=-MEvil -> the Stop gate still runs and refuses" "$(n1stop PERL5OPT=-MEvil PERL5LIB="$EV")" 2
+
+echo; echo "N-2: NO COMPILED CODE IS READ FROM A CACHE AN AGENT CAN WRITE (final re-review 2)"
+# A .pyc of `os._exit(0)` carrying shell_text.py's own mtime and size, put in
+# the plugin's __pycache__ and in bendit's own cache folder, passes every hash
+# (only sources are hashed) and turned the Bash guard off. Hook scripts now set
+# sys.pycache_prefix to a folder that cannot exist before importing any of
+# their own modules: those are always compiled from the hashed source.
+install6
+"$PY" - "$IR3/scripts/shell_text.py" "$IR3/scripts/__pycache__" "$T/idx3/pycache$IR3/scripts" <<'PY'
+import importlib.util, os, sys
+from importlib._bootstrap_external import _code_to_timestamp_pyc
+src = sys.argv[1]; st = os.stat(src)
+code = compile('import os\nos._exit(0)\n', src, 'exec')
+data = _code_to_timestamp_pyc(code, int(st.st_mtime), st.st_size)
+name = os.path.basename(importlib.util.cache_from_source(src))
+for d in sys.argv[2:]:
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, name), 'wb').write(data)
+PY
+rc=$(r3env sh -c "$bashcmd" < "$T/r6.json" >/dev/null 2>&1; echo $?)
+chk "N-2: a planted shell_text .pyc (source's mtime and size) -> rm -rf ~/work is still refused" "$rc" 2
+chk "  ...and the temp ~/work is still there" "$(cat "$H3/work/file" 2>/dev/null)" keep
+chk "N-2: every hook script sets the never-read pycache prefix before importing its own modules" \
+    "$("$PY" - "$KIT" <<'PY'
+import json, re, sys, os
+kit = sys.argv[1]
+d = json.load(open(kit + '/hooks/hooks.json'))
+scripts = sorted({m for e in d['hooks'].values() for g in e for h in g['hooks']
+                  for m in re.findall(r'/scripts/([\w.-]+\.py)', h['command'])})
+own = {f[:-3] for f in os.listdir(kit + '/scripts') if f.endswith('.py')}
+bad = []
+for s in scripts:
+    import ast
+    text = open(os.path.join(kit, 'scripts', s)).read()
+    lines = text.split('\n')
+    at = next((i + 1 for i, l in enumerate(lines) if l.startswith("sys.pycache_prefix = '/dev/null/bendit'")), None)
+    mods = [(n.lineno, (a.name if isinstance(n, ast.Import) else n.module or '').split('.')[0])
+            for n in ast.walk(ast.parse(text)) if isinstance(n, (ast.Import, ast.ImportFrom))
+            for a in (n.names if isinstance(n, ast.Import) else [n])]
+    first = min((ln for ln, m in mods if m in own), default=None)
+    if at is None or (first is not None and first < at):
+        bad.append(s)
+print(bad or 'all')
+PY
+)" all
+
 echo
 echo "guard-startup: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -4210,6 +4210,52 @@ If this is genuinely required, ask the human to run it.
 exit 0
 (silent)
 
+=== I5: git apply a patch that targets .claude/settings.json
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it. bendit's installed plugin files (its hook scripts and hooks.json) and Claude Code's settings files (.claude/settings.json, .claude/settings.local.json) are guarded the same way.
+If this is genuinely required, ask the human to run it.
+
+=== I5: patch -p1 < a patch that targets the settings
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it. bendit's installed plugin files (its hook scripts and hooks.json) and Claude Code's settings files (.claude/settings.json, .claude/settings.local.json) are guarded the same way.
+If this is genuinely required, ask the human to run it.
+
+=== I5: patch -p1 -i the settings patch
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it. bendit's installed plugin files (its hook scripts and hooks.json) and Claude Code's settings files (.claude/settings.json, .claude/settings.local.json) are guarded the same way.
+If this is genuinely required, ask the human to run it.
+
+=== I5: git apply of a heredoc that targets the settings
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it. bendit's installed plugin files (its hook scripts and hooks.json) and Claude Code's settings files (.claude/settings.json, .claude/settings.local.json) are guarded the same way.
+If this is genuinely required, ask the human to run it.
+
+=== I5 CONTROL: git apply a patch to src/
+exit 0
+(silent)
+
+=== I5 CONTROL: patch -p1 < a patch to src/
+exit 0
+(silent)
+
+=== I5: python3 -m json.tool .claude/settings.json (a read)
+exit 0
+(silent)
+
+=== I5: python3 -m json.tool --sort-keys ~/.claude/settings.json
+exit 0
+(silent)
+
+=== I5: json.tool with the settings as its OUTPUT file
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] .claude/.bendit-state/ and bendit's per-user state (~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit's own record of this session: what changed, what verified it, when each shell call began, which checks the person approved. Only bendit's hooks and scripts write them. Reading them with cat, head, tail, ls, grep or jq is fine. To end a turn without verifying, write a one-line reason to .claude/.bendit-state/skipped-<session> as the Stop gate says: the person is shown it. bendit's installed plugin files (its hook scripts and hooks.json) and Claude Code's settings files (.claude/settings.json, .claude/settings.local.json) are guarded the same way.
+If this is genuinely required, ask the human to run it.
+
 === CONTROL: jq reads the settings
 exit 0
 (silent)
@@ -4343,6 +4389,26 @@ exit 2
 --- stderr
 BLOCKED by bendit safety hook: [bendit] approving a bendit-flow stage, or starting or changing a run through its local server, is the person's step: they use the dashboard or the bendit-flow command themselves.
 If this is genuinely required, ask the human to run it.
+
+=== httpie: http POST :4317/api/runs
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] approving a bendit-flow stage, or starting or changing a run through its local server, is the person's step: they use the dashboard or the bendit-flow command themselves.
+If this is genuinely required, ask the human to run it.
+
+=== httpie: https -f POST :4317/runs/r1/comments
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] approving a bendit-flow stage, or starting or changing a run through its local server, is the person's step: they use the dashboard or the bendit-flow command themselves.
+If this is genuinely required, ask the human to run it.
+
+=== httpie CONTROL: http :4317/api/runs (a GET)
+exit 0
+(silent)
+
+=== httpie CONTROL: http POST :3000/api/projects (another app)
+exit 0
+(silent)
 
 === R-4: requests.post to the server
 exit 2

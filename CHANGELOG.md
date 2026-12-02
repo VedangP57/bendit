@@ -202,8 +202,10 @@ closes (each with a test that failed first):
   data files and `hooks.json`, and each guard's and the Stop gate's shell
   wrapper hashes them again before trusting them; a change refuses the call,
   or the stop (a repeat stop is let through, telling you it is NOT
-  verified). Hooks never load a `.pyc` from the plugin's own folder: their compiled
-  code is cached in bendit's state folder. Each
+  verified). Hooks never read compiled code (`.pyc`) for bendit's own modules:
+  each is compiled from its hashed source. A program the agent runs can still
+  rewrite the interpreter bendit runs on, or bendit's own state (out of
+  scope). Each
   guard and the Stop gate run behind that wrapper: a guard that crashes, does
   not parse or is killed refuses the call, and a Stop gate that cannot run
   refuses the stop once and tells you on the next.
@@ -217,11 +219,14 @@ closes (each with a test that failed first):
   refused; so is an edit of `.claude/settings.json`,
   `.claude/settings.local.json` or `~/.claude/settings*.json` that would set
   `disableAllHooks`, change `hooks`, disable bendit or set an `env` key
-  that reaches bendit's hooks (`PATH`, `PYTHON*`, `BENDIT_*`, `HOME`,
-  `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `CLAUDE_PLUGIN_ROOT`,
-  `CLAUDE_PROJECT_DIR`, `CLAUDE_CONFIG_DIR`), and any shell write to those
-  files. Every hook runs `python3 -I -S` (no `PYTHONPATH`, user or site
-  packages), and `BENDIT_HARNESS_TIMEOUT` above 300 counts as 300.
+  that reaches bendit's hooks (`PATH`, `HOME`, `TMPDIR`, `SHELL`, `BASH_ENV`, `ENV`, `SHELLOPTS`,
+  `BASHOPTS`, and any `PYTHON*`, `PERL*`, `LD_*`, `DYLD_*`, `GIT_*`, `XDG_*`,
+  `CLAUDE_*` or `BENDIT_*` key), and any shell write to those files
+  (a patch that targets them included; `git add`, `cp` from them and
+  `python3 -m json.tool` of them are reads). Every hook runs `python3 -I -S`
+  (no `PYTHONPATH`, user or site packages) under a perl wall clock that
+  ignores perl's own startup variables, and `BENDIT_HARNESS_TIMEOUT` above
+  300 counts as 300.
 - **Arithmetic and default values hide no command.** A command inside
   `$(( ))`, `(( ))` or `${x:-...}` (and `:=`, `:+`, `:?`) is now judged like
   any other, also between single quotes inside a double-quoted `${...}`

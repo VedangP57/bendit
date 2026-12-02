@@ -369,7 +369,10 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
 ## What it does not protect against
 
 - **It is not a sandbox or a security boundary.** It is built for a
-  well-meaning but hasty agent, not a malicious one. Edits to bendit's own
+  well-meaning but hasty agent, not a malicious one. A program the agent runs
+  can rewrite the interpreter bendit runs on (python3, perl, git, their
+  libraries and caches, often writable by you) or bendit's own state, and
+  bendit cannot detect that from inside; that is out of scope. Edits to bendit's own
   state files are refused, and so is any shell command that names them, unless
   it only reads them. An agent set on lying can still forge them: from a
   program that assembles the path from pieces, from a script file it runs,
@@ -478,10 +481,13 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   or `remove` of bendit, removing its marketplace, any shell write to Claude
   Code's settings files, and an edit of them that would set
   `disableAllHooks`, change `hooks`, disable bendit, or set an `env` key
-  that changes what bendit's hooks run with (`PATH`, `PYTHON*`, `BENDIT_*`,
-  `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `CLAUDE_PLUGIN_ROOT`,
-  `CLAUDE_PROJECT_DIR`, `CLAUDE_CONFIG_DIR`) are refused. Every hook runs
-  `python3 -I -S`, which ignores `PYTHON*` variables and site packages. With
+  that changes what bendit's hooks run with
+  (`PATH`, `HOME`, `TMPDIR`, `SHELL`, `BASH_ENV`, `ENV`, `SHELLOPTS`,
+  `BASHOPTS`, and any `PYTHON*`, `PERL*`, `LD_*`, `DYLD_*`, `GIT_*`, `XDG_*`,
+  `CLAUDE_*` or `BENDIT_*` key) are refused. Every hook runs
+  `python3 -I -S`, which ignores `PYTHON*` variables and site packages, under
+  a perl wall clock that ignores `PERL5OPT`, `PERL5LIB`, `PERLLIB` and
+  `PERL5DB`, and never reads compiled code (`.pyc`) for bendit's own modules. With
   `allowManagedHooksOnly` in Claude Code's managed settings, plugin hooks do
   not run at all, and the doctor does not say so.
 - **git is found on your PATH, and LFS files can cost a check run.**

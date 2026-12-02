@@ -31,6 +31,12 @@ import re
 import shlex
 import signal
 import sys
+# Never read compiled code (final re-review 2, N-2): a .pyc in the plugin's
+# __pycache__ or any cache folder is not covered by the hash of bendit's own
+# files, so one planted with the source's mtime and size ran in place of it.
+# Every module imported from here on is compiled from its (hashed) source.
+sys.dont_write_bytecode = True
+sys.pycache_prefix = '/dev/null/bendit'
 import time
 import unicodedata
 
@@ -2613,7 +2619,16 @@ def _to_flow_server(text: str, ports: set) -> bool:
     return False
 
 
+_HTTPIE = re.compile(r'(?:^|[\s;&|(])(?:https?|xhs?)\s')
+_HTTPIE_SHORT = re.compile(r'(?:(?<=\s)|^)([\'"]?):(\d*)(?=[/\s\'"]|$)')
+
+
 def flow_self_approval(command: str, simples):
+    # httpie (and xh): `:4317/api/runs` means localhost:4317 (final re-review
+    # 2, minor). Spelled out, the rest of this rule reads it.
+    if _HTTPIE.search(command):
+        command = _HTTPIE_SHORT.sub(lambda m: m.group(1) + 'localhost:' + m.group(2), command)
+        simples = simple_commands(command)
     flat = _unquoted(_dollar_unescape(command))
     if not _LOOPBACK.search(flat) and 'flow' not in flat:
         return None
@@ -3233,6 +3248,8 @@ def _state_simple(command, s, everything, inside, in_state) -> bool:
             words = [x for x in words if x != ops[0]]
     if name in ('cp', 'gcp', 'mv', 'gmv', 'install') and _copies_settings_into_claude(args):
         return True
+    if _patches_settings(command, s, name, a, args):
+        return True
     named = [x for x in words if hit(x, ancestors=name in _STATE_MOVERS)]
     if not named and not any(_state_text(t) for t in texts if name not in _STATE_READERS):
         return False
@@ -3304,6 +3321,52 @@ def _copies_settings_into_claude(args) -> bool:
     return into and any(could_be(x) for x in sources)
 
 
+# A PATCH INTO A SETTINGS FILE (final re-review 2, minor): `git apply p.patch`
+# and `patch -p1 < p.patch` name only the patch, which names the settings file.
+# The patch files the command names (and heredoc / here-string bodies) are read
+# -- from the payload's cwd, up to 2 MB each -- and a file header that targets
+# .claude/settings{,.local}.json refuses. A patch fed through a pipe, or a file
+# that cannot be read, is not seen (best effort).
+_PATCH_TARGET = re.compile(r'(?m)^(?:\+\+\+|---|diff --git|rename to|copy to|Index:)\s.*'
+                           r'\.claude/settings(?:\.local)?\.json\b')
+
+
+def _patches_settings(command, s, name, a, args) -> bool:
+    files, cmd = [], s.cmd
+    if name == 'patch':
+        k = 0
+        while k < len(args):
+            x = args[k]
+            if x in ('-i', '--input') and k + 1 < len(args):
+                files.append(args[k + 1])
+                k += 2
+                continue
+            if x.startswith('--input='):
+                files.append(x.split('=', 1)[1])
+            elif x.startswith('-i') and len(x) > 2:
+                files.append(x[2:])
+            k += 1
+    elif name == 'git':
+        i, _ = _git(a)
+        if i is None or a[i] != 'apply':
+            return False
+        files = [x for x in a[i + 1:] if not x.startswith('-')]
+    else:
+        return False
+    files += [w.value for w in cmd.redirs if _redir_reads(command, s, w)]
+    texts = list(cmd.herestrings) + [h.body for h in cmd.heredocs]
+    for f in files:
+        p = os.path.expanduser(f)
+        if not os.path.isabs(p) and _CWD[0]:
+            p = os.path.join(_CWD[0], p)
+        try:
+            with open(p, 'rb') as fh:
+                texts.append(fh.read(2_000_000).decode('utf-8', 'replace'))
+        except OSError:
+            continue
+    return any(_PATCH_TARGET.search(t) for t in texts)
+
+
 def _settings_source_only(name, a, args, named) -> bool:
     if not all(_settings_word(x) for x in named):
         return False
@@ -3318,6 +3381,20 @@ def _settings_source_only(name, a, args, named) -> bool:
             else:
                 return False
         return True
+    if re.fullmatch(r'python3?(?:\.\d+)?', name) and args[:2] == ['-m', 'json.tool']:
+        # `python -m json.tool <infile> [<outfile>]`: the settings file only as
+        # the infile is a read.
+        pos, k, rest = [], 0, args[2:]
+        while k < len(rest):
+            x = rest[k]
+            if x == '--indent':
+                k += 2
+                continue
+            if not x.startswith('-'):
+                pos.append(x)
+            k += 1
+        return 1 <= len(pos) <= 2 and pos[0] in named and all(x == pos[0] for x in named) \
+            and (len(pos) == 1 or not _settings_word(pos[1]))
     if name in ('cp', 'gcp'):
         got = _cp_target(args)
         if got is None:

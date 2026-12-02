@@ -44,6 +44,12 @@ import re
 import shlex
 import subprocess
 import sys
+# Never read compiled code (final re-review 2, N-2): a .pyc in the plugin's
+# __pycache__ or any cache folder is not covered by the hash of bendit's own
+# files, so one planted with the source's mtime and size ran in place of it.
+# Every module imported from here on is compiled from its (hashed) source.
+sys.dont_write_bytecode = True
+sys.pycache_prefix = '/dev/null/bendit'
 import time
 
 _STARTED = time.monotonic()

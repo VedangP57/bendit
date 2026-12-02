@@ -243,6 +243,12 @@ chk "R-6: a NotebookEdit of a settings file"        "$(python3 -c 'import json,s
 chk "R-6: env replaced by something bendit cannot read" "$(sw "$SS/repo/.claude/settings.local.json" '{"env": "PYTHONPATH=/x"}' | sx2)" "2"
 chk "R-6 CONTROL: Edit an ordinary env key, the guarded one unchanged" "$(se "$SS/repo/.claude/settings.local.json" '"DEBUG": "1"' '"DEBUG": "2"' | sx2)" "0"
 chk "R-6 CONTROL: Write removes the guarded key"     "$(sw "$SS/repo/.claude/settings.local.json" '{"env": {"DEBUG": "1"}}' | sx2)" "0"
+# N-1 (final re-review 2): perl, the dynamic loader, git and the shell read
+# their own variables too -- PERL5OPT=-MEvil ended the perl wall-clock wrapper
+# before it ran Python.
+for k in PERL5OPT PERL5LIB PERLLIB PERL5DB LD_PRELOAD LD_LIBRARY_PATH DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH GIT_CONFIG_GLOBAL GIT_EXEC_PATH BASH_ENV ENV SHELLOPTS CLAUDE_CODE_SHELL_PREFIX XDG_DATA_HOME; do
+  chk "N-1: Write sets env.$k"   "$(sw "$SS/repo/.claude/settings.local.json" "{\"env\": {\"$k\": \"/tmp/x\"}}" | sx2)" "2"
+done
 chk "R-6 CONTROL: Write env with an app's own key" "$(sw "$SS/repo/.claude/settings.local.json" '{"env": {"MY_APP_URL": "http://x"}}' | sx2)" "0"
 rm -rf "$SS"
 

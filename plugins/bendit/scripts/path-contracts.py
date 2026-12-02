@@ -56,6 +56,12 @@ import json
 import os
 import re
 import sys
+# Never read compiled code (final re-review 2, N-2): a .pyc in the plugin's
+# __pycache__ or any cache folder is not covered by the hash of bendit's own
+# files, so one planted with the source's mtime and size ran in place of it.
+# Every module imported from here on is compiled from its (hashed) source.
+sys.dont_write_bytecode = True
+sys.pycache_prefix = '/dev/null/bendit'
 from pathlib import Path
 
 # The rule id each refusal is logged under (fire_log.py), and the list
@@ -287,12 +293,15 @@ def _settings_after(path: str, ti: dict, cwd):
 # can put another python3 or git first, BENDIT_* points bendit at files the
 # agent wrote (approvals, the session index, a harness budget past the Stop
 # hook's timeout), HOME/XDG_* move bendit's folders, CLAUDE_PLUGIN_ROOT/
-# CLAUDE_PROJECT_DIR/CLAUDE_CONFIG_DIR move what the wrappers check. Hooks run
+# CLAUDE_PROJECT_DIR/CLAUDE_CONFIG_DIR move what the wrappers check (and
+# PERL*, LD_*, DYLD_*, GIT_*, the shell's startup variables: below). Hooks run
 # `python3 -I -S` too, but setting or changing one of these keys is refused;
 # removing one (back to the default) is not.
-_ENV_EXACT = frozenset({'PATH', 'HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
-                        'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_CONFIG_DIR'})
-_ENV_PREFIX = ('PYTHON', 'BENDIT_')
+# Final re-review 2 (N-1): perl, the dynamic loader, git and the shell read
+# their own variables too -- PERL5OPT=-MEvil ended the perl wall-clock wrapper
+# before it ran Python. SHELL and TMPDIR change what the guards assume.
+_ENV_EXACT = frozenset({'PATH', 'HOME', 'BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS', 'SHELL', 'TMPDIR'})
+_ENV_PREFIX = ('PYTHON', 'BENDIT_', 'PERL', 'LD_', 'DYLD_', 'GIT_', 'XDG_', 'CLAUDE_')
 
 
 def _guarded_env(key) -> bool:
@@ -320,8 +329,9 @@ def settings_problem(path: str, ti: dict, cwd):
         return 'replace `env` with something bendit cannot read'
     for k, v in env_now.items():
         if _guarded_env(k) and (k not in env_was or env_was[k] != v):
-            return (f'set `env.{k}`, which changes which python3 or files bendit\'s hooks use '
-                    f'(PATH, PYTHON*, BENDIT_*, HOME, XDG_*, CLAUDE_* folders)')
+            return (f'set `env.{k}`, which changes what bendit\'s hooks run or read (PATH, HOME, '
+                    f'TMPDIR, SHELL, BASH_ENV, ENV, SHELLOPTS, and PYTHON*, PERL*, LD_*, DYLD_*, GIT_*, '
+                    f'XDG_*, CLAUDE_*, BENDIT_*)')
     for name in set(was) | set(now):
         if str(name).casefold().startswith('bendit'):
             if was.get(name) is not False and now.get(name, None) in (False, None) and name in was:

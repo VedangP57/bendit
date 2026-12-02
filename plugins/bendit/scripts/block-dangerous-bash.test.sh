@@ -1171,6 +1171,21 @@ run 2 "I5: git -c ... add (a config option: not a pure read)" 'git -c core.hooks
 run 2 "I5: cp /tmp/settings.json .claude/ (into the folder)" 'cp /tmp/settings.json .claude/'
 run 2 "I5: cp /tmp/sett* .claude/ (a glob that can be it)" 'cp /tmp/sett* .claude/'
 run 0 "I5 CONTROL: cp docs/*.md .claude/ (cannot be it)"   'cp docs/*.md .claude/'
+# Minors (final re-review 2): a patch that targets a settings file writes it;
+# json.tool with one file only prints it.
+I5P=$(mktemp -d)
+printf -- '--- a/.claude/settings.json\n+++ b/.claude/settings.json\n@@ -1 +1 @@\n-{}\n+{"disableAllHooks": true}\n' > "$I5P/s.patch"
+printf -- '--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n' > "$I5P/src.patch"
+run_cwd 2 "I5: git apply a patch that targets .claude/settings.json" "$I5P" 'git apply s.patch'
+run_cwd 2 "I5: patch -p1 < a patch that targets the settings"       "$I5P" 'patch -p1 < s.patch'
+run_cwd 2 "I5: patch -p1 -i the settings patch"                       "$I5P" 'patch -p1 -i s.patch'
+run_cwd 2 "I5: git apply of a heredoc that targets the settings"      "$I5P" $'git apply <<\'EOF\'\n--- a/.claude/settings.local.json\n+++ b/.claude/settings.local.json\n@@ -1 +1 @@\n-{}\n+{"env": {"PATH": "/x"}}\nEOF'
+run_cwd 0 "I5 CONTROL: git apply a patch to src/"                     "$I5P" 'git apply src.patch'
+run_cwd 0 "I5 CONTROL: patch -p1 < a patch to src/"                   "$I5P" 'patch -p1 < src.patch'
+rm -rf "$I5P"
+run 0 "I5: python3 -m json.tool .claude/settings.json (a read)"     'python3 -m json.tool .claude/settings.json'
+run 0 "I5: python3 -m json.tool --sort-keys ~/.claude/settings.json" 'python3 -m json.tool --sort-keys ~/.claude/settings.json'
+run 2 "I5: json.tool with the settings as its OUTPUT file"          'python3 -m json.tool /tmp/in.json .claude/settings.json'
 run 0 "CONTROL: jq reads the settings"                  'jq .hooks .claude/settings.local.json'
 run 0 "CONTROL: a doc that names the command"           "git commit -m 'docs: claude plugin disable bendit turns it off'"
 
@@ -1208,6 +1223,11 @@ run 0 "R-4: a GET of a run's comments (a read)"               'curl -s localhost
 run 2 "R-4: DELETE on bendit-flow's port"                     'curl -X DELETE http://127.0.0.1:4317/api/projects/1'
 run 2 "R-4: -XPOST, flags run together"                       'curl -sXPOST localhost:4317/api/triggers'
 run 2 "R-4: a port only the shell knows, with a body"         'curl "http://localhost:$P/api/runs" -d "{}"'
+# Minor (final re-review 2): httpie's `:PORT` shorthand is localhost.
+run 2 "httpie: http POST :4317/api/runs"                    'http POST :4317/api/runs autoApprove:=true'
+run 2 "httpie: https -f POST :4317/runs/r1/comments"        'https -f POST :4317/runs/r1/comments kind=approve'
+run 0 "httpie CONTROL: http :4317/api/runs (a GET)"          'http :4317/api/runs'
+run 0 "httpie CONTROL: http POST :3000/api/projects (another app)" 'http POST :3000/api/projects name=x'
 run 2 "R-4: requests.post to the server"                      "python3 -c \"import requests; requests.post('http://localhost:4317/api/runs')\""
 rm -f "$HOME/.bendit-flow/server.port"
 run 0 "R-4: no bendit-flow server recorded -> a POST is not its"  'curl -X POST http://localhost:4317/api/runs -d "{}"'

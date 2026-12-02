@@ -2419,6 +2419,48 @@ chk "R-6: BENDIT_HARNESS_TIMEOUT=1e9 -> 300" "$(budget 1e9)" 300.0
 chk "R-6 CONTROL: BENDIT_HARNESS_TIMEOUT=2 -> 2" "$(budget 2)" 2.0
 chk "R-6 CONTROL: unset -> 300" "$(budget '')" 300.0
 
+echo
+echo "  C1 COST -- A READ-ONLY CALL THAT NEVER REPORTED BACK (final re-review)"
+# One denied or cancelled `git status` made the harness run at each of the
+# next stops, and in a repo with no harness every stop said "You changed
+# code" for 15 minutes. A call bendit's Bash guard judges read-only (its text
+# is in the call's own snapshot) could not have changed code: it costs
+# nothing. Any other such call stays UNCERTAIN.
+p=$(c1pay cr1 u-cr1 "git status && git diff | head -20" "$C1")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+c1stop cr1 "C1 cost: a read-only call (git status | head) that never reported back -> allowed" false 0
+chk "... and no harness ran" "$(grep -c 'declared harness' <<<"$EXPECT_STDOUT$EXPECT_STDERR")" 0
+# C1's protection kept: a call that did more than read, code broken -> harness -> refused.
+p=$(c1pay cr2 u-cr2 "git status && sed -i.bak 's/return 1/return 11/' app.py" "$C1")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+( cd "$C1" && sed -i.bak 's/return 1/return 11/' app.py && rm -f app.py.bak )
+c1stop cr2 "C1 kept: a call that also wrote, never reported back, code broken -> harness -> refused" false 2
+c1reset
+# A repo with NO harness: an uncertain-only turn says a command did not report
+# back, never "You changed code".
+NH="$T/nh"; mkdir -p "$NH"; git -C "$NH" init -q
+git -C "$NH" config user.email t@example.com; git -C "$NH" config user.name t
+printf 'x = 1\n' > "$NH/app.py"; git -C "$NH" add app.py; git -C "$NH" commit -qm init
+p=$(c1pay cr3 u-cr3 "touch y" "$NH")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+expect_capture "C1 cost: no harness, an uncertain-only turn" python3 "$H" \
+  <<<"$(printf '{"session_id":"cr3","cwd":"%s","stop_hook_active":false}' "$NH")" >/dev/null
+chk "C1 cost: no harness, a call that never reported back -> refused" "$EXPECT_CODE" 2
+chk "... saying a command did not report back" "$(grep -c 'did not report back' <<<"$EXPECT_STDERR")" 1
+chk "... and never 'You changed code'" "$(grep -c 'You changed code' <<<"$EXPECT_STDERR")" 0
+p=$(c1pay cr4 u-cr4 "ls -la" "$NH")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+expect_capture "C1 cost: no harness, a read-only call only" python3 "$H" \
+  <<<"$(printf '{"session_id":"cr4","cwd":"%s","stop_hook_active":false}' "$NH")" >/dev/null
+chk "C1 cost: no harness, only a read-only call never reported back -> allowed" "$EXPECT_CODE" 0
+# CONTROL: a real edit in the no-harness repo still says "You changed code".
+printf 'x = 2\n' > "$NH/app.py"
+printf '{"session_id":"cr5","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$NH/app.py" | python3 "$H" --mark >/dev/null 2>&1
+expect_capture "C1 cost CONTROL: no harness, a real edit" python3 "$H" \
+  <<<"$(printf '{"session_id":"cr5","cwd":"%s","stop_hook_active":false}' "$NH")" >/dev/null
+chk "C1 cost CONTROL: a real edit, no harness -> refused, 'You changed code'" \
+    "$EXPECT_CODE $(grep -c 'You changed code' <<<"$EXPECT_STDERR")" "2 1"
+
 expect_verify || fail=$((fail+1))
 
 rm -rf "$T" "$X"

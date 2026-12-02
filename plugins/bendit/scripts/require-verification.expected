@@ -1860,3 +1860,37 @@ exit 0
 --- stdout
 {"systemMessage": "[bendit] verified by r1's declared harness: python3 -c \"import app, sys; sys.exit(0 if app.f() == 1 else 1)\""}
 
+=== C1 cost: a read-only call (git status | head) that never reported back -> allowed
+exit 0
+(silent)
+
+=== C1 kept: a call that also wrote, never reported back, code broken -> harness -> refused
+exit 2
+--- stderr
+[bendit] c1's declared harness FAILED (exit 1), so (a shell command started here and bendit never saw it finish, so what it changed is unknown) is not verified:
+  python3 -c "import app, sys; sys.exit(0 if app.f() == 1 else 1)"
+
+=== C1 cost: no harness, an uncertain-only turn
+exit 2
+--- stderr
+[bendit] A shell command in nh did not report back (or git could not list what it changed), so bendit cannot tell whether code changed, and the repo has no verification harness.
+The gate runs <tmp>/nh/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/nh/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/nh/.claude/.bendit-state/skipped-cr3
+
+=== C1 cost: no harness, a read-only call only
+exit 0
+(silent)
+
+=== C1 cost CONTROL: no harness, a real edit
+exit 2
+--- stderr
+[bendit] You changed code in nh and it has no verification harness: app.py.
+The gate runs <tmp>/nh/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/nh/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/nh/.claude/.bendit-state/skipped-cr5
+

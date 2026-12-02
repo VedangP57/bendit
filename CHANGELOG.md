@@ -188,8 +188,11 @@ closes (each with a test that failed first):
   whatever any record says, a shell command whose start was seen but whose
   end never was (killed, crashed, cancelled, or denied by another plugin's
   hook) makes the next stop run your approved check, or refuse when there is
-  none. It is judged again at each stop while it could still be running
-  (15 minutes), which can cost extra check runs.
+  none, saying a command did not report back rather than that code changed.
+  It is judged again at each stop while it could still be running
+  (15 minutes), which can cost extra check runs. A command the Bash guard
+  judges read-only (`git status`, `ls`, read-only git piped into a reader)
+  costs nothing when it never reports back.
 - **bendit's own files are guarded.** Edits, writes, moves and deletes of the
   installed plugin (its hook scripts and `hooks.json`, under
   `$CLAUDE_PLUGIN_ROOT` or `~/.claude/plugins`) and of Claude Code's plugin

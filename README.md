@@ -389,8 +389,10 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   Code's failure hook, and one bendit's own guards refused is noted as never
   run, so neither costs anything. A command that never reports back (killed,
   cancelled, or denied by another plugin's hook) makes the next stop run your
-  check, or refuse without one; while it could still be running (15 minutes)
-  each stop checks again. A shell command that names bendit's own hook files
+  check, or refuse without one (saying a command did not report back, not
+  that code changed); while it could still be running (15 minutes) each stop
+  checks again. One that only reads, as the Bash guard judges its text
+  (`git status`, `ls`, read-only git piped into `head`), costs nothing. A shell command that names bendit's own hook files
   or `hooks.json` and writes them is refused (by text, so best effort). What
   holds whatever the spelling: when a session starts, bendit records a hash
   of those files, and before each guard and the Stop gate is trusted the

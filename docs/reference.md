@@ -896,7 +896,14 @@ but whose `--mark` never finished (killed at its timeout, crashed, never fired
 because another plugin's hook denied the command or you cancelled it), with
 no refusal note from bendit, makes each of its repos UNCERTAIN at the next
 stop, whatever any record says: the gate runs the approved harness (none:
-refused, with the usual skip-reason way out). Such a command is judged again
+refused, with the usual skip-reason way out, and the refusal says a command
+did not report back, never that code changed). Not when the command only
+reads: the snapshot keeps the command's text (up to 20,000 characters), and
+one the Bash guard's `read_only_command` accepts (ls, pwd, true, echo, `find`
+with no action, read-only git; readers such as `head` or `grep` after a pipe;
+literal words only; no redirect but `/dev/null`) costs nothing. A program
+the repo's git config runs during the AI's own read-only git command is not
+seen when that command is cancelled. Such a command is judged again
 at every stop while it could still be running (15 minutes, past Claude Code's
 10-minute limit for a command); the first stop after that judges it a last
 time and moves its snapshot to `tamper-open/`, where a late `--mark` still

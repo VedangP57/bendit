@@ -1004,6 +1004,40 @@ def _read_only_cmd(c) -> bool:
     return False
 
 
+def read_only_command(command: str) -> bool:
+    """The whole Bash command only reads (C1 cost, final re-review): every
+    command in it is one _read_only_cmd allows (ls, pwd, true, echo, find
+    with no action, read-only git), or a pure reader (_output_reader) fed by
+    a pipe; every word literal; no heredoc, here-string or substitution; no
+    redirection but /dev/null and fd duplication. The Stop gate uses it for a
+    call whose end it never saw: such a call could not have changed code.
+    Never raises; anything unsure is False."""
+    try:
+        if not isinstance(command, str) or not command.strip() or len(command) > 20000:
+            return False
+        lx = lex(command)
+        if not lx.cmds:
+            return False
+        for c in lx.cmds:
+            if c.subshell or c.heredocs or c.herestrings or c.fed_by is not None:
+                return False
+            for r in c.redirs:
+                if r.value == '/dev/null':
+                    continue
+                if (r.value.isdigit() or r.value == '-') and command[:r.start].rstrip().endswith('&'):
+                    continue
+                return False
+            if _read_only_cmd(c):
+                continue
+            fed = bool(c.pipe) and c.pipe[0] is not c
+            if fed and all(_literal(w) for w in c.argv) and _output_reader(c.argv):
+                continue
+            return False
+        return True
+    except Exception:   # noqa: BLE001 -- unsure is "not read-only"
+        return False
+
+
 def _prelude(s, simples):
     """(commands, chores, None) for what may come before the push -- one
     literal `cd <dir>` first, then plain file chores and read-only commands

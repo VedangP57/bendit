@@ -1785,7 +1785,11 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
         # it can never end the turn (THE TAMPER CHECK). Only a harness the gate
         # runs itself can -- point at the one thing that will work.
         decl = root / '.claude' / 'verify-harness'
-        msg = (f'[bendit] You changed code in {root.name} and nothing has verified it: {shown}.\n'
+        said = (f'[bendit] A shell command in {root.name} did not report back (or git could not list '
+                f'what it changed), so whether code changed is unknown and nothing has verified it.\n'
+                if _only_unknown(files) else
+                f'[bendit] You changed code in {root.name} and nothing has verified it: {shown}.\n')
+        msg = (said +
                f'This repo has a verify skill ({sorted(harness)[0].name}) but no {decl}, and only that '
                f'file, run by this gate once the person approved it, can end the turn: '
                f'/bendit:verify gathers evidence, but its stamp is not proof on its own. Write '
@@ -1800,9 +1804,18 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
         # reading this hook's source to work out what to do.
         decl = root / '.claude' / 'verify-harness'
         cmd = suggest_harness(root)
-        head = (f'[bendit] You changed code in {root.name} and it has no verification harness: {shown}.\n'
-                f'The gate runs {decl} (one shell command per line; exit 0 means verified) '
-                f'when a turn ends, once the person has approved it. Everything you need is in this message.\n')
+        if _only_unknown(files):
+            # Nothing says code changed: only that a command's end was not seen
+            # (C1 cost, final re-review). Never claim "You changed code".
+            head = (f'[bendit] A shell command in {root.name} did not report back (or git could not '
+                    f'list what it changed), so bendit cannot tell whether code changed, and the repo '
+                    f'has no verification harness.\n'
+                    f'The gate runs {decl} (one shell command per line; exit 0 means verified) '
+                    f'when a turn ends, once the person has approved it. Everything you need is in this message.\n')
+        else:
+            head = (f'[bendit] You changed code in {root.name} and it has no verification harness: {shown}.\n'
+                    f'The gate runs {decl} (one shell command per line; exit 0 means verified) '
+                    f'when a turn ends, once the person has approved it. Everything you need is in this message.\n')
         if cmd:
             # Every path is shell-quoted: a repo under "My Projects" or "Jo's
             # code" printed a line that wrote the wrong file or did not parse.
@@ -1821,6 +1834,11 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
 
 _DISTRUSTED_RAN = ('[bendit] (the `verified` stamp was written during a tool call, so it was '
                    'not taken as proof: the gate ran the approved harness itself)')
+
+
+def _only_unknown(files) -> bool:
+    """Every entry is a "could not tell" marker, no file named."""
+    return bool(files) and all(f in (UNCERTAIN, NEVER_FINISHED) for f in files)
 
 
 def _distrusted_text(root: Path, verified: Path, files: list) -> str:
@@ -2738,9 +2756,42 @@ def _tamper_pre(payload) -> None:
                         'snap': _snapshot(_guarded_paths(payload, sid)),
                         'red': _red_state(sid),
                         'roots': [str(r) for r in _call_roots(payload)],
-                        'trust_text': _trust_text()})
+                        'trust_text': _trust_text(),
+                        'cmd': _call_command(payload)})
     except Exception:   # noqa: BLE001 -- --pre never blocks
         pass
+
+
+def _call_command(payload):
+    """The Bash command, kept in the snapshot so a Stop can tell a call that
+    only read (C1 cost); None when there is none or it is very long."""
+    ti = payload.get('tool_input') if isinstance(payload, dict) else None
+    cmd = ti.get('command') if isinstance(ti, dict) else None
+    return cmd if isinstance(cmd, str) and len(cmd) <= 20000 else None
+
+
+_RO = [None]
+
+
+def _read_only_call(pre: dict) -> bool:
+    """Did this never-finished call only read, as bendit's Bash guard judges
+    it (block-dangerous-bash.read_only_command)? Its text is in the call's own
+    snapshot, which only --pre writes. Anything unsure: False (uncertain)."""
+    cmd = pre.get('cmd') if isinstance(pre, dict) else None
+    if not isinstance(cmd, str):
+        return False
+    try:
+        if _RO[0] is None:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location(
+                'bendit_bash_guard', os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                  'block-dangerous-bash.py'))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _RO[0] = mod.read_only_command
+        return bool(_RO[0](cmd))
+    except Exception:   # noqa: BLE001 -- unsure is uncertain
+        return False
 
 
 def _red_state(sid: str) -> dict:
@@ -3091,6 +3142,11 @@ def _judge_open_calls(sid: str, cwd_root) -> None:
     for tid, pre in _unresolved(sid).items():
         if not isinstance(pre, dict):
             continue                    # unreadable: _tamper_scan flags it
+        # A call that only read (`git status`, `ls`) could not have changed
+        # code: denied or cancelled, it costs no harness run (C1 cost, final
+        # re-review). Any other call stays UNCERTAIN.
+        if _read_only_call(pre):
+            continue
         roots = []
         for r in pre.get('roots') or []:
             if isinstance(r, str) and Path(r).is_dir() and Path(r) not in roots:

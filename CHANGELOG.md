@@ -2,7 +2,7 @@
 
 All notable changes. Dates are UTC.
 
-## [0.6.0] - 2026-12-01
+## [0.6.0] - 2026-12-02
 
 Adds bendit-flow, an optional add-on that takes a task to a pull request. bendit
 itself works as before, and gains a rule that keeps agents out of bendit-flow's

@@ -10,6 +10,9 @@
 #                (bendit, bendit-web), packages/npm/package.json, packages/pypi/pyproject.toml,
 #                every vX.Y.Z in INSTALL.md, every vX.Y.Z on a README.md line naming the repo,
 #                any version in .claude-plugin/marketplace.json
+#   install lines  a `curl` or `BENDIT_FLOW_VERSION=` line in README.md, INSTALL.md and
+#                plugins/bendit-flow/README.md must not hold the placeholder vX.Y.Z; the
+#                bendit-flow README's must name the version's tag
 #   bendit-flow  package.json, .claude-plugin/plugin.json, .codex-plugin/plugin.json, every
 #                packages/*/package.json (packages/sdk's is the binary's --version), bun.lock's
 #                workspace entries, any version or ref in .agents/plugins/marketplace.json
@@ -85,6 +88,25 @@ for rel, only_repo_lines in (("INSTALL.md", False), ("README.md", True)):
         check(f"{rel} release tags", None, "names no vX.Y.Z")
     for v in tags:
         check(f"{rel} tag v{v}", v)
+# Install lines (a line with `curl` or `BENDIT_FLOW_VERSION=`) in the three user-facing docs must
+# name the real tag, never the placeholder vX.Y.Z. Prose describing the tag FORMAT is not one.
+def install_lines(t):
+    return [l for l in t.splitlines() if "curl" in l or "BENDIT_FLOW_VERSION=" in l]
+for rel in ("README.md", "INSTALL.md", "plugins/bendit-flow/README.md"):
+    t = text(rel)
+    if t is None:
+        if rel != "README.md" and rel != "INSTALL.md":
+            check(rel, None, "missing")
+        continue
+    lines = install_lines(t)
+    left = [l for l in lines if re.search(r"\bvX\.Y\.Z\b", l)]
+    check(f"{rel} install line", "placeholder vX.Y.Z" if left else f"no placeholder", wanted="no placeholder")
+    if rel.startswith("plugins/"):
+        tags = sorted({m for l in lines for m in re.findall(r"\bv(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)", l)})
+        if not tags:
+            check(f"{rel} install lines", None, "name no vX.Y.Z")
+        for v in tags:
+            check(f"{rel} tag v{v}", v)
 market = text(".claude-plugin/marketplace.json")
 if market is None:
     check(".claude-plugin/marketplace.json", None, "missing")

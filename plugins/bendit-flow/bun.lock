@@ -14,14 +14,14 @@
     },
     "packages/agent-sessions": {
       "name": "@bendit-flow/agent-sessions",
-      "version": "0.0.13",
+      "version": "0.6.0",
       "dependencies": {
         "zod": "^4",
       },
     },
     "packages/cli": {
       "name": "@bendit-flow/cli",
-      "version": "0.0.13",
+      "version": "0.6.0",
       "bin": {
         "bendit-flow-dev": "./src/index.ts",
       },
@@ -36,7 +36,7 @@
     },
     "packages/core": {
       "name": "@bendit-flow/core",
-      "version": "0.0.13",
+      "version": "0.6.0",
       "dependencies": {
         "@commander-js/extra-typings": "^15.0.0",
         "@bendit-flow/sdk": "workspace:*",
@@ -54,14 +54,14 @@
     },
     "packages/plugins": {
       "name": "@bendit-flow/plugins",
-      "version": "0.0.13",
+      "version": "0.6.0",
       "dependencies": {
         "@bendit-flow/core": "workspace:*",
       },
     },
     "packages/sdk": {
       "name": "@bendit-flow/sdk",
-      "version": "0.0.13",
+      "version": "0.6.0",
       "dependencies": {
         "drizzle-orm": "0.45.4",
         "yaml": "^2.9.1",
@@ -73,7 +73,7 @@
     },
     "packages/server": {
       "name": "@bendit-flow/server",
-      "version": "0.0.13",
+      "version": "0.6.0",
       "dependencies": {
         "@hono/zod-validator": "^0.9.1",
         "@bendit-flow/agent-sessions": "workspace:*",

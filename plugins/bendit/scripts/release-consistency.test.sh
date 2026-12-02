@@ -35,6 +35,7 @@ fixture() {
   printf '[project]\nname = "bendit"\nversion = "1.2.3"\n' > "$d/packages/pypi/pyproject.toml"
   printf 'curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v1.2.3/install.sh | bash\n' > "$d/INSTALL.md"
   printf '# bendit\nmeasured on v0.4.0 (history, not an install line)\ncurl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v1.2.3/install.sh | bash\n' > "$d/README.md"
+  printf '# bendit-flow\ncurl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v1.2.3/plugins/bendit-flow/install.sh | sh\n- `BENDIT_FLOW_VERSION=v1.2.3` installs one exact release\nThe tag format is vX.Y.Z (prose, not an install line).\n' > "$d/plugins/bendit-flow/README.md"
   printf '{"name":"bendit","plugins":[{"name":"bendit","source":"./plugins/bendit"}]}\n' > "$d/.claude-plugin/marketplace.json"
   printf '{"name":"bendit","plugins":[{"name":"bendit-flow","source":{"source":"local","path":"./plugins/bendit-flow"}}]}\n' > "$d/.agents/plugins/marketplace.json"
   printf '{\n  "workspaces": {\n    "packages/cli": {\n      "name": "@bendit-flow/cli",\n      "version": "1.2.3",\n    },\n    "packages/sdk": {\n      "name": "@bendit-flow/sdk",\n      "version": "1.2.3",\n    },\n  },\n}\n' > "$d/plugins/bendit-flow/bun.lock"
@@ -50,6 +51,7 @@ F="$T/base"; fixture "$F"
 chk "exits 0" "$(run "$F")" 0
 chk "says no place disagrees" "$(grep -c ', 0 disagree$' "$T/out")" 1
 chk "agrees with the tag v1.2.3" "$(run "$F" v1.2.3)" 0
+chk "prose naming the tag FORMAT (vX.Y.Z, no curl) is not an install line" "$(grep -c 'MISMATCH' "$T/out")" 0
 chk "a history version on a README line without the repo is not a place" "$(grep -c 'v0.4.0' "$T/out")" 0
 
 echo; echo "ONE PLACE CHANGED: fails and names it"
@@ -71,6 +73,14 @@ mutate "pyproject.toml"             packages/pypi/pyproject.toml 's/1.2.3/1.2.4/
 mutate "INSTALL.md"                 INSTALL.md 's/v1.2.3/v1.2.2/' 'INSTALL.md tag v1.2.2'
 mutate "README.md install line"     README.md 's/v1.2.3/v1.2.2/' 'README.md tag v1.2.2'
 mutate "a version in bendit's marketplace" .claude-plugin/marketplace.json 's/"name":"bendit","source"/"name":"bendit","version":"1.0.0","source"/' 'marketplace.json bendit: 1.0.0'
+# A literal vX.Y.Z left in an install line is a placeholder nobody replaced; one tag on such a line
+# that is not the version is a stale install line. Prose naming the FORMAT (no curl) is fine.
+mutate "README placeholder in a curl line" README.md 's#/v1.2.3/#/vX.Y.Z/#' 'README.md install line: placeholder vX.Y.Z'
+mutate "INSTALL placeholder in a curl line" INSTALL.md 's#/v1.2.3/#/vX.Y.Z/#' 'INSTALL.md install line: placeholder vX.Y.Z'
+mutate "flow README placeholder in its curl line" plugins/bendit-flow/README.md 's#/v1.2.3/#/vX.Y.Z/#' 'plugins/bendit-flow/README.md install line: placeholder vX.Y.Z'
+mutate "flow README placeholder in BENDIT_FLOW_VERSION=" plugins/bendit-flow/README.md 's#VERSION=v1.2.3#VERSION=vX.Y.Z#' 'plugins/bendit-flow/README.md install line: placeholder vX.Y.Z'
+mutate "flow README curl line names another tag" plugins/bendit-flow/README.md 's#/v1.2.3/#/v1.2.2/#' 'plugins/bendit-flow/README.md tag v1.2.2: 1.2.2, not 1.2.3'
+mutate "flow README BENDIT_FLOW_VERSION= names another tag" plugins/bendit-flow/README.md 's#VERSION=v1.2.3#VERSION=v1.2.2#' 'plugins/bendit-flow/README.md tag v1.2.2'
 mutate "bendit-flow package.json"   plugins/bendit-flow/package.json 's/1.2.3/0.0.13/' 'plugins/bendit-flow/package.json: 0.0.13'
 mutate "bendit-flow Claude manifest" plugins/bendit-flow/.claude-plugin/plugin.json 's/1.2.3/0.0.13/' 'plugins/bendit-flow/.claude-plugin/plugin.json'
 mutate "bendit-flow Codex manifest" plugins/bendit-flow/.codex-plugin/plugin.json 's/1.2.3/0.0.13/' 'plugins/bendit-flow/.codex-plugin/plugin.json'

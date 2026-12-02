@@ -58,14 +58,14 @@ bendit-flow runs on macOS and Linux, arm64 and x64. The `bendit-flow` binary has
 bendit-flow is an add-on to bendit and needs it. bendit's own installer (`npx bendit`, or its `curl | bash` line) asks whether to add bendit-flow too; the answer is No unless you type `y`. To install bendit-flow on its own, run its installer from the release you want:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/vX.Y.Z/plugins/bendit-flow/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.6.0/plugins/bendit-flow/install.sh | sh
 ```
 
 The installer downloads the `bendit-flow` binary for your OS and CPU from the public release, checks it against the release's `checksums.txt` (a mismatch installs nothing and leaves any installed binary as it was), puts it in `~/.bendit-flow/bin`, adds that folder to `PATH` in `~/.zshrc`, `~/.bashrc` or `~/.profile` (whichever matches your shell), and installs the bendit-flow plugin into every agent it finds (`claude`, `codex`). The plugin comes from bendit's marketplace, which bendit itself installs from: on Claude, bendit-flow adds it when it is missing and never removes it. That marketplace is not pinned to a release, so **Claude installs track the latest release**: with Claude, the installer and `bendit-flow update` install only the version on bendit's main branch, and refuse any other before changing anything. Codex has its own marketplace holding only bendit-flow, pinned at the binary's release; an update re-pins it.
 
 Options, set as environment variables before the command:
 
-- `BENDIT_FLOW_VERSION=vX.Y.Z` installs one exact release instead of the newest. With Claude it must be the latest release; an older one is for Codex only (`BENDIT_FLOW_AGENTS=codex`).
+- `BENDIT_FLOW_VERSION=v0.6.0` installs one exact release instead of the newest. With Claude it must be the latest release; an older one is for Codex only (`BENDIT_FLOW_AGENTS=codex`).
 - `BENDIT_FLOW_AGENTS=claude` limits the plugin install to one agent.
 
 #### Or with Homebrew or npm

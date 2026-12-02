@@ -117,7 +117,7 @@ If a command itself fails to start (`python3: command not found`, `Operation
 not permitted`), that is the finding: report it as every guard OFF.
 
 Then print ONE table: first a `verdict` row (selfcheck's READY, DEGRADED or
-BLOCKED, with its why as the detail), then a row per check from the first three outputs (a row per feature
+BLOCKED, with its why as the detail, except as below), then a row per check from the first three outputs (a row per feature
 from the features table, and one for the add-on scope line) and one `live test`
 row (PASS, not a pass with what came back, or `skipped` with why), one `window` row (`live`, `not live` or `unknown`, with the line's text as the detail), one `host` row (`Claude Code`, `Grok Build` or `unknown`), both before the `version` row, one `version` row: the `running: bendit <version>` line
 and the `copy:` line (and its `note:` line, if any), and one row per checkout from installed-versions (WARN
@@ -126,6 +126,23 @@ without rewording their results:
 
 | check | result | evidence rung | detail |
 |---|---|---|---|
+
+**The verdict row agrees with the rows under it.** selfcheck's verdict is
+about the hooks; prove.sh's `feature:` rows are about this project's
+features. When a `feature:` row is FAIL, the verdict row never says READY:
+
+- `ux-design-laws`, `browser-driver` or `session-brief` FAIL (a feature is
+  advice, not a guard): `DEGRADED -- every guard answered; feature <name>
+  failed its check (a feature is advice, not a guard)`, unless selfcheck said
+  BLOCKED, which stays.
+- `ls-guard` or `primary-checkout-guard` FAIL (a guard this project turned
+  on does not work here): `BLOCKED -- feature <name> failed its check (a guard
+  this project turned on)`.
+
+Keep selfcheck's own why after it when it has one (`; selfcheck: <why>`).
+This changes only the table's verdict row: selfcheck's and prove.sh's exit
+codes stay as they are (selfcheck 0 READY, 1 BLOCKED, 3 DEGRADED; prove.sh 1
+when any row is FAIL).
 
 Every row is rung 4 (run, output read), except a live test PASS, which is rung 5. `OFF` (selfcheck) is a guard
 protecting nothing: a failure. `WARN` (selfcheck) is an optional advice hook

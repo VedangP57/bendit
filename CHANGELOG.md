@@ -173,6 +173,12 @@ own data.
   Stop hook.
 - **Every CI action is pinned** to an exact commit, and installs of tools in the
   bendit-flow workflows name an exact version.
+- **The doctor's verdict agrees with its rows.** It said READY above a
+  feature row that failed (`ux-design-laws` with no bendit-web add-on). A
+  feature that fails its check now makes the verdict row `DEGRADED` (an advice
+  feature: `ux-design-laws`, `browser-driver`, `session-brief`) or `BLOCKED`
+  (a guard this project turned on: `ls-guard`, `primary-checkout-guard`).
+  selfcheck's and prove.sh's exit codes are unchanged.
 - **A refusal shows one line of hook command, not a wall of shell.** Claude
   Code prints the hook's command in front of every refusal, and each bendit
   command was a shell wrapper of about 2,000 characters. The wrapper is now one

@@ -228,6 +228,27 @@ pin "$DR" 'the main checkout has no bendit install'
 # v0.5.4: the table always shows the window and host rows; a git failure is its own WARN row.
 pin "$DR" 'one `window` row (`live`, `not live` or `unknown`, with the line'"'"'s text as the detail), one `host` row (`Claude Code`, `Grok Build` or `unknown`), both before the `version` row'
 pin "$DR" 'its own row with result WARN'
+# UX round (owner's local test): the doctor said READY above a feature row that
+# FAILED. The verdict row now agrees with the rows: an advice feature's FAIL
+# makes it DEGRADED, a guard feature's BLOCKED; exit codes are unchanged.
+pin "$DR" 'The verdict row agrees with the rows under it'
+pin "$DR" 'failed its check (a feature is advice, not a guard)'
+pin "$DR" 'BLOCKED -- feature <name> failed its check (a guard'
+pin "$DR" 'codes stay as they are (selfcheck 0 READY, 1 BLOCKED, 3 DEGRADED; prove.sh 1'
+VR="$(python3 - "$DR" "$SD" <<'PYV'
+import re, sys
+sys.path.insert(0, sys.argv[2]); import features
+t = open(sys.argv[1]).read()
+sec = t[t.index('**The verdict row agrees with the rows under it.**'):t.index('Every row is rung 4')]
+adv = sec[sec.index('- `ux-design-laws`'):sec.index('- `ls-guard`')]
+grd = sec[sec.index('- `ls-guard`'):]
+named = lambda part: {n for n in features.FEATURES if '`%s`' % n in part.split('FAIL')[0]}
+a, g = named(adv), named(grd)
+print('ok' if a | g == set(features.FEATURES) and not a & g else 'advice=%s guard=%s all=%s' % (sorted(a), sorted(g), features.FEATURES))
+PYV
+)"
+if [ "$VR" = ok ]; then printf '  ok    every feature in features.FEATURES is named once, as advice or as a guard, in the verdict rule\n'; pass=$((pass+1))
+else printf '  FAIL  the verdict rule does not classify every feature once: %s\n' "$VR"; fail=$((fail+1)); fi
 # Review M1: the report template names every copy: state.
 pin "$REF/quick.md" 'copy: <installed / installer copy / other copy>'
 # Review M2: the step 6 block itself says --pm is for Node only.

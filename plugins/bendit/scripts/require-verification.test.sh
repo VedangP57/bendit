@@ -1335,6 +1335,76 @@ chk "22 ...and Stop, with git working again, refuses" \
     "$(printf '{"session_id":"sg22","cwd":"%s","stop_hook_active":false}' "$SG/r22" | python3 "$H" >/dev/null 2>&1; echo $?)" 2
 rm -rf "$SG" "$T/cfg"
 
+echo
+echo "  A SECOND REFUSAL, ONLY ON PROGRESS -- and never more than 3 in a turn"
+# A Stop with stop_hook_active (some Stop hook refused once this turn) used to be
+# let through whenever the code was unverified. That trapped no one in a loop,
+# but bendit-flow's continue-workflow refusal sets the same flag: inside a flow
+# run, bendit's gate let every later stop through unverified. Now the gate keeps
+# its own record of the turn (count, and what was marked at its last refusal) in
+# the session index, and refuses again when something changed since -- whoever
+# set stop_hook_active -- up to 3 refusals a turn. A stop with nothing new is let
+# through, said to the person, and counted.
+PG="$T/pg"; mkdir -p "$PG/src"; git -C "$PG" init -q
+pstop() { expect_capture "$3" python3 "$H" \
+            <<<"$(printf '{"session_id":"%s","cwd":"%s","stop_hook_active":%s}' "$1" "$PG" "$2")"
+          echo "$EXPECT_CODE"; }
+# Not in a $( ): the captured stdout and stderr must outlive the call.
+pwant() { pstop "$1" "$2" "$3" >/dev/null; chk "$3" "$EXPECT_CODE" "$4"; }
+lt_count() { if [ -f "$PG/.claude/.bendit-state/let-through-$1" ]; then grep -c . "$PG/.claude/.bendit-state/let-through-$1"; else echo 0; fi; }
+marks pg1 "$PG/src/p1.ts"
+pwant pg1 false "progress: first stop of a turn, unverified -> refused (1 of 3)" 2
+pwant pg1 true  "progress: stop again, NOTHING changed -> let through" 0
+chk "... and the PERSON is told nothing changed since the refusal" \
+    "$(said "$EXPECT_STDOUT" | grep -c 'nothing changed since')" 1
+chk "... and the let-through is counted" "$(lt_count pg1)" 1
+marks pg1 "$PG/src/p2.ts"
+pwant pg1 true  "progress: code changed since the refusal -> refused again (2 of 3)" 2
+chk "... and the refusal says it is the second this turn" \
+    "$(grep -c 'refusal 2 of 3' <<<"$EXPECT_STDERR")" 1
+marks pg1 "$PG/src/p2.ts"
+pwant pg1 true  "progress: the same file edited again counts as progress (3 of 3)" 2
+marks pg1 "$PG/src/p3.ts"
+pwant pg1 true  "progress: past the cap of 3 -> let through, said" 0
+chk "... and the person is told the gate refused 3 times" \
+    "$(said "$EXPECT_STDOUT" | grep -c 'refused 3 times this turn')" 1
+chk "... both let-throughs counted" "$(lt_count pg1)" 2
+chk "... and the change is still pending for the next turn" \
+    "$([ -s "$PG/.claude/.bendit-state/pending-pg1" ] && echo pending || echo cleared)" pending
+pwant pg1 false "progress: a NEW turn starts the count again -> refused" 2
+
+# THE BENDIT-FLOW INTERACTION. bendit-flow's Stop hook refuses a stop mid-run
+# ("continue the workflow"), so the NEXT stop arrives with stop_hook_active set
+# though bendit's gate never refused this turn. Simulated: the turn's first stop
+# had nothing to verify (bendit allowed it; flow refused it), then the agent
+# changed code and stopped again with the flag set.
+pwant fl1 false "flow: the turn's first stop, nothing changed -> allowed (flow refuses it)" 0
+marks fl1 "$PG/src/f1.ts"
+pwant fl1 true  "flow: stop_hook_active from flow, NEW marks -> refused" 2
+pwant fl1 true  "flow: stop again, no new changes -> let through" 0
+marks fl1 "$PG/src/f2.ts"
+pwant fl1 true  "flow: new marks since bendit's last refusal -> refused" 2
+marks fl1 "$PG/src/f3.ts"
+pwant fl1 true  "flow: more new marks -> refused (3 of 3)" 2
+marks fl1 "$PG/src/f4.ts"
+pwant fl1 true  "flow: past the cap -> let through, said and counted" 0
+chk "... the cap is said" "$(said "$EXPECT_STDOUT" | grep -c 'refused 3 times this turn')" 1
+chk "... and counted" "$(lt_count fl1)" 2
+
+# The record cannot be written (its folder is a file): refusing again could
+# loop for ever, so an active stop is let through -- said, never silent.
+mkdir -p "$BENDIT_VERIFY_INDEX"; : > "$BENDIT_VERIFY_INDEX/refusals.away"
+mv "$BENDIT_VERIFY_INDEX/refusals" "$BENDIT_VERIFY_INDEX/refusals.dir" 2>/dev/null
+: > "$BENDIT_VERIFY_INDEX/refusals"
+marks rw1 "$PG/src/r1.ts"
+pwant rw1 false "record unwritable: the first stop still refuses" 2
+marks rw1 "$PG/src/r2.ts"
+pwant rw1 true  "record unwritable: an active stop is let through, not looped" 0
+chk "... and says why" "$(said "$EXPECT_STDOUT" | grep -c 'could not record')" 1
+rm -f "$BENDIT_VERIFY_INDEX/refusals" "$BENDIT_VERIFY_INDEX/refusals.away"
+mv "$BENDIT_VERIFY_INDEX/refusals.dir" "$BENDIT_VERIFY_INDEX/refusals" 2>/dev/null
+rm -rf "$PG"
+
 expect_verify || fail=$((fail+1))
 
 rm -rf "$T" "$X"

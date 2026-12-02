@@ -49,7 +49,7 @@ If verification genuinely does not apply, say why to the user and record it:
 === second stop in the same turn -> allowed, not refused twice
 exit 0
 --- stdout
-{"systemMessage": "[bendit] the turn ended with code NOT verified -- the gate already refused once this turn and does not refuse twice:\n\n[bendit] You changed code in <tmp-name> and it has no verification harness: src/c.ts.\nThe gate runs <tmp>/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.\nNo test command was found here. Write the command that proves your change into <tmp>/.claude/verify-harness,\nor run /bendit:adopt --detailed to build a harness for this project.\nIf verification genuinely does not apply, say why to the user and record it:\n  echo \"<one-line reason>\" > <tmp>/.claude/.bendit-state/skipped-nosession"}
+{"systemMessage": "[bendit] the turn ended with code NOT verified -- nothing changed since the gate's last refusal this turn:\n\n[bendit] You changed code in <tmp-name> and it has no verification harness: src/c.ts.\nThe gate runs <tmp>/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.\nNo test command was found here. Write the command that proves your change into <tmp>/.claude/verify-harness,\nor run /bendit:adopt --detailed to build a harness for this project.\nIf verification genuinely does not apply, say why to the user and record it:\n  echo \"<one-line reason>\" > <tmp>/.claude/.bendit-state/skipped-nosession"}
 
 === node_modules ignored
 exit 0
@@ -799,4 +799,121 @@ exit 0
 === skip recorded, pending then removed -> not called by hand
 exit 0
 (silent)
+
+=== progress: first stop of a turn, unverified -> refused (1 of 3)
+exit 2
+--- stderr
+[bendit] You changed code in pg and it has no verification harness: src/p1.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-pg1
+
+=== progress: stop again, NOTHING changed -> let through
+exit 0
+--- stdout
+{"systemMessage": "[bendit] the turn ended with code NOT verified -- nothing changed since the gate's last refusal this turn:\n\n[bendit] You changed code in pg and it has no verification harness: src/p1.ts.\nThe gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.\nNo test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,\nor run /bendit:adopt --detailed to build a harness for this project.\nIf verification genuinely does not apply, say why to the user and record it:\n  echo \"<one-line reason>\" > <tmp>/pg/.claude/.bendit-state/skipped-pg1"}
+
+=== progress: code changed since the refusal -> refused again (2 of 3)
+exit 2
+--- stderr
+[bendit] refusal 2 of 3 this turn: code changed since the last stop and nothing verified it.
+
+[bendit] You changed code in pg and it has no verification harness: src/p1.ts, src/p2.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-pg1
+
+=== progress: the same file edited again counts as progress (3 of 3)
+exit 2
+--- stderr
+[bendit] refusal 3 of 3 this turn: code changed since the last stop and nothing verified it.
+
+[bendit] You changed code in pg and it has no verification harness: src/p1.ts, src/p2.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-pg1
+
+=== progress: past the cap of 3 -> let through, said
+exit 0
+--- stdout
+{"systemMessage": "[bendit] the turn ended with code NOT verified -- the gate already refused 3 times this turn, its limit:\n\n[bendit] You changed code in pg and it has no verification harness: src/p1.ts, src/p2.ts, src/p3.ts.\nThe gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.\nNo test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,\nor run /bendit:adopt --detailed to build a harness for this project.\nIf verification genuinely does not apply, say why to the user and record it:\n  echo \"<one-line reason>\" > <tmp>/pg/.claude/.bendit-state/skipped-pg1"}
+
+=== progress: a NEW turn starts the count again -> refused
+exit 2
+--- stderr
+[bendit] You changed code in pg and it has no verification harness: src/p1.ts, src/p2.ts, src/p3.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-pg1
+
+=== flow: the turn's first stop, nothing changed -> allowed (flow refuses it)
+exit 0
+(silent)
+
+=== flow: stop_hook_active from flow, NEW marks -> refused
+exit 2
+--- stderr
+[bendit] You changed code in pg and it has no verification harness: src/f1.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-fl1
+
+=== flow: stop again, no new changes -> let through
+exit 0
+--- stdout
+{"systemMessage": "[bendit] the turn ended with code NOT verified -- nothing changed since the gate's last refusal this turn:\n\n[bendit] You changed code in pg and it has no verification harness: src/f1.ts.\nThe gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.\nNo test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,\nor run /bendit:adopt --detailed to build a harness for this project.\nIf verification genuinely does not apply, say why to the user and record it:\n  echo \"<one-line reason>\" > <tmp>/pg/.claude/.bendit-state/skipped-fl1"}
+
+=== flow: new marks since bendit's last refusal -> refused
+exit 2
+--- stderr
+[bendit] refusal 2 of 3 this turn: code changed since the last stop and nothing verified it.
+
+[bendit] You changed code in pg and it has no verification harness: src/f1.ts, src/f2.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-fl1
+
+=== flow: more new marks -> refused (3 of 3)
+exit 2
+--- stderr
+[bendit] refusal 3 of 3 this turn: code changed since the last stop and nothing verified it.
+
+[bendit] You changed code in pg and it has no verification harness: src/f1.ts, src/f2.ts, src/f3.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-fl1
+
+=== flow: past the cap -> let through, said and counted
+exit 0
+--- stdout
+{"systemMessage": "[bendit] the turn ended with code NOT verified -- the gate already refused 3 times this turn, its limit:\n\n[bendit] You changed code in pg and it has no verification harness: src/f1.ts, src/f2.ts, src/f3.ts, src/f4.ts.\nThe gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.\nNo test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,\nor run /bendit:adopt --detailed to build a harness for this project.\nIf verification genuinely does not apply, say why to the user and record it:\n  echo \"<one-line reason>\" > <tmp>/pg/.claude/.bendit-state/skipped-fl1"}
+
+=== record unwritable: the first stop still refuses
+exit 2
+--- stderr
+[bendit] You changed code in pg and it has no verification harness: src/r1.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-rw1
+
+=== record unwritable: an active stop is let through, not looped
+exit 0
+--- stdout
+{"systemMessage": "[bendit] the turn ended with code NOT verified -- the gate could not record this refusal (its record in the session index cannot be written), and refusing without a record could loop for ever:\n\n[bendit] You changed code in pg and it has no verification harness: src/r1.ts, src/r2.ts.\nThe gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.\nNo test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,\nor run /bendit:adopt --detailed to build a harness for this project.\nIf verification genuinely does not apply, say why to the user and record it:\n  echo \"<one-line reason>\" > <tmp>/pg/.claude/.bendit-state/skipped-rw1"}
 

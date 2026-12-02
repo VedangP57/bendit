@@ -30,10 +30,14 @@ Escaping is deliberately possible but never silent: the model writes a one-line
 reason into the skip file, and that reason is shown to the user. A gate you
 cannot escape gets disabled; a gate whose bypass is invisible is theatre.
 
-The same holds for the one let-through the gate grants on its own: a Stop that
-arrives with `stop_hook_active` (this gate already refused once this turn) is
-not refused again -- that would trap the session in a loop -- but it is shown
-to the user and recorded, never waved through in silence.
+The same holds for the let-through the gate grants on its own. A Stop that
+arrives with `stop_hook_active` (a Stop hook -- this gate, or another such as
+bendit-flow's -- already refused this turn) is refused again only on PROGRESS:
+something was marked since this gate's last refusal this turn, or it has not
+refused yet; and never more than REFUSAL_CAP (3) times a turn, so a session
+that cannot verify is not trapped in a loop. Any other such stop is let
+through -- shown to the user and recorded (let-through-<sid>, which
+session-brief counts), never waved through in silence.
 
 Every allowed stop that rests on something anyone could write by hand is
 SAID to the person: a `verified` stamp ("verified by /bendit:verify at <time>"),
@@ -1506,6 +1510,8 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
         _clear(pending, root, sid, how)
         if how == 'covered':
             return 0, '', []
+        # The turn ends with these changes unverified: counted like a let-through.
+        _record_letthrough([root], sid, 'pending marks were removed by hand')
         return 0, (f'[bendit] {root.name}: pending marks were removed by hand -- '
                    f'{_shown(logged)} changed this session and nothing verified it '
                    f'or recorded a skip.'), logged
@@ -1692,6 +1698,9 @@ def check(payload: dict) -> int:
     cwd = Path(cwd_raw) if isinstance(cwd_raw, str) and cwd_raw else Path.cwd()
     cwd_root = repo_root(cwd)
     sid = session_of(payload)
+    active = bool(payload.get('stop_hook_active') or payload.get('stopHookActive'))
+    if not active:
+        _clear_refusal(sid)   # a Stop no hook refused before: a new turn
     roots = []
     for r in ([cwd_root] if cwd_root else []) + _index_roots(sid):
         if r not in roots and r.is_dir():
@@ -1724,20 +1733,107 @@ def check(payload: dict) -> int:
             _say('\n'.join(notes))
         return 0
 
-    # Already refused once this turn. Refusing again traps the session in a
-    # loop, so the stop is allowed -- but NOT silently: the person is told what
-    # is unverified, and the let-through is recorded beside the pending list,
-    # which is kept, so the next turn still answers for it.
-    if payload.get('stop_hook_active') or payload.get('stopHookActive'):
-        text = '\n\n'.join(refusals)
-        _record_letthrough(blocked_roots, sid, text)
-        _say('[bendit] the turn ended with code NOT verified -- the gate already '
-             'refused once this turn and does not refuse twice:\n\n' + text +
-             ('\n\n' + '\n'.join(notes) if notes else ''))
-        return 0
+    fp = _progress(blocked_roots, sid)
+    if not active:
+        _write_refusal(sid, 1, fp)   # unrecorded, the next stop judges as if none was made
+        print('\n\n'.join(refusals + notes), file=sys.stderr)
+        return 2
 
-    print('\n\n'.join(refusals + notes), file=sys.stderr)
-    return 2
+    # A Stop hook already refused this turn -- this gate, or another one (bendit-
+    # flow's continue-workflow refusal sets the same flag). Refusing whenever
+    # code is unverified would trap a session that cannot verify in a loop; never
+    # refusing let every later stop of a flow run through unverified. So: refuse
+    # again when something was marked since this gate's last refusal this turn
+    # (or it has not refused yet), at most REFUSAL_CAP times a turn. Otherwise
+    # the stop is allowed -- NOT silently: the person is told what is unverified,
+    # and the let-through is recorded beside the pending list, which is kept, so
+    # the next turn still answers for it.
+    rec = _refusal_record(sid)
+    count = rec[0] if rec else 0
+    text = '\n\n'.join(refusals)
+    if count < REFUSAL_CAP and (rec is None or rec[1] != fp):
+        if _write_refusal(sid, count + 1, fp):
+            head = (f'[bendit] refusal {count + 1} of {REFUSAL_CAP} this turn: code changed '
+                    f'since the last stop and nothing verified it.\n\n' if count else '')
+            print(head + '\n\n'.join(refusals + notes), file=sys.stderr)
+            return 2
+        why = ('the gate could not record this refusal (its record in the session index '
+               'cannot be written), and refusing without a record could loop for ever')
+    elif count >= REFUSAL_CAP:
+        why = f'the gate already refused {REFUSAL_CAP} times this turn, its limit'
+    else:
+        why = "nothing changed since the gate's last refusal this turn"
+    _record_letthrough(blocked_roots, sid, text)
+    _say(f'[bendit] the turn ended with code NOT verified -- {why}:\n\n' + text +
+         ('\n\n' + '\n'.join(notes) if notes else ''))
+    return 0
+
+
+# THE TURN'S REFUSAL RECORD. One small file per session in the session index
+# (outside every repo; path-contracts and the Bash guard refuse writes to it):
+# how many times this gate refused in the current turn, and a fingerprint of
+# what was marked at the last refusal. A Stop without stop_hook_active starts a
+# turn and removes it. Unreadable counts as absent -- the stricter reading.
+REFUSAL_CAP = 3
+
+
+def _refusal_path(sid: str) -> Path:
+    return index_dir() / 'refusals' / sid
+
+
+def _refusal_record(sid: str):
+    """(count, fingerprint) of this turn's refusals, or None."""
+    try:
+        data = json.loads(_refusal_path(sid).read_text())
+        count, fp = data['count'], data['fp']
+        if isinstance(count, int) and not isinstance(count, bool) and count >= 0 and isinstance(fp, str):
+            return count, fp
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def _write_refusal(sid: str, count: int, fp: str) -> bool:
+    p = _refusal_path(sid)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix='.' + p.name + '.')
+        try:
+            with os.fdopen(fd, 'w') as fh:
+                fh.write(json.dumps({'count': count, 'fp': fp}) + '\n')
+            os.replace(tmp, str(p))
+        except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        return True
+    except OSError:
+        return False
+
+
+def _clear_refusal(sid: str) -> None:
+    try:
+        _refusal_path(sid).unlink()
+    except OSError:
+        pass
+
+
+def _progress(roots, sid: str) -> str:
+    """What was marked, as of now, in the repos that refuse: each one's pending
+    list with its mtime (every mark rewrites it, the same file edited again
+    included) and the time of the last mark in the marks log."""
+    parts = []
+    for root in sorted(str(r) for r in roots):
+        pending = Path(root) / '.claude' / '.bendit-state' / f'pending-{sid}'
+        try:
+            parts.append(f'{root}\0{pending.stat().st_mtime_ns}\0{pending.read_text()}')
+        except OSError:
+            parts.append(f'{root}\0-')
+        files, last = _logged_marks(Path(root), sid)
+        parts.append(f'{last:.3f}\0{len(files)}')
+    return hashlib.sha256('\n'.join(parts).encode('utf-8', 'surrogateescape')).hexdigest()
 
 
 def run(argv) -> int:

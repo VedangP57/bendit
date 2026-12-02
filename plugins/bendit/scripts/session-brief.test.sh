@@ -449,6 +449,24 @@ has "unborn branch is named" "| [git] Branch: main — 0 uncommitted files."
 lacks "no traceback" "Traceback (most recent call last):"
 has "toast names the unborn branch" "toast: brief: main · 0 uncommitted · 1 unknown"
 
+# THE UNVERIFIED-TURN COUNTER. Every turn the Stop gate let end with code NOT
+# verified is one line in .claude/.bendit-state/let-through-<session>. A new
+# session is told how many there were in the last 7 days -- the window the gate
+# keeps its state for -- as an alarm, so it reaches the toast too.
+mk "$T/b-unverified"; echo '.claude/' >> "$T/b-unverified/.git/info/exclude"
+mkdir -p "$T/b-unverified/.claude/.bendit-state"
+now=$("$PY" -c 'import time; print(time.strftime("%Y-%m-%dT%H:%M:%S"))')
+old=$("$PY" -c 'import time; print(time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 10 * 86400)))')
+printf '%s\t[bendit] a\n%s\t[bendit] b\n' "$now" "$now" > "$T/b-unverified/.claude/.bendit-state/let-through-s1"
+printf '%s\t[bendit] c\n%s\t[bendit] too old\nnot a line\n' "$now" "$old" > "$T/b-unverified/.claude/.bendit-state/let-through-s2"
+brief "unverified-turns" --cwd "$T/b-unverified"
+valid "unverified-turns"
+has "unverified turns counted (7 days, malformed lines skipped)" "| [bendit] 3 turns ended with code NOT verified in the last 7 days: the Stop gate let them through (.claude/.bendit-state/let-through-*)."
+has "  ...and the toast says so" "toast: brief: main · 0 uncommitted · 3 unverified turns"
+rm "$T/b-unverified/.claude/.bendit-state/let-through-s1" "$T/b-unverified/.claude/.bendit-state/let-through-s2"
+brief "unverified-turns-none" --cwd "$T/b-unverified"
+count "no unverified turns -> no [bendit] line" '\[bendit\]' 0
+
 mk "$T/b-dead"; printf 'APP_URL=https://x.invalid\n' > "$T/b-dead/.env.local"
 conf "$T/b-dead" '{"probe_env_vars": ["APP_URL"]}'
 brief "probe-dead-host" --cwd "$T/b-dead"

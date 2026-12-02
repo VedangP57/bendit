@@ -272,7 +272,7 @@ What is a wall and what is a suggestion:
 | | What | When it is on |
 |---|---|---|
 | **Enforced** | destructive shell commands ([full list](docs/reference.md#the-bash-guard)) | always |
-| **Enforced** | ending a turn that changed code without your check passing (refused once per turn) | always; your check runs once you approve it |
+| **Enforced** | ending a turn that changed code without your check passing (refused again only when code changed since, at most 3 times a turn) | always; your check runs once you approve it |
 | **Enforced** | zsh word-splitting mistakes (`for f in $files`) | when your shell is zsh |
 | **Enforced** | parsing the output of `ls` | when setup found `ls` is an alias or function (recorded in `.claude/bendit.json`) |
 | **Enforced** | edits to generated `*.gen.*` files; allocations in `*.hot.*` files | when you name files that way |
@@ -375,12 +375,16 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   variable (`p=...`) and a later call reads `"$p"`, the guard cannot see where
   `$p` points and the read is not caught.
 - **bendit's test check inside a bendit-flow run.** bendit-flow's
-  continue-workflow step marks the turn as a repeat stop, so bendit's end-of-turn
-  gate may let one stop through without running your tests. Known limit; a fix
-  is planned.
-- **It refuses once per turn.** If the agent tries to stop a second time in the
-  same turn, the turn ends and you are told the code is NOT verified. A gate
-  that refused forever would trap the session.
+  continue-workflow step marks every later stop of the turn as a repeat stop.
+  bendit's end-of-turn gate refuses such a stop again whenever code changed
+  since its own last refusal, but at most 3 times a turn. A bendit-flow run can
+  be one long turn, so past the third refusal later changes in it end the turn
+  without your tests running: you are told, and the next session's brief
+  counts it.
+- **It refuses at most 3 times per turn, and only on progress.** If the agent
+  stops again with nothing changed since the last refusal, or after the third,
+  the turn ends and you are told the code is NOT verified; the session brief
+  counts these turns. A gate that refused forever would trap the session.
 - **There is a visible escape hatch.** The agent can skip the end-of-turn check
   by writing a one-line reason. You are always shown that reason.
 - **Your check runs with your permissions.** Once you approve it, the Stop gate
@@ -432,7 +436,7 @@ flowchart TD
     F -->|no| E["Turn ends"]
     F -->|yes| H["Run the check you approved"]
     H -->|passes| E
-    H -->|fails or not approved| K["Stop refused once, so the agent keeps working. A second stop ends the turn and you are told it is NOT verified"]
+    H -->|fails or not approved| K["Stop refused, so the agent keeps working. A stop with nothing new since, or after 3 refusals, ends the turn and you are told it is NOT verified"]
     K --> T
 ```
 

@@ -34,6 +34,12 @@ own data.
   `bendit-state-write`). Reading stays allowed, and so does the skip note the
   Stop gate asks for. Best effort for the shell: a path built inside a script
   or held in a variable from an earlier call is not caught.
+- **A second refusal on progress, and an unverified-turn count.** When a Stop
+  hook already refused this turn (bendit's own gate, or bendit-flow's
+  continue-workflow), bendit's Stop gate refuses again if code changed since its
+  last refusal, at most 3 times a turn; before, it never refused a repeat stop.
+  Every turn that still ends unverified is recorded, and the session brief
+  says how many there were in the last 7 days.
 - **bendit-flow is set up to be built and tested on macOS and Linux** in CI
   (by design: no CI run on GitHub yet), and a release-consistency check fails when a version number is out of step across
   the files that carry it.
@@ -93,9 +99,12 @@ In plain words, what a review of bendit-flow found and this release closes:
 - Real `claude` and `codex` plugin commands used by the installer have not yet
   been run by the owner against the release; the installer's own tests use
   stand-ins.
-- **bendit's end-of-turn test check inside a bendit-flow run.** bendit-flow's
-  continue-workflow step marks the turn as a repeat stop, so bendit's Stop gate
-  may let one stop through unverified. A fix is planned.
+- **bendit's end-of-turn test check inside a bendit-flow run.** bendit's Stop
+  gate now refuses a repeat stop again when code changed since its own last
+  refusal, whichever hook marked the stop as a repeat, up to 3 refusals a turn.
+  Past the third, or with nothing new since the last, a stop is let through
+  unverified (said to you, and counted by the session brief). A bendit-flow
+  run can be one long turn, so it can reach that limit.
 - `bendit-flow update` for Codex only is refused offline or with
   `--pre-release`; a release candidate cannot be installed alongside Claude;
   if Codex's marketplace re-add fails mid-update there is no rollback, and

@@ -270,7 +270,7 @@ same command. Which install Claude Code loads in that case is unverified.
 | **Enforced** | ending a turn that edited code without running the project's verification command | `Stop` hook runs `.claude/verify-harness`; an escape exists and is always shown to you |
 | **Enforced** | a web app's behaviour in a real browser: a `scenarios/<name>.json` in the generated verify skill is run in Google Chrome by `lib/drive/drive.mjs` (Playwright 1.65.1, which `scripts/drive-setup.sh` installs into bendit's cache, never into the project; no browser is downloaded); only as far as your harness runs the verify skill's `verify`; not yet measured | the Stop gate runs the harness, `verify` runs every scenario, and a failing scenario fails the harness |
 | Check | that every guard can still run and refuse (python3 missing, a folder macOS made unreadable, a broken install) | `SessionStart` hook: silent when healthy; otherwise tells you and the agent which guards are off and how to fix it. Run `/bendit:doctor` any time |
-| Advice | a session-start brief: branch, push state, uncommitted files, other worktrees (other checkouts of the same repo) with unfinished work, and only the liveness probes the project lists; only where `session-brief` is on; not yet measured | `SessionStart` hook (startup and clear); it never blocks, and a malformed config is an alarm in the brief |
+| Advice | a session-start brief: branch, push state, uncommitted files, other worktrees (other checkouts of the same repo) with unfinished work, how many turns the Stop gate let end with code NOT verified in the last 7 days, and only the liveness probes the project lists; only where `session-brief` is on; not yet measured | `SessionStart` hook (startup and clear); it never blocks, and a malformed config is an alarm in the brief |
 | Advice | after an edit: band-aid patterns (a `catch` that returns success, an added `@ts-ignore`, comments excusing a workaround, `?? {}` or an empty `try/catch` as the only change), a `NEXT_PUBLIC_*` key used to authorize, a `'use client'` file touching a service-role credential, an RLS-bypassing client without `server-only`, and shell traps (exit status after a pipe, `timeout` absent on macOS) | `PostToolUse` hook: speaks after the tool ran and cannot block; ends "Address these now or say explicitly why each does not apply." |
 | Advice | after an edit: a plan under `docs/superpowers/plans/` is linted for the sections and task shape the plan format requires; a TypeScript module in a plugin mod (a directory holding `hooks.json`) is checked for a sibling export it uses but never imports; not yet measured | folded into the post-edit review; a note to the agent, never a block, and a crash in either check yields no note |
 | Advice | a command that hid its errors (`2>/dev/null`) and printed nothing: "that command hid its errors and returned nothing, so it has told you nothing." | `PostToolUse` hook; warns, never blocks, because hiding errors is often legitimate |
@@ -566,8 +566,14 @@ hook's own timeout.
 
 **The escape hatch is visible.** The agent can record
 `echo "<one-line reason>" > <repo>/.claude/.bendit-state/skipped-<session>`;
-you see "verification skipped: …". A second stop in the same turn is allowed
-once, and shown. Any stop that rests on evidence a file could fake is said to
+you see "verification skipped: …". A stop that arrives after a Stop hook
+already refused this turn (`stop_hook_active`, set by this gate or by another,
+such as bendit-flow's continue-workflow) is refused again only when something
+was marked since this gate's last refusal (or it has not refused yet), at most
+3 times a turn; its count lives in the session index (`refusals/<session>`).
+Otherwise it is allowed, shown to you, and recorded in
+`.claude/.bendit-state/let-through-<session>`, which the session brief counts
+("N turns ended with code NOT verified in the last 7 days"). Any stop that rests on evidence a file could fake is said to
 you, for example `[bendit] <name>: verified by /bendit:verify at <time>`.
 
 **Known gaps** (in the gate's header): its state files are guarded (an Edit or

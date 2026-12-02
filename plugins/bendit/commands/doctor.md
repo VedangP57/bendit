@@ -16,7 +16,15 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/installed-versions.py" --root .
 
 1. **selfcheck** fires one known-bad probe at every hook in `hooks/hooks.json`,
    run the way Claude Code runs it. A row marked `OFF` is a guard protecting
-   nothing: it could not start, crashed, or let the probe through.
+   nothing: it could not start, crashed, or let the probe through. A row marked
+   `WARN` is an optional hook (advice only, named on the `optional` line under
+   the table): it is not running, but it never refuses anything, so no guard is
+   lost. Report it as WARN, never as OFF. Every failing row is followed by a
+   `fix:` line: give that fix. The last line, `verdict: READY|DEGRADED|BLOCKED --
+   <why>`, is the summary: READY (every hook answered), DEGRADED (every guard
+   answered, an optional hook did not) or BLOCKED (a guard is OFF or could not
+   be checked). `selfcheck.py --json` prints the same as one JSON object for a
+   program (exit 0 READY, 1 BLOCKED, 3 DEGRADED); you do not need it here.
 2. **selfcheck --features** prints this project's `.claude/bendit.json` (the path given is resolved to its git root, so it works from a subfolder, else used as given; `$CLAUDE_PROJECT_DIR` is read only when no path is given; the path used is printed) as a
    table (`feature | on/off | why`), then one `add-on scope:` line. When that
    line says `bendit-web is installed for every project, not only this one`,
@@ -108,7 +116,8 @@ Never say bendit is active in this window without that refusal.
 If a command itself fails to start (`python3: command not found`, `Operation
 not permitted`), that is the finding: report it as every guard OFF.
 
-Then print ONE table, a row per check from the first three outputs (a row per feature
+Then print ONE table: first a `verdict` row (selfcheck's READY, DEGRADED or
+BLOCKED, with its why as the detail), then a row per check from the first three outputs (a row per feature
 from the features table, and one for the add-on scope line) and one `live test`
 row (PASS, not a pass with what came back, or `skipped` with why), one `window` row (`live`, `not live` or `unknown`, with the line's text as the detail), one `host` row (`Claude Code`, `Grok Build` or `unknown`), both before the `version` row, one `version` row: the `running: bendit <version>` line
 and the `copy:` line (and its `note:` line, if any), and one row per checkout from installed-versions (WARN
@@ -119,7 +128,9 @@ without rewording their results:
 |---|---|---|---|
 
 Every row is rung 4 (run, output read), except a live test PASS, which is rung 5. `OFF` (selfcheck) is a guard
-protecting nothing: a failure. `UNUSED` (prove.sh's `feature:` rows) is a
+protecting nothing: a failure. `WARN` (selfcheck) is an optional advice hook
+that is not running: a warning, not a failure, and never a reason to say a
+guard is off. `UNUSED` (prove.sh's `feature:` rows) is a
 feature this project does not use, with the reason beside it: not a failure,
 report the reason as given. A feature `off` in the features table is that same
 state; never call it `OFF`, which is reserved for a broken guard. Under it, for each failing row, say

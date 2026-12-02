@@ -40,6 +40,11 @@ own data.
   last refusal, at most 3 times a turn; before, it never refused a repeat stop.
   Every turn that still ends unverified is recorded, and the session brief
   says how many there were in the last 7 days.
+- **Doctor tiers.** `/bendit:doctor`'s self-check ends with one verdict line:
+  READY, DEGRADED (only an optional advice hook is not running) or BLOCKED (a
+  guard is off or could not be checked). Advice hooks are marked `optional`
+  and their rows are at worst WARN, every failing row has a fix line, and
+  `selfcheck.py --json` gives the same to a program (exit 0, 3 or 1).
 - **bendit-flow is set up to be built and tested on macOS and Linux** in CI
   (by design: no CI run on GitHub yet), and a release-consistency check fails when a version number is out of step across
   the files that carry it.

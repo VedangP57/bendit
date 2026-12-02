@@ -174,6 +174,59 @@ if [ -z "$PY_GIVEN" ]; then
 fi
 
 echo
+echo "DOCTOR TIERS -- READY, DEGRADED, BLOCKED"
+# One verdict line says whether the session is protected: READY (every hook
+# answered), DEGRADED (only an OPTIONAL hook -- advice, never a guard -- failed:
+# its row is WARN, never OFF) or BLOCKED (a guard is OFF or could not be
+# checked). Every failing row has a fix line. --json says the same to a program.
+v="$("$PY" "$KIT/scripts/selfcheck.py" --verbose)"; rc=$?
+has "healthy: the verdict line is READY" "verdict: READY -- every hook answered its probe" "$v"
+chk "  ...exit 0" "$rc" 0
+has "  ...the optional rows are named" "optional (advice; at worst WARN):" "$v"
+j="$("$PY" "$KIT/scripts/selfcheck.py" --json)"; rc=$?
+chk "--json healthy: exit 0" "$rc" 0
+chk "  ...one JSON object with the verdict, every row ok, tiers set" "$(printf '%s' "$j" | "$PY" -c '
+import json, sys
+d = json.load(sys.stdin)
+rows = {r["hook"]: r for r in d["hooks"]}
+print(d["verdict"], d["total"] == len(d["hooks"]) > 0, all(r["result"] == "ok" for r in d["hooks"]),
+      rows["block-dangerous-bash.py"]["tier"], rows["warn-suppressed-stderr.py"]["tier"],
+      rows["post-edit-review.py"]["tier"], rows["session-brief.py --hook"]["tier"],
+      rows["require-verification.py"]["tier"])')" "READY True True required optional optional optional required"
+
+K="$T/kit-optional"; kitcopy "$K"
+printf 'import sys\nsys.exit(1)\n' > "$K/scripts/warn-suppressed-stderr.py"
+v="$("$PY" "$K/scripts/selfcheck.py" --verbose)"; rc=$?
+[ -z "$PY_GIVEN" ] && expect_capture "an OPTIONAL hook broken, --verbose (DEGRADED)" "$PY" "$K/scripts/selfcheck.py" --verbose
+has "optional hook broken: its row is WARN, not OFF" "warn-suppressed-stderr.py      | PostToolUse Bash" "$v"
+has "  ...WARN" "| WARN" "$v"
+hasnt "  ...and nothing is OFF" "| OFF" "$v"
+has "  ...with a fix line" "  fix: " "$v"
+has "  ...the verdict is DEGRADED" "verdict: DEGRADED -- every guard answered; 1 optional hook did not (WARN above)" "$v"
+chk "  ...exit 3 (degraded, not blocked)" "$rc" 3
+j="$("$PY" "$K/scripts/selfcheck.py" --json)"; rc=$?
+chk "  ...--json says DEGRADED, the row WARN with a fix, exit 3" "$(printf '%s' "$j" | "$PY" -c '
+import json, sys
+d = json.load(sys.stdin)
+r = [x for x in d["hooks"] if x["hook"] == "warn-suppressed-stderr.py"][0]
+print(d["verdict"], r["result"], bool(r["fix"]), bool(r["error"]))') $rc" "DEGRADED WARN True True 3"
+hook "$K"
+has "  ...at session start it is said as a WARN" "WARN" "$(field systemMessage)"
+hasnt "  ...never as a guard that is OFF" "OFF" "$(field systemMessage)"
+
+K="$T/kit-blocked"; kitcopy "$K"
+printf 'import sys\nsys.exit(0)\n' > "$K/scripts/block-dangerous-bash.py"
+printf 'import sys\nsys.exit(1)\n' > "$K/scripts/warn-suppressed-stderr.py"
+v="$("$PY" "$K/scripts/selfcheck.py" --verbose)"; rc=$?
+[ -z "$PY_GIVEN" ] && expect_capture "a guard OFF and an optional hook broken, --verbose (BLOCKED)" "$PY" "$K/scripts/selfcheck.py" --verbose
+has "a guard OFF: the verdict is BLOCKED" "verdict: BLOCKED -- 1 guard is OFF or unchecked; also 1 optional hook WARN" "$v"
+chk "  ...exit 1" "$rc" 1
+chk "  ...a fix line for EACH failing row" "$(grep -c '^  fix: ' <<<"$v")" 2
+j="$("$PY" "$K/scripts/selfcheck.py" --json)"; rc=$?
+chk "  ...--json says BLOCKED, exit 1" "$(printf '%s' "$j" | "$PY" -c '
+import json, sys; print(json.load(sys.stdin)["verdict"])') $rc" "BLOCKED 1"
+
+echo
 echo "A GUARD THAT CANNOT BE READ -- the macOS case"
 # Asserted directly, NOT snapshotted: root reads everything, so this case can
 # only run for a normal user, and a snapshot that depends on the uid would fail

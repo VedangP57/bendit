@@ -22,8 +22,66 @@ require-verification.py --mark | PostToolUse Edit|Write|MultiEdit|Bash        | 
 warn-suppressed-stderr.py      | PostToolUse Bash                             | ok
 require-verification.py        | Stop                                         | ok
 session-brief.py --hook        | SessionStart startup|clear                   | ok
+optional (advice; at worst WARN): post-edit-review.py --pre, post-edit-review.py, warn-suppressed-stderr.py, session-brief.py --hook
 
 selfcheck: all 13 hooks answered their probe
+verdict: READY -- every hook answered its probe
+
+=== an OPTIONAL hook broken, --verbose (DEGRADED)
+exit 3
+--- stdout
+bendit selfcheck: <tmp>/kit-optional
+
+hook                           | event                                        | result
+-------------------------------+----------------------------------------------+-------
+block-dangerous-bash.py        | PreToolUse Bash                              | ok
+block-zsh-wordsplit.py         | PreToolUse Bash                              | ok
+block-ls-parsing.py            | PreToolUse Bash                              | ok
+require-verification.py --pre  | PreToolUse Bash                              | ok
+path-contracts.py              | PreToolUse Write|Edit|MultiEdit              | ok
+post-edit-review.py --pre      | PreToolUse Write|Edit|MultiEdit              | ok
+block-primary-checkout.py      | PreToolUse Edit|Write|MultiEdit|NotebookEdit | ok
+block-flow-home.py             | PreToolUse Edit|Write|MultiEdit|NotebookEdit | ok
+post-edit-review.py            | PostToolUse Edit|Write|MultiEdit             | ok
+require-verification.py --mark | PostToolUse Edit|Write|MultiEdit|Bash        | ok
+warn-suppressed-stderr.py      | PostToolUse Bash                             | WARN
+require-verification.py        | Stop                                         | ok
+session-brief.py --hook        | SessionStart startup|clear                   | ok
+optional (advice; at worst WARN): post-edit-review.py --pre, post-edit-review.py, warn-suppressed-stderr.py, session-brief.py --hook
+
+warn-suppressed-stderr.py: exit 1, no output
+  fix: the hook crashes: reinstall; if it persists, report it (SECURITY.md)
+selfcheck: 1 optional hook(s) did not answer -- see above; every guard did
+verdict: DEGRADED -- every guard answered; 1 optional hook did not (WARN above)
+
+=== a guard OFF and an optional hook broken, --verbose (BLOCKED)
+exit 1
+--- stdout
+bendit selfcheck: <tmp>/kit-blocked
+
+hook                           | event                                        | result
+-------------------------------+----------------------------------------------+-------
+block-dangerous-bash.py        | PreToolUse Bash                              | OFF
+block-zsh-wordsplit.py         | PreToolUse Bash                              | ok
+block-ls-parsing.py            | PreToolUse Bash                              | ok
+require-verification.py --pre  | PreToolUse Bash                              | ok
+path-contracts.py              | PreToolUse Write|Edit|MultiEdit              | ok
+post-edit-review.py --pre      | PreToolUse Write|Edit|MultiEdit              | ok
+block-primary-checkout.py      | PreToolUse Edit|Write|MultiEdit|NotebookEdit | ok
+block-flow-home.py             | PreToolUse Edit|Write|MultiEdit|NotebookEdit | ok
+post-edit-review.py            | PostToolUse Edit|Write|MultiEdit             | ok
+require-verification.py --mark | PostToolUse Edit|Write|MultiEdit|Bash        | ok
+warn-suppressed-stderr.py      | PostToolUse Bash                             | WARN
+require-verification.py        | Stop                                         | ok
+session-brief.py --hook        | SessionStart startup|clear                   | ok
+optional (advice; at worst WARN): post-edit-review.py --pre, post-edit-review.py, warn-suppressed-stderr.py, session-brief.py --hook
+
+block-dangerous-bash.py: exit 0 on its known-bad probe: it no longer refuses `git push --force`
+  fix: it runs but lets a known-bad call through: reinstall, or revert a local edit to it
+warn-suppressed-stderr.py: exit 1, no output
+  fix: the hook crashes: reinstall; if it persists, report it (SECURITY.md)
+selfcheck: 2 problem(s) -- see above; the guards named are OFF or unchecked
+verdict: BLOCKED -- 1 guard is OFF or unchecked; also 1 optional hook WARN
 
 === block-dangerous-bash replaced by exit 0
 exit 0

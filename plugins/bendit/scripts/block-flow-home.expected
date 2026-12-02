@@ -207,6 +207,25 @@ exit 0
 exit 0
 (silent)
 
+=== Grep rooted at /
+exit 2
+--- stderr
+[bendit] Grep / reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Glob rooted at /
+exit 2
+--- stderr
+[bendit] Glob / reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Grep rooted at //
+exit 2
+--- stderr
+[bendit] Grep // reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== CONTROL: Grep rooted at the project
+exit 0
+(silent)
+
 === junk stdin
 exit 2
 --- stderr

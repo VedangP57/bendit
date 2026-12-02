@@ -98,6 +98,14 @@ chk 0 "Glob **/*.ts in the repo"            "$(p Glob "$REPO" pattern '**/*.ts')
 chk 0 "a file merely named .bendit-flow.md" "$(p Read "$REPO" file_path "$REPO/.bendit-flow.md")"
 chk 0 "a tool it does not judge"            "$(p Task "$REPO" prompt x)"
 
+echo "--- a search rooted at / (final review, Important 2)"
+# _inside(home, "/") compared against "//", so a Grep rooted at the root
+# walked into the home while one rooted at ~ was refused.
+chk 2 "Grep rooted at /"                    "$(p Grep "$REPO" pattern enc:v1 path '/')"
+chk 2 "Glob rooted at /"                    "$(p Glob "$REPO" pattern '**/token.key' path '/')"
+chk 2 "Grep rooted at //"                   "$(p Grep "$REPO" pattern enc:v1 path '//')"
+chk 0 "CONTROL: Grep rooted at the project" "$(p Grep "$REPO" pattern enc:v1 path "$REPO")"
+
 echo "--- it fails closed"
 chk 2 "junk stdin"                          'not json'
 chk 2 "payload is a list"                   '[1]'

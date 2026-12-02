@@ -71,7 +71,10 @@ def _inside(p, home):
     """Casefolded: a case-insensitive volume (macOS's default) opens
     ~/.BENDIT-FLOW as the home."""
     p, home = p.casefold(), home.casefold()
-    return p == home or p.startswith(home + '/')
+    # Both sides end in exactly one `/`: the root itself ("/") used to be
+    # compared as "//", so a search rooted at / was not "above" the home
+    # (final review, Important 2).
+    return p == home or p.startswith(home.rstrip('/') + '/')
 
 
 def _same_folder(p, home):
@@ -302,6 +305,8 @@ def _record_fire(payload, rule, preview):
 
 
 if __name__ == '__main__':
+    import guard_deadline   # refuse, never time out (final security review, I2)
+    guard_deadline.start('block-flow-home')
     try:
         code = main()
     except BaseException as exc:  # noqa: B036 -- a guard that cannot finish refuses

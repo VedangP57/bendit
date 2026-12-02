@@ -1083,9 +1083,11 @@ describe("runs page in a browser", () => {
   test("SC126 (SC41): picking alex-gh in Started by, or searching alex@, narrows All to alex-gh's 2 runs, and Priya's blocked run keeps its banner", async () => {
     await page.goto(viewer.origin);
     await until("document.querySelectorAll('#who option').length === 3");
+    // People in alphabetical order (localeCompare): alex before Priya, whatever the case. The
+    // fixture names were renamed for the release and this line kept their old order.
     expect(
       await evaluate("[...document.querySelectorAll('#who option')].map((o) => o.textContent)"),
-    ).toEqual(["Anyone", "Priya (priya-gh)", "alex-gh (alex-gh)"]);
+    ).toEqual(["Anyone", "alex-gh (alex-gh)", "Priya (priya-gh)"]);
 
     await page.selectOption("#who", { label: "alex-gh (alex-gh)" });
     await until(`${allCount} === "2"`);

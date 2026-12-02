@@ -2481,7 +2481,16 @@ def _could_be_bendit(w: str) -> bool:
     return _unknown_word(w)
 
 
+def _unquoted(command: str) -> str:
+    """The command with quotes and backslashes gone: a cheap first look that a
+    spelling split by quotes or escapes cannot hide from."""
+    return re.sub(r'[\'"\\]', '', command).casefold()
+
+
 def disables_bendit(command: str, simples) -> bool:
+    flat = _unquoted(command)
+    if 'plugin' not in flat and '$' not in flat and '`' not in flat:
+        return False
     for s in simples:
         raw = s.cmd.argv if s.cmd.argv else s.argv
         a = s.argv
@@ -2527,6 +2536,9 @@ _FLOW_LOOSEN = ('--auto-approve', '--allow-trust-writes', '--allow-project-mcp',
 
 
 def flow_self_approval(command: str, simples):
+    flat = _unquoted(_dollar_unescape(command))
+    if not _LOOPBACK.search(flat) and 'flow' not in flat:
+        return None
     for c in lex(command).cmds:
         argv = unwrap(c.argv)
         if _inert(argv, c):

@@ -68,6 +68,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 
 PREVIEW_MAX = 120
 LOG_NAME = 'fires.jsonl'
@@ -384,11 +385,15 @@ def record(project_root, guard: str, rule: str, command_preview: str) -> None:
             return
     except BaseException:
         pass
-    old = None
+    old, prev, t0 = None, 0.0, time.monotonic()
     try:
         if hasattr(signal, 'setitimer'):
+            # Keep the hooks.json wrapper's pending wall clock (R-3): this
+            # timer never cancels it, and it is re-armed afterwards.
             old = signal.signal(signal.SIGALRM, _on_alarm)
-            signal.setitimer(signal.ITIMER_REAL, 1.5)
+            prev = signal.setitimer(signal.ITIMER_REAL, 1.5)[0]
+            if 0 < prev < 1.5:
+                signal.setitimer(signal.ITIMER_REAL, prev)
         entry = {
             'ts': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
             'guard': str(guard),
@@ -404,5 +409,7 @@ def record(project_root, guard: str, rule: str, command_preview: str) -> None:
             try:
                 signal.setitimer(signal.ITIMER_REAL, 0)
                 signal.signal(signal.SIGALRM, old)
+                if prev > 0:
+                    signal.setitimer(signal.ITIMER_REAL, max(prev - (time.monotonic() - t0), 0.001))
             except BaseException:
                 pass

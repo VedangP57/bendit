@@ -411,8 +411,12 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   from the pieces it can know. An agent set on dodging it can often find a
   spelling it does not catch (for example, a path or program assembled at
   run time inside a script file). Do not rely on it to stop a hostile agent.
-  A guard that runs out of time refuses the call: past 7 seconds, or for a
-  command over 200,000 characters or with more than 1,000 `cd`s.
+  A guard that runs out of time refuses the call: its hook wrapper stops it
+  at 8 seconds with an alarm outside Python (below Claude Code's 10-second
+  timeout, which would let the call run), and it refuses at once a command
+  over 200,000 characters or with more than 1,000 `cd`s. Without `perl` on
+  the PATH only the guard's own 7-second watchdog is left, and that cannot
+  stop Python in the middle of one long step.
 - **It reads shell commands, not intentions.** A command hidden behind a
   variable, inside a script file (`bash clean.sh`), over `ssh`, in
   `psql -f drop.sql`, or in a perl or ruby one-liner gets through.

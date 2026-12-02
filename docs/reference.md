@@ -294,10 +294,17 @@ itself, and `/bendit:doctor` reports it as broken, not ok
 gate: an exit that is neither 0 nor 2 (a script that does not parse, a kill,
 a missing `python3`) refuses with exit 2 and says so; the Stop gate's wrapper
 refuses the first stop and lets a repeat stop through with a message, as the
-gate's own crash rule does. A guard that runs out of time refuses too: each
-starts a 7-second watchdog (`guard_deadline.py`), below the 10-second hook
-timeout that would let the call through, and the Bash guard refuses at once a
-command over 200,000 characters or with more than 1,000 `cd`s. Not covered: a
+gate's own crash rule does. A guard that runs out of time refuses too. Each
+wrapper runs Python under `perl -e 'alarm N; exec @ARGV'` (N = 8 s for the
+guards, `--pre`, `--mark` and the other PostToolUse hooks, 9 s at session
+start, 350 s for the Stop gate; every one below its hook timeout) and turns
+the alarm (exit 142) into exit 2 with a plain message: a signal, so it fires
+even while Python is inside one long regex, where a thread cannot. The guards'
+own short alarms (the Bash guard's per-glob alarm, `fire_log`'s write timer)
+re-arm the wrapper's pending one. Without `perl` the wrapper runs Python
+directly, and only each guard's 7-second watchdog (`guard_deadline.py`, a
+thread) is left. The Bash guard also refuses at once a command over 200,000
+characters or with more than 1,000 `cd`s. Not covered: a
 helper that calls `os._exit(0)` ends the process before any handler runs.
 
 Every git call a hook makes goes through `safe_git.py`: `-c core.fsmonitor=false

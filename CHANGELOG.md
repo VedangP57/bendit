@@ -219,7 +219,10 @@ closes (each with a test that failed first):
   any other; before, every Bash rule missed it.
 - **A guard that runs out of time refuses.** A guard Claude Code stops at its
   timeout lets the call through, and a long command could cause that. Each
-  bendit guard now refuses after 7 seconds, and refuses at once a command over
+  bendit hook now runs under a hard alarm in its `hooks.json` wrapper (8
+  seconds for a guard, which then refuses; `perl` does the timing, as in
+  bendit-flow), a padded command no longer slows the Bash guard (40,000
+  spaces took 11 s), and the guard refuses at once a command over
   200,000 characters or with more than 1,000 `cd`s; bendit-flow's guards do
   the same under a 25-second alarm.
 - **The agent cannot approve its own bendit-flow run** (best effort). A shell

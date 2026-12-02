@@ -2166,6 +2166,25 @@ if [ "$wd" = 2 ] && [ "$took" -lt 9 ] && grep -q 'could not finish checking this
   printf '  ok    %-46s\n' "I2: a check that never ends -> refused at 7 s"; pass=$((pass+1))
 else printf '  FAIL  %-46s exit %s after %ss: %s\n' "I2: a check that never ends -> refused at 7 s" "$wd" "$took" "$(head -c 200 "$WD/err")"; fail=$((fail+1)); fi
 rm -rf "$WD"
+# R-3 (final re-review): a command padded with a long run of spaces made one
+# regex (_ASSIGN_RE) quadratic -- 11 s for 40,000 spaces -- and a thread
+# watchdog cannot fire while `re` holds the GIL, so the hook timed out and the
+# call ran. Now the scan is linear: the refusal comes in well under the 7 s.
+r3e=$(mktemp)
+for nsp in 40000 70000; do
+  pad=$(printf '%*s' "$nsp" '')
+  t0=$(python3 -c 'import time; print(time.time())')
+  python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "rm -rf ~/work$pad" \
+    | python3 "$D/block-dangerous-bash.py" >/dev/null 2>"$r3e"; r3=$?
+  took=$(python3 -c "import time; print(round(time.time() - $t0, 1))")
+  if [ "$r3" = 2 ] && python3 -c "import sys; sys.exit(0 if $took < 3 else 1)" && grep -q 'recursive delete' "$r3e"; then
+    printf '  ok    %-46s\n' "R-3: rm -rf ~/work + $nsp spaces -> refused in ${took}s"; pass=$((pass+1))
+  else printf '  FAIL  %-46s exit %s after %ss: %s\n' "R-3: rm -rf ~/work + $nsp spaces -> refused under 3 s" "$r3" "$took" "$(head -c 200 "$r3e")"; fail=$((fail+1)); fi
+done
+rm -f "$r3e"
+pad=$(printf '%*s' 40000 '')
+run 0 "R-3 CONTROL: echo hi + 40,000 spaces -> allowed"   "echo hi$pad"
+run 2 "R-3: a=1 + 40,000 spaces + rm -rf ~/work -> refused" "a=1$pad rm -rf ~/work"
 
 echo
 echo "WHAT IT SAYS (snapshot)"

@@ -31,6 +31,7 @@ import re
 import shlex
 import signal
 import sys
+import time
 import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -3490,7 +3491,12 @@ def _substitute_assigns(word: str):
     return forms
 
 
-_ASSIGN_RE = re.compile(r'(?:^|[;&|\n(]|\bexport\s+|\s)\s*([A-Za-z_]\w*)=((?:"[^"]*"|\'[^\']*\'|[^\s;&|)])*)')
+# A name starts at the start, or right after whitespace or one of ;&|( (the
+# old `(?:...|\s)\s*` prefix allowed exactly these). As a one-character
+# lookbehind, every start is tried once: the old prefix re-scanned the rest of
+# a whitespace run from each of its positions, quadratic -- 40,000 spaces took
+# 11 s, past the hook timeout, and the call ran (final re-review, R-3).
+_ASSIGN_RE = re.compile(r'(?<![^\s;&|(])([A-Za-z_]\w*)=((?:"[^"]*"|\'[^\']*\'|[^\s;&|)])*)')
 
 
 def _assignments(command: str):
@@ -3615,10 +3621,15 @@ def _glob_walk_hits(pattern: str) -> bool:
     _GLOB_SECONDS; past either it raises, and the caller refuses."""
     def stop(_sig, _frame):
         raise _GlobTimeout('glob took too long')
-    old = None
+    # The hooks.json wrapper's wall clock (R-3) is a SIGALRM already pending
+    # in this process: this alarm must not cancel it. Its time left is kept,
+    # this glob gets no longer than that, and it is re-armed afterwards.
+    old, prev, t0 = None, 0.0, time.monotonic()
     try:
         old = signal.signal(signal.SIGALRM, stop)
-        signal.alarm(_GLOB_SECONDS)
+        prev = signal.setitimer(signal.ITIMER_REAL, _GLOB_SECONDS)[0]
+        if 0 < prev < _GLOB_SECONDS:
+            signal.setitimer(signal.ITIMER_REAL, prev)
     except (ValueError, AttributeError, OSError):
         old = None
     try:
@@ -3657,8 +3668,10 @@ def _glob_walk_hits(pattern: str) -> bool:
         return False
     finally:
         if old is not None:
-            signal.alarm(0)
+            signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, old)
+            if prev > 0:
+                signal.setitimer(signal.ITIMER_REAL, max(prev - (time.monotonic() - t0), 0.001))
 
 
 def _in_a_home(path: str) -> bool:

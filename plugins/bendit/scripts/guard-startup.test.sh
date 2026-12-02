@@ -298,6 +298,97 @@ cmds = [h["command"] for e in d["hooks"].values() for g in e for h in g["hooks"]
 want = [c for c in cmds if "could not finish (exit" in c or "Stop gate" in c or "selfcheck.py" in c]
 print(len(want), all(probes.PLUGIN_HASH_SH in c for c in want))' "$KIT")" "10 True"
 
+echo; echo "R-3: A HARD WALL CLOCK IN EVERY hooks.json WRAPPER (final re-review)"
+# The guards' 7 s watchdog is a thread: it cannot fire while Python is inside
+# one long regex (re holds the GIL), so a hook ran past its 10 s timeout and
+# Claude Code let the call run -- `rm -rf ~/work` plus 70,000 spaces deleted
+# a temp ~/work. Each wrapper now runs Python under `perl -e 'alarm N; exec'`
+# (8 s for a guard, below the 10 s hook timeout) and refuses on the alarm.
+# Everything runs against a temp HOME; nothing outside it is touched.
+H3="$T/home3"; IR3="$H3/.claude/plugins/cache/bendit/bendit/0.6.0"
+rm -rf "$IR3"; mkdir -p "$IR3" "$H3/work"; cp -R "$KIT/hooks" "$KIT/scripts" "$IR3/"; rm -rf "$IR3/scripts/__pycache__"
+echo keep > "$H3/work/file"
+r3env() { env HOME="$H3" CLAUDE_PLUGIN_ROOT="$IR3" BENDIT_VERIFY_INDEX="$T/idx3" "$@"; }
+r3rec() { "$PY" -c 'import os, sys; sys.path.insert(0, sys.argv[1] + "/scripts"); import probes
+f = probes.plugin_record(sys.argv[2], "r3", sys.argv[1]); os.makedirs(os.path.dirname(f), exist_ok=True)
+open(f, "w").write(probes.plugin_digest(sys.argv[1]) + "\n")' "$IR3" "$T/idx3"; }
+# timed <cmd> <payload-file>: "exit seconds" of the hooks.json command, cut off at 25 s
+timed() { r3env "$PY" -c 'import subprocess, sys, time
+t = time.time()
+import os, signal
+p = subprocess.Popen(["sh", "-c", sys.argv[1]], stdin=open(sys.argv[2]), stdout=subprocess.DEVNULL,
+                     stderr=open(sys.argv[3], "w"), start_new_session=True)
+try:
+    rc = p.wait(timeout=25)
+except subprocess.TimeoutExpired:
+    os.killpg(p.pid, signal.SIGKILL)   # never leave a stuck guard behind
+    p.wait()
+    rc = "hung"
+print(rc, int(time.time() - t))' "$1" "$2" "$T/r3.err"; }
+bashcmd=$(hookcmd PreToolUse "/scripts/block-dangerous-bash.py\"")
+pad=$(printf '%*s' 70000 '')
+"$PY" -c 'import json,sys;print(json.dumps({"session_id":"r3","tool_name":"Bash","cwd":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))' \
+  "rm -rf ~/work$pad" "$T/outside" > "$T/r3.json"
+r3rec
+read -r rc secs <<<"$(timed "$bashcmd" "$T/r3.json")"
+chk "R-3 repro: rm -rf ~/work + 70,000 spaces through the real wrapper -> refused" "$rc" 2
+chk "  ...well inside the hook's 10 s" "$([ "$secs" -lt 8 ] && echo fast || echo "slow ${secs}s")" fast
+chk "  ...and the temp ~/work is still there (nothing ran it)" "$(cat "$H3/work/file" 2>/dev/null)" keep
+# A guard stuck inside one regex (the GIL held, so its own watchdog cannot fire).
+"$PY" - "$IR3/scripts/block-dangerous-bash.py" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+tail = "\nif __name__ == '__main__':\n    try:\n        _code = main()"
+assert s.count(tail) == 1
+s = s.replace(tail, "\ndef _verdict(command):\n    re.match(r'(\\s*)*x', ' ' * 40)\n" + tail)
+open(p, 'w').write(s)
+PY
+r3rec
+"$PY" -c 'import json,sys;print(json.dumps({"session_id":"r3","tool_name":"Bash","cwd":sys.argv[1],"tool_input":{"command":"echo hi"}}))' "$T/outside" > "$T/r3b.json"
+read -r rc secs <<<"$(timed "$bashcmd" "$T/r3b.json")"
+chk "R-3: a guard stuck in a regex (GIL held) -> the wrapper's alarm refuses (exit 2)" "$rc" 2
+chk "  ...before the 10 s hook timeout" "$([ "$secs" -lt 10 ] && echo in-time || echo "${secs}s")" in-time
+has "  ...and says it ran out of time" "ran out of time" "$(cat "$T/r3.err")"
+# The guards' own short alarms (the Bash guard's per-glob alarm, fire_log's
+# write timer) must not cancel the wrapper's pending one.
+alarm_kept() {  # alarm_kept <scripts dir> <what>: how a process with a 2 s alarm pending ends
+  mkdir -p "$T/ak/.claude"
+  "$PY" - "$1" "$2" "$T/ak" <<'PY'
+import importlib.util, os, signal, subprocess, sys, time
+code = r"""
+import importlib.util, signal, sys, time, os
+sys.path.insert(0, sys.argv[1])
+signal.setitimer(signal.ITIMER_REAL, 2.0)        # the wrapper's alarm, already pending
+if sys.argv[2] == 'glob':
+    s = importlib.util.spec_from_file_location('bdb', sys.argv[1] + '/block-dangerous-bash.py')
+    m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+    m._glob_walk_hits('/nonexistent-bendit/*/x')
+else:
+    import fire_log
+    fire_log.record(sys.argv[3], 'g', 'r', 'echo hi')
+time.sleep(6)
+print('survived')
+"""
+p = subprocess.run([sys.executable, '-c', code, sys.argv[1], sys.argv[2], sys.argv[3]],
+                   capture_output=True, text=True, timeout=30)
+print('killed-by-alarm' if p.returncode == -signal.SIGALRM else (p.stdout.strip() or p.stderr.strip()[-200:]))
+PY
+}
+chk "R-3: the Bash guard's per-glob alarm keeps the wrapper's alarm" "$(alarm_kept "$SD" glob)" killed-by-alarm
+chk "R-3: fire_log's write timer keeps the wrapper's alarm" "$(alarm_kept "$SD" fire)" killed-by-alarm
+# Every bendit Python hook in hooks.json runs under the alarm, below its timeout.
+chk "R-3: every Python hook command is run under perl's alarm, below its hook timeout" \
+    "$("$PY" -c 'import json, re, sys
+d = json.load(open(sys.argv[1]))
+bad = []
+for ev, gs in d["hooks"].items():
+    for g in gs:
+        for h in g["hooks"]:
+            m = re.search(r"\bb (\d+) python3 ", h["command"])
+            if "alarm shift; exec @ARGV" not in h["command"] or not m or int(m.group(1)) >= h.get("timeout", 60):
+                bad.append(ev + ":" + h["command"][-60:])
+print(bad or "all")' "$KIT/hooks/hooks.json")" all
+
 echo
 echo "guard-startup: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

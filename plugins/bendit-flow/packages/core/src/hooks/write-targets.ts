@@ -98,6 +98,13 @@ const substitutionEnd = (text: string, i: number): number | undefined => {
   if (!text.startsWith("$(", i) || text.startsWith("$((", i)) return undefined;
   let depth = 0;
   let quote: string | undefined;
+  // The depth at which each open `case` began: inside one, a `)` at that depth ends a pattern, not
+  // the substitution (parked R5-2: `$(case x in x) ...;; esac)` closed at the pattern's `)`).
+  const cases: number[] = [];
+  const wordAt = (j: number, word: string): boolean =>
+    text.startsWith(word, j) &&
+    startsWord(text, j) &&
+    (j + word.length >= text.length || /[\s;)&|]/.test(text.charAt(j + word.length)));
   for (let j = i + 1; j < text.length; j += 1) {
     const char = text.charAt(j);
     if (quote !== undefined) {
@@ -105,8 +112,15 @@ const substitutionEnd = (text: string, i: number): number | undefined => {
       else if (char === quote) quote = undefined;
     } else if (char === "'" || char === '"') quote = char;
     else if (char === "\\") j += 1;
-    else if (char === "(") depth += 1;
+    else if (wordAt(j, "case")) {
+      cases.push(depth);
+      j += 3;
+    } else if (wordAt(j, "esac") && cases.length > 0) {
+      cases.pop();
+      j += 3;
+    } else if (char === "(") depth += 1;
     else if (char === ")") {
+      if (cases.length > 0 && cases[cases.length - 1] === depth) continue;
       depth -= 1;
       if (depth === 0) return j;
     }

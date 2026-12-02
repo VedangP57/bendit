@@ -625,7 +625,10 @@ them in *The Return*: that list is what a person releases by hand if no later ro
 on a round that wrote the report. A PASS or PARTIAL is refused without that artifact, without `coverage[]` rows,
 with a row that names no `req` or grades it other than `SUCCESS`, `FAILURE`, `NOT VERIFIED` or `INVALID`, with only
 `INVALID` rows, or when its status is not the verdict `coverage[]` derives. Any failed check or `FAILURE` scenario
-makes that verdict `FAIL`, whatever requirement it names.
+makes that verdict `FAIL`, whatever requirement it names; any check short of a pass (no result, or `warn`) or any
+`NOT VERIFIED` scenario makes it at least `PARTIAL`; a scenario verdict or check result outside the known words is
+refused. **When every requirement is `INVALID`** (none of them applies, so nothing was verified), return
+`BLOCKED`, as for any round that verified nothing: its `reason` says no requirement applied, and `report` is `null`.
 
 ```json
 {

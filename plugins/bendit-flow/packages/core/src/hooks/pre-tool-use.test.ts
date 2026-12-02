@@ -270,6 +270,30 @@ describe("recordGuard through runPreToolUse", () => {
     expect(modest.kind === "deny" ? modest.message : "").not.toContain("could not check this call");
   });
 
+  // Parked R5-2: the `)` of a case pattern inside $( ) was read as the substitution's close, so
+  // the commands after it were never judged.
+  test("a case pattern's ) inside $( ) does not end the substitution early", async () => {
+    const { deps } = await setUp();
+    const user = process.env.HOME ?? "";
+    const flow = join(user, ".bendit-flow");
+    const proj = join(user, "proj");
+    await mkdir(proj, { recursive: true });
+    await mkdir(flow, { recursive: true });
+    const env = { ...deps.env, BENDIT_FLOW_HOME: flow };
+    const verdictOf = (command: string) =>
+      runPreToolUse(use(proj, shell(command), { toolName: "Bash" }), recordGuard, { ...deps, env });
+    for (const command of [
+      "echo $(case x in x) echo y;; esac) ~/.bendit-flow/token.key | xargs cat",
+      "x=$(case a in a) cat ~/.bendit-flow/token.key;; esac); echo $x",
+      "echo $(case $1 in (a|b) true;; *) cp ~/.bendit-flow/token.key /tmp/k;; esac)",
+    ]) {
+      const verdict = await verdictOf(command);
+      expect({ command, kind: verdict.kind }).toEqual({ command, kind: "deny" });
+    }
+    const control = await verdictOf("x=$(case a in a) echo one;; esac); echo $x");
+    expect(control.kind).toBe("allow");
+  });
+
   test("round 5: a word with an unknowable part (a variable chain past the bound, a variable never set, $( ) or backticks) is judged by its known pieces; ordinary unknown paths are not refused", async () => {
     const { deps } = await setUp();
     const user = process.env.HOME ?? "";

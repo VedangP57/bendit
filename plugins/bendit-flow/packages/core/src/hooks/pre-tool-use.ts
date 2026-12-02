@@ -358,11 +358,40 @@ const logCall = async (
 
 // A safety handler that fails refuses the call; an advisory one lets it through. A refused call
 // does not trap the session: the agent can still end its turn.
+// SIZE AND SEGMENT CAPS (final security review, I2). Each `cd` multiplies the folders a later
+// word is judged from, so `cd d && ` 4500 times took a guard 60 s, past its 30 s hook timeout,
+// and a hook that times out lets the call through. A shell command past these is refused before
+// it is read; the hook command's alarm (refuseOnCrash) is the net past them.
+export const MAX_COMMAND_CHARS = 200_000;
+export const MAX_CD = 1000;
+
+export const tooBigToCheck = (use: ToolUse): string | undefined => {
+  if (use.call?.kind !== "shell") return undefined;
+  const { command } = use.call;
+  if (typeof command !== "string") return undefined; // a shape the guard itself refuses
+  if (command.length > MAX_COMMAND_CHARS)
+    return `the command is ${command.length} characters long, past the ${MAX_COMMAND_CHARS} the guard reads`;
+  const cds = command.match(/(?:^|[;&|(\s])(?:cd|pushd|popd)(?=[\s;&|)]|$)/g)?.length ?? 0;
+  if (cds > MAX_CD)
+    return `the command changes directory ${cds} times, past the ${MAX_CD} the guard follows`;
+  return undefined;
+};
+
 export const runPreToolUse = async (
   use: ToolUse,
   handler: PreToolUseHandler,
   deps: HookDeps,
 ): Promise<ToolVerdict> => {
+  const tooBig = tooBigToCheck(use);
+  if (tooBig !== undefined && handler.advisory !== true) {
+    const refused: ToolVerdict = {
+      kind: "deny",
+      message: `bendit-flow's ${handler.name} guard could not check this call: ${tooBig}. Split it into shorter commands.`,
+    };
+    await logCall(use, handler.name, refused, deps);
+    return refused;
+  }
+  if (tooBig !== undefined) return ALLOW;
   const verdict = await handler.run(use, deps).catch((error: unknown): ToolVerdict => {
     if (handler.advisory === true) {
       deps.log.error({ err: error }, `pre-tool-use allowed: ${handler.name} failed`);

@@ -19,9 +19,17 @@ export const shellQuote = (arg: string): string => `'${arg.replaceAll("'", `'\\'
 // A safety hook's command that refuses the call however it fails. The agent lets a call through
 // when a hook exits with anything but 2 (a crash, a missing binary, a bad flag), so any other
 // failing exit becomes 2 with a plain reason; the hook's own exit 2 and its stderr pass on as is.
+// It also runs the guard under an alarm a little short of the hook's 30 s timeout (final security
+// review, I2): a guard Claude Code stops at its timeout lets the call through, and a synchronous
+// check cannot be cut short from inside. perl's alarm ends it with SIGALRM (exit 142), which
+// refuses like any crash; with no perl the guard runs as before, capped by its size limits.
+export const GUARD_ALARM_SECONDS = 25;
 export const refuseOnCrash = (command: string, handler: string): string => {
   const reason = `bendit-flow: the ${handler} guard could not run (exit $s), so this call was refused.`;
-  return `${command} || { s=$?; [ "$s" -eq 2 ] || echo "${reason}" >&2; exit 2; }`;
+  const timed =
+    `if command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV or exit 127' ` +
+    `${GUARD_ALARM_SECONDS} /bin/sh -c ${shellQuote(command)}; else ${command}; fi`;
+  return `{ ${timed}; } || { s=$?; [ "$s" -eq 2 ] || echo "${reason}" >&2; exit 2; }`;
 };
 
 // A Result's value, or its error thrown: for a path that handles every failure in one catch.

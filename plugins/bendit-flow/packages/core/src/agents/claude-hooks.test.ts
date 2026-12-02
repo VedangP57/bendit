@@ -29,7 +29,7 @@ import {
 import { continueWorkflow, stopHandlers } from "../hooks/stop.ts";
 import { recordAgentError } from "../hooks/stop-failure.ts";
 import { claudeAdapter, claudeSettings, readClaudeTranscript } from "./claude-hooks.ts";
-import { refuseOnCrash } from "./common.ts";
+import { GUARD_ALARM_SECONDS, refuseOnCrash } from "./common.ts";
 // Hand-written, not captured from a live session: whether Claude fills tool_input.answers or
 // tool_response.answers is still unproven.
 import CLAUDE_POST_TOOL_USE_ASK from "./fixtures/claude-post-tool-use-ask.synthetic.json";
@@ -44,6 +44,28 @@ const user = (content: unknown, extra: Record<string, unknown> = {}) =>
   line({ type: "user", ...extra, message: { role: "user", content } });
 const assistant = (content: unknown) =>
   line({ type: "assistant", message: { role: "assistant", content } });
+
+// Final security review, I2: a guard Claude Code stops at its 30 s timeout lets the call through,
+// and a synchronous check cannot cut itself short. The hook command runs it under an alarm.
+describe("refuseOnCrash", () => {
+  test("a guard that hangs past its alarm is refused with exit 2; a quick one passes its own exit", () => {
+    const short = (command: string) =>
+      refuseOnCrash(command, "test-guard").replace(
+        `exec @ARGV or exit 127' ${GUARD_ALARM_SECONDS} `,
+        "exec @ARGV or exit 127' 1 ",
+      );
+    expect(short("x")).not.toBe(refuseOnCrash("x", "test-guard"));
+    const started = Date.now();
+    const hung = spawnSync("/bin/sh", ["-c", short("sleep 30")], { input: "{}", encoding: "utf8" });
+    expect(hung.status).toBe(2);
+    expect(hung.stderr).toContain("test-guard guard could not run");
+    expect(Date.now() - started).toBeLessThan(10_000);
+    const quick = spawnSync("/bin/sh", ["-c", short("cat >/dev/null; exit 0")], { input: "{}" });
+    expect(quick.status).toBe(0);
+    const refuses = spawnSync("/bin/sh", ["-c", short("echo no >&2; exit 2")], { input: "{}" });
+    expect(refuses.status).toBe(2);
+  });
+});
 
 describe("readClaudeTranscript", () => {
   test("SC15 — the Claude transcript reads as prompts, shell commands and other tool calls, in order", async () => {

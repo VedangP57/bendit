@@ -252,6 +252,24 @@ describe("recordGuard through runPreToolUse", () => {
     }
   });
 
+  // Final security review, I2: `cd d && ` 4500 times took this guard 60 s, past its 30 s hook
+  // timeout, which lets the call through. A command past the caps is refused before it is read.
+  test("a command past the size or cd caps is refused at once; a modest one is read as usual", async () => {
+    const { deps } = await setUp();
+    const proj = join(process.env.HOME ?? "", "proj");
+    await mkdir(proj, { recursive: true });
+    const verdictOf = (command: string) =>
+      runPreToolUse(use(proj, shell(command), { toolName: "Bash" }), recordGuard, deps);
+    const started = Date.now();
+    const chain = await verdictOf(`ln -s . d; ${"cd d && ".repeat(4500)}echo hi`);
+    expect(chain.kind).toBe("deny");
+    expect(Date.now() - started).toBeLessThan(5000);
+    const long = await verdictOf(`echo ${"a".repeat(200_001)}`);
+    expect(long.kind).toBe("deny");
+    const modest = await verdictOf(`${"cd d && ".repeat(50)}echo hi`);
+    expect(modest.kind === "deny" ? modest.message : "").not.toContain("could not check this call");
+  });
+
   test("round 5: a word with an unknowable part (a variable chain past the bound, a variable never set, $( ) or backticks) is judged by its known pieces; ordinary unknown paths are not refused", async () => {
     const { deps } = await setUp();
     const user = process.env.HOME ?? "";

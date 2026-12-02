@@ -63,7 +63,7 @@ Anything in double braces, resolved by [evaluate.ts](../../packages/core/src/wor
 | `{{ iteration.nodes.qa.output.status }}` | a child's output in this pass, used by `until` |
 | `{{ inputs.mode == 'quick' }}`, `{{ a != 'FAIL' }}`, `{{ n > 1 }}` | comparisons, for `when` and `until` |
 
-Today an expression reaches only sibling nodes. Reading into a loop or include from outside is on the to-do list in `todo.md`.
+Today an expression reaches only sibling nodes. Reading into a loop or include from outside is not supported yet.
 
 ## Stage
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs or upgrades bendit-flow: the binary for this machine, then the agent plugin at its version.
-#   curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/vX.Y.Z/plugins/bendit-flow/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.6.0/plugins/bendit-flow/install.sh | sh
 # bendit-flow is an add-on to bendit and needs it: bendit's own installer offers to run this one.
 # BENDIT_FLOW_VERSION=vX.Y.Z picks a release (bendit's installer passes its own); with none, the
 # newest release. BENDIT_FLOW_AGENTS="claude" limits the plugin install. A Claude install tracks

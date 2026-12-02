@@ -107,6 +107,19 @@ for rel in ("README.md", "INSTALL.md", "plugins/bendit-flow/README.md"):
             check(f"{rel} install lines", None, "name no vX.Y.Z")
         for v in tags:
             check(f"{rel} tag v{v}", v)
+# bendit-flow's installer shows its own usage line (`#   curl ... | sh`): the real tag, too.
+rel = "plugins/bendit-flow/install.sh"
+t = text(rel)
+if t is None:
+    check(rel, None, "missing")
+else:
+    lines = [l for l in t.splitlines() if l.startswith("#") and "curl" in l]
+    if not lines:
+        check(f"{rel} usage line", None, "names no curl line")
+    left = [l for l in lines if re.search(r"\bvX\.Y\.Z\b", l)]
+    check(f"{rel} usage line", "placeholder vX.Y.Z" if left else "no placeholder", wanted="no placeholder")
+    for v in sorted({m for l in lines for m in re.findall(r"\bv(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)", l)}):
+        check(f"{rel} usage tag v{v}", v)
 market = text(".claude-plugin/marketplace.json")
 if market is None:
     check(".claude-plugin/marketplace.json", None, "missing")

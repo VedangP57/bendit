@@ -282,11 +282,14 @@ const contentType = (path: string): string =>
 // with scripts but no origin (no cookie, no storage, no same-origin call to this server), able to
 // fetch nothing and post no form. The header holds even when the file is opened in a tab of its
 // own, where the viewer's iframe sandbox does not apply. Inline scripts and styles, the files beside
-// it and the pinned CDN files the plan page loads are what a mockup needs.
+// it and the one pinned CDN script the plan page loads are what a mockup needs. Only that exact
+// file, never the whole CDN host: any npm or GitHub file there would otherwise run in the page.
+// Keep it equal to the URL in plan-page.html and viewer.html (viewer.test.ts checks all three).
+const PINNED_MERMAID = "https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js";
 export const ARTIFACT_CSP = [
   "sandbox allow-scripts",
   "default-src 'none'",
-  "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
+  `script-src 'self' 'unsafe-inline' ${PINNED_MERMAID}`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob:",

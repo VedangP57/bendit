@@ -1,7 +1,9 @@
 # Starts a bendit-flow run from a pull request comment.
 #
-# The bendit-flow repo runs this file on its own pull requests. To use it in another repo, copy it to
-# the same path there, then set these under that repo's Settings > Secrets and variables > Actions:
+# DISABLED in this repo: it runs only by hand (workflow_dispatch), where its `if:` never matches, so it
+# starts nothing here. It is shipped as a template: to use it in another repo, copy it to the same
+# path there, put back the issue_comment / pull_request_review triggers, then set these under that
+# repo's Settings > Secrets and variables > Actions:
 #   variable  BENDIT_FLOW_SERVER_URL  the bendit-flow server's address, such as https://bendit-flow.example.com
 #   variable  BENDIT_FLOW_PROJECT     the repo's project name on that server
 #                             (bendit-flow --remote project add NAME --git URL)
@@ -25,8 +27,7 @@
 # github-actions[bot]; the run itself pushes and replies with the bendit-flow server's own GitHub login.
 name: bendit-flow
 
-# DISABLED for now (v0.6.0 Task 2 import): triggers reduced to workflow_dispatch.
-# Tasks 4/7 will enable them after the rename and the split-layout path fixes.
+# Disabled here: no comment or review trigger, so nothing starts it on this repo's pull requests.
 on:
   workflow_dispatch:
 

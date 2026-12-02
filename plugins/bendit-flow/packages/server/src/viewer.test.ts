@@ -410,6 +410,10 @@ describe("viewer routes", () => {
       expect(directives).toContain("default-src 'none'");
       expect(directives).toContain("connect-src 'none'");
       expect(directives).toContain("form-action 'none'");
+      // Scripts from the CDN: only the one pinned Mermaid file, never the whole host (any npm or
+      // GitHub file there would run in the artifact).
+      expect(directives).toContain(`script-src 'self' 'unsafe-inline' ${MERMAID_URL}`);
+      expect(csp).not.toMatch(/https:\/\/cdn\.jsdelivr\.net(?=[\s;]|$)/);
       expect(csp).not.toContain("allow-same-origin");
       expect(reply.headers.get("x-content-type-options")).toBe("nosniff");
       expect(reply.headers.get("content-disposition")).toBe(

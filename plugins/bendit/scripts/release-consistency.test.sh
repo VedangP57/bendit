@@ -35,6 +35,7 @@ fixture() {
   printf '[project]\nname = "bendit"\nversion = "1.2.3"\n' > "$d/packages/pypi/pyproject.toml"
   printf 'curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v1.2.3/install.sh | bash\n' > "$d/INSTALL.md"
   printf '# bendit\nmeasured on v0.4.0 (history, not an install line)\ncurl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v1.2.3/install.sh | bash\n' > "$d/README.md"
+  printf '#!/bin/sh\n# Installs bendit-flow.\n#   curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v1.2.3/plugins/bendit-flow/install.sh | sh\n# BENDIT_FLOW_VERSION=vX.Y.Z picks a release (format, not an install line).\n' > "$d/plugins/bendit-flow/install.sh"
   printf '# bendit-flow\ncurl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v1.2.3/plugins/bendit-flow/install.sh | sh\n- `BENDIT_FLOW_VERSION=v1.2.3` installs one exact release\nThe tag format is vX.Y.Z (prose, not an install line).\n' > "$d/plugins/bendit-flow/README.md"
   printf '{"name":"bendit","plugins":[{"name":"bendit","source":"./plugins/bendit"}]}\n' > "$d/.claude-plugin/marketplace.json"
   printf '{"name":"bendit","plugins":[{"name":"bendit-flow","source":{"source":"local","path":"./plugins/bendit-flow"}}]}\n' > "$d/.agents/plugins/marketplace.json"
@@ -79,6 +80,8 @@ mutate "README placeholder in a curl line" README.md 's#/v1.2.3/#/vX.Y.Z/#' 'REA
 mutate "INSTALL placeholder in a curl line" INSTALL.md 's#/v1.2.3/#/vX.Y.Z/#' 'INSTALL.md install line: placeholder vX.Y.Z'
 mutate "flow README placeholder in its curl line" plugins/bendit-flow/README.md 's#/v1.2.3/#/vX.Y.Z/#' 'plugins/bendit-flow/README.md install line: placeholder vX.Y.Z'
 mutate "flow README placeholder in BENDIT_FLOW_VERSION=" plugins/bendit-flow/README.md 's#VERSION=v1.2.3#VERSION=vX.Y.Z#' 'plugins/bendit-flow/README.md install line: placeholder vX.Y.Z'
+mutate "flow install.sh usage line placeholder" plugins/bendit-flow/install.sh 's#/v1.2.3/#/vX.Y.Z/#' 'plugins/bendit-flow/install.sh usage line: placeholder vX.Y.Z'
+mutate "flow install.sh usage line names another tag" plugins/bendit-flow/install.sh 's#/v1.2.3/#/v1.2.2/#' 'plugins/bendit-flow/install.sh usage tag v1.2.2: 1.2.2, not 1.2.3'
 mutate "flow README curl line names another tag" plugins/bendit-flow/README.md 's#/v1.2.3/#/v1.2.2/#' 'plugins/bendit-flow/README.md tag v1.2.2: 1.2.2, not 1.2.3'
 mutate "flow README BENDIT_FLOW_VERSION= names another tag" plugins/bendit-flow/README.md 's#VERSION=v1.2.3#VERSION=v1.2.2#' 'plugins/bendit-flow/README.md tag v1.2.2'
 mutate "bendit-flow package.json"   plugins/bendit-flow/package.json 's/1.2.3/0.0.13/' 'plugins/bendit-flow/package.json: 0.0.13'

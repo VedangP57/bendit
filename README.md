@@ -140,7 +140,7 @@ npx bendit
 curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.6.0/plugins/bendit-flow/install.sh | sh
 ```
 
-Replace `X.Y.Z` with the number of the latest release, shown on the
+That line installs the release this README belongs to; a newer one, if any, is on the
 [releases page](https://github.com/VedangP57/bendit/releases). The installer
 checks the download against the release's checksum file before it installs
 anything.

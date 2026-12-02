@@ -33,9 +33,25 @@ jobs:
     # 25, not 15: on macOS the check step alone took 9-11 min for v0.5.3 (of a
     # 15 min job, setup included), and v0.5.4's suites are longer. At 15 the
     # macOS job was cancelled mid-stage with nothing printed. ci.sh's own
-    # per-suite limit (240 s) is what catches a hung suite; this only stops a
-    # runner that is stuck for good.
-    timeout-minutes: 25
+    # per-suite limit is what catches a hung suite; this only stops a runner
+    # that is stuck for good. macOS: 40. v0.6.0's macOS job took 20 of its 25
+    # minutes with three suites cut off at 240 s; at 420 s each, a run with a
+    # suite near its limit would not fit in 25.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 40 || 25 }}
+    env:
+      # Speed checks guard against order-of-magnitude regressions (a regex gone
+      # quadratic), not a slow machine: each keeps its laptop limit and
+      # multiplies it by this (plugins/bendit/scripts/speed.sh). Shared runners
+      # are 2-3x slower than a laptop; in v0.6.0's run the macOS runner took
+      # 2.56 s and 2.62 s on two 2 s checks, the Linux one 0.55 s on a 0.5 s one.
+      BENDIT_TEST_SPEED_FACTOR: 3
+      # ci.sh's per-suite (and per-stage) limit, default 240 s. The macOS
+      # runner is about 1.4x slower than a laptop under the suite pool (the
+      # Bash guard's lease half: 147 s on a laptop, 204 s there), so its slowest
+      # suites ran past 240 s and were killed (v0.6.0: prove,
+      # block-dangerous-bash, require-verification). 420 s on macOS; Linux
+      # keeps 240 (its slowest suite took 129 s).
+      BENDIT_CI_SUITE_TIMEOUT: ${{ matrix.os == 'macos-latest' && 420 || 240 }}
     steps:
       # Pinned by commit, not tag: a tag can be moved to different code.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

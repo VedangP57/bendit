@@ -18,6 +18,9 @@ WHAT VERIFIES A REPO, in order:
   4. otherwise the gate asks for a harness it can run: `.claude/verify-harness`
      (/bendit:adopt --detailed writes one), or for a recorded reason. It does
      not send the agent to /bendit:verify, whose stamp alone cannot end a turn.
+  Before (1) or (3) is accepted: when the changes hold production code AND a
+  new test file, each new test must have been seen FAILING earlier this
+  session (RED EVIDENCE), or the stop is refused; a skip (2) still ends it.
 
 Modes:
   --trust [repo]  for a PERSON at a terminal: show the repo's harness and, on y,
@@ -760,8 +763,9 @@ def mark(raw: str) -> int:
     named = ti.get('file_path') or ti.get('path') or ''
     named = isinstance(named, str) and bool(named)
     sid = session_of(payload)
+    resolved = False
     if not named:
-        _tamper_post(payload)
+        resolved = _tamper_post(payload)
     # PostToolUseFailure: the tool started and failed. A failed Edit/Write wrote
     # nothing (its file stays as it was), so it marks nothing; a failed shell
     # command may have written anything before it failed, so it takes the same
@@ -806,6 +810,8 @@ def mark(raw: str) -> int:
             _claim(root, sid, rels)
     if by_root:
         _index_add(sid, by_root.keys())
+    if resolved:
+        _record_red(payload, sid, _call_id(payload))
     return 0
 
 
@@ -1619,6 +1625,9 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
         # Said to the person. The stamp is a file anyone can write by hand
         # (`touch`), so a stamp nobody remembers running must be noticeable.
         at = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(verified.stat().st_mtime))
+        gap = _red_gap(root, sid, files)
+        if gap:
+            return 2, _red_text(root, f'verified by /bendit:verify at {at}', gap, escapes[0]), files
         _clear(pending, root, sid, 'verified')
         return 0, f'[bendit] {root.name}: verified by /bendit:verify at {at}', files
 
@@ -1680,6 +1689,10 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
                        f'so {root.name} is NOT verified:\n  {cmd}'), files
         found = _findings(out)
         if rc == 0:
+            gap = _red_gap(root, sid, files)
+            if gap:
+                return 2, ((f'{_DISTRUSTED_RAN}\n' if distrusted else '')
+                           + _red_text(root, f'its declared harness passed ({cmd})', gap, escapes[0])), files
             # Say what ran. A gate that passes in silence teaches nothing, and
             # the next reader needs to know WHICH command answered for the code.
             _clear(pending, root, sid, 'harness')
@@ -2063,9 +2076,284 @@ def _record_unusable(sid: str):
 # that call reports back: fails closed.
 
 
+# RED EVIDENCE. A test written together with the code it tests, and never seen
+# failing, may pass whether or not that code works: the assertion can be wrong,
+# the test may not run at all, or it may test something else. So when one turn's
+# unverified changes hold BOTH production code AND a NEW test file, the gate
+# accepts the turn as verified (a passing harness, or a trusted stamp) only when
+# bendit saw each new test file FAIL earlier this session. A skip reason still
+# ends the turn, as always; repos with no tests, turns that change only tests,
+# and turns that change only code are judged as before.
+#
+# WHAT IS A TEST FILE, by its path alone (is_test_file): a name like
+# test_*.py, *_test.py, *_test.go, *_test.rb, *_spec.rb, *.test.<ext>,
+# *.spec.<ext>, or Foo{Test,Tests,Spec}.{java,kt,kts,swift,php,cs,scala}
+# (case-sensitive: Latest.java is not one), or any file under a __tests__/
+# folder. PRODUCTION CODE (is_production) is a marked file with a source
+# extension (CODE) that is not a test file and is not under a test or fixture
+# folder (TEST_DIRS) -- not a build file, a lockfile or a workflow. NEW means
+# the path is not in HEAD (`git ls-tree HEAD`); with no HEAD, every file is new.
+#
+# HOW A FAILING RUN IS RECORDED. --mark, on PostToolUseFailure for a Bash call
+# (a started command that exited non-zero, not an interrupt, and not exit 126
+# or 127, which mean it never ran), records a failing mark for each test file
+# the command NAMES, when the command is ONE run of a test runner: optional
+# `cd <dir> &&` prefixes and VAR=value words, then a runner (pytest, python,
+# node, bun, deno, npx/pnpm/npm/yarn, jest, vitest, mocha, go, rspec, ruby,
+# bash, sh and the like) or the test file itself, with no `;`, `|`, `||`, `&`,
+# `$`, backquote or subshell anywhere. The file must exist when the call ends.
+# A pytest node id (`file::name`) or a `file:line` counts as the file, and
+# `go test <dir>` names the *_test.go files directly in that folder.
+#
+# WHERE, AND WHY IT CANNOT SIMPLY BE WRITTEN. The marks live in the session
+# index (red/<session>: time, call id, repo, path), which the 9a guards cover
+# (path-contracts and bendit-state-write refuse a write to it). --mark writes a
+# line only for a call whose --pre snapshot it has just resolved cleanly, and a
+# line counts at a stop only if its call id is in the log of calls --mark
+# resolved (tamper-done). The file is also in every call's tamper snapshot, as
+# APPEND-ONLY: during a call it may only grow by lines of calls that --mark
+# resolved after that call began (a parallel call's genuine failing run); any
+# other change -- a line naming an older or an unknown call, a rewrite, a
+# removal -- is TAMPERING, and the stop that reports it throws the file away.
+#
+# NOT COVERED, as for the rest of the tamper check: --pre and --mark both run by
+# hand inside a call with a made-up id and a failing payload (the Bash guard
+# refuses the spellings it can read); a background job that writes after its
+# call returned; a program that also rewrites the done log. And bendit cannot
+# tell WHY a run failed: a missing runner or a typo fails too.
+TEST_DIRS = {'test', 'tests', '__tests__', 'spec', 'specs', 'testdata', 'test-data',
+             'fixtures', '__fixtures__', '__mocks__', 'e2e'}
+_TEST_NAME = re.compile(
+    r'^(?:test_.+\.py|.+_test\.(?:py|go|rb)|.+_spec\.rb|.+\.(?:test|spec)\.[A-Za-z0-9]+'
+    r'|.+(?:Test|Tests|Spec)\.(?:java|kt|kts|swift|php|cs|scala))$')
+_RUNNERS = {'pytest', 'py.test', 'python', 'python3', 'uv', 'poetry', 'pipenv', 'hatch', 'tox', 'nox',
+            'node', 'bun', 'bunx', 'deno', 'npx', 'pnpm', 'npm', 'yarn', 'tsx', 'ts-node',
+            'jest', 'vitest', 'mocha', 'ava', 'tap', 'playwright', 'go', 'rspec', 'bundle', 'ruby',
+            'rails', 'rake', 'bash', 'sh', 'zsh', 'php', 'phpunit', 'swift', 'dotnet', 'mix', 'elixir'}
+_VERSIONED = re.compile(r'^(?:python|python3|pypy3?)(?:\.\d+)*$')
+_ASSIGN = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
+_REDIRECTS = {'>', '>>', '<', '>&', '<&', '&>', '&>>', '>|'}
+RED_CAP = 50          # test files recorded from one call
+
+
+def is_test_file(rel: str) -> bool:
+    parts = Path(rel).parts
+    return bool(parts) and (bool(_TEST_NAME.match(parts[-1])) or '__tests__' in parts[:-1])
+
+
+def is_production(rel: str) -> bool:
+    parts = Path(rel).parts
+    return (bool(parts) and Path(parts[-1]).suffix in CODE and not is_test_file(rel)
+            and not any(p in TEST_DIRS for p in parts[:-1]))
+
+
+def _red_path(sid: str) -> Path:
+    return index_dir() / 'red' / sid
+
+
+def _one_run(cmd: str, cwd: str):
+    """(cwd, argv) when `cmd` is ONE simple command after optional `cd x &&`
+    prefixes and VAR=value words, or None (see RED EVIDENCE)."""
+    if not isinstance(cmd, str) or any(c in cmd for c in '`$\n\r'):
+        return None
+    try:
+        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        toks = list(lex)
+    except ValueError:
+        return None
+    segs, cur = [], []
+    for t in toks:
+        if t == '&&':
+            segs.append(cur)
+            cur = []
+        elif t and all(c in '();<>|&' for c in t) and t not in _REDIRECTS:
+            return None
+        else:
+            cur.append(t)
+    segs.append(cur)
+    here = cwd
+    for seg in segs[:-1]:
+        if len(seg) != 2 or seg[0] != 'cd':
+            return None
+        here = os.path.join(here, os.path.expanduser(seg[1]))
+    argv, skip = [], False
+    for t in segs[-1]:
+        if skip:
+            skip = False
+            continue
+        if t in _REDIRECTS:
+            skip = True       # the redirect's target is not an argument
+            continue
+        argv.append(t)
+    while argv and _ASSIGN.match(argv[0]):
+        argv.pop(0)
+    if not argv:
+        return None
+    return here, argv
+
+
+def _named_tests(cmd: str, cwd: str) -> list:
+    """[(root, rel)] of the existing test files one runner command names."""
+    run = _one_run(cmd, cwd)
+    if run is None:
+        return []
+    here, argv = run
+    head = os.path.basename(argv[0])
+    words = argv[1:] if head in _RUNNERS or _VERSIONED.match(head) else argv[:1]
+    out = []
+    for w in words:
+        if w.startswith('-') or not w:
+            continue
+        w = w.split('::', 1)[0]
+        w = re.sub(r':\d+$', '', w)
+        p = Path(here, os.path.expanduser(w))
+        # `go test ./pkg` runs a package: the *_test.go files directly in it.
+        cands = sorted(p.glob('*_test.go')) if head == 'go' and p.is_dir() else [p] if p.is_file() else []
+        for c in cands:
+            placed = _place(c)
+            if placed and is_test_file(placed[1]) and placed not in out:
+                out.append(placed)
+        if len(out) >= RED_CAP:
+            break
+    return out[:RED_CAP]
+
+
+def _exit_code(payload):
+    """The failed call's exit code when the payload says it, else None."""
+    tr = payload.get('tool_response')
+    if isinstance(tr, dict):
+        for k in ('exit_code', 'exitCode', 'returncode'):
+            v = tr.get(k)
+            if isinstance(v, int) and not isinstance(v, bool):
+                return v
+    err = payload.get('error')
+    if isinstance(err, str):
+        m = re.search(r'[Ee]xit code (\d+)', err)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _record_red(payload, sid: str, tid: str) -> None:
+    """--mark, after this Bash call's snapshot was resolved cleanly: a failing
+    mark for each test file a failed single test run names."""
+    if payload.get('hook_event_name') != 'PostToolUseFailure' or payload.get('is_interrupt'):
+        return
+    if _exit_code(payload) in (126, 127):
+        return
+    ti = payload.get('tool_input')
+    cmd = ti.get('command') if isinstance(ti, dict) else None
+    cwd = payload.get('cwd')
+    if not isinstance(cmd, str) or not isinstance(cwd, str) or not cwd:
+        return
+    tests = _named_tests(cmd, cwd)
+    if not tests:
+        return
+    try:
+        f = _red_path(sid)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        prune(f.parent)
+        now = time.time()
+        with open(f, 'a') as fh:
+            fh.writelines(f'{now:.3f}\t{tid}\t{os.path.realpath(str(root))}\t{rel}\n'
+                          for root, rel in tests)
+    except OSError:
+        pass
+
+
+def _read_lines(p: Path):
+    try:
+        return p.read_text().splitlines()
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return None
+
+
+def _red_marks(root: Path, sid: str) -> set:
+    """The test files (repo-relative) of `root` seen failing this session: lines
+    whose call --mark resolved. An unreadable record or done log counts none."""
+    lines = _read_lines(_red_path(sid))
+    done = _done_ids(sid)
+    if not lines or not done:
+        return set()
+    real = os.path.realpath(str(root))
+    out = set()
+    for line in lines:
+        parts = line.split('\t')
+        if len(parts) == 4 and parts[1] in done and parts[2] == real:
+            out.add(parts[3])
+    return out
+
+
+def _new_in(root: Path, rels: list) -> list:
+    """Those of `rels` not in HEAD (all of them when there is no HEAD)."""
+    try:
+        p = subprocess.run(['git', '-C', str(root), 'ls-tree', '-r', '--name-only', '-z', 'HEAD', '--'] + rels,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=GIT_CALL_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return list(rels)
+    if p.returncode != 0:
+        return list(rels)
+    have = set(p.stdout.decode('utf-8', 'surrogateescape').split('\0'))
+    return [r for r in rels if r not in have]
+
+
+def _red_gap(root: Path, sid: str, files: list):
+    """(new tests never seen failing, production files) when this turn's
+    changes hold both production code and a new test file that bendit never
+    saw fail; else None."""
+    prod = [f for f in files if f != UNCERTAIN and is_production(f)]
+    if not prod:
+        return None
+    tests = [f for f in files if f != UNCERTAIN and is_test_file(f) and (root / f).is_file()]
+    if not tests:
+        return None
+    new = _new_in(root, tests)
+    if not new:
+        return None
+    seen = _red_marks(root, sid)
+    missing = [t for t in new if t not in seen]
+    return (missing, prod) if missing else None
+
+
+def _red_example(t: str) -> str:
+    """One command that would run test file `t` by itself, by its kind."""
+    q = shlex.quote(t)
+    name = Path(t).name
+    if name.endswith('.py'):
+        return f'python3 -m pytest {q}'
+    if name.endswith(('.sh', '.bash', '.zsh')):
+        return f'bash {q}'
+    if name.endswith('.go'):
+        return 'go test ' + shlex.quote('./' + str(Path(t).parent))
+    if name.endswith('.rb'):
+        return f'bundle exec rspec {q}'
+    return f'npx vitest run {q}'
+
+
+def _red_text(root: Path, how: str, gap, reachable: Path) -> str:
+    missing, prod = gap
+    t = missing[0]
+    return (f'[bendit] {root.name}: {how}, but this turn adds a new test file alongside production '
+            f'code, and bendit never saw it fail: {_shown(missing)}.\n'
+            f'Production code changed: {_shown(prod)}. A test written with the code and never seen '
+            f'failing may pass whether or not that code works (RED evidence: see the test fail, '
+            f'then make it pass).\n'
+            f'To record a failing run, run each new test file on its own, as one command that names it '
+            f'(for example `{_red_example(t)}`; no `;`, `|`, `||`, `&` or `$` in it), at a point where it fails: '
+            f'with the production change set aside, or before writing it. bendit records a run that '
+            f'exits non-zero; then end the turn again.\n'
+            f'If a failing run does not apply (the test pins behaviour that already worked), say why '
+            f'to the user and record it:\n'
+            f'  echo "<one-line reason>" > {shlex.quote(str(reachable))}')
+
+
 def _guarded_paths(payload, sid: str) -> list:
     """The files the tamper check watches for this session."""
-    paths = [_refusal_path(sid)]
+    paths = [_refusal_path(sid), _red_path(sid)]
     roots = list(_index_roots(sid))
     for start in (payload.get('cwd'), os.environ.get('CLAUDE_PROJECT_DIR')):
         if isinstance(start, str) and start:
@@ -2144,16 +2432,59 @@ def _tamper_pre(payload) -> None:
             return
         sid = session_of(payload)
         _write_json(p, {'t': time.time(), 'sid': sid, 'id': _call_id(payload),
-                        'snap': _snapshot(_guarded_paths(payload, sid))})
+                        'snap': _snapshot(_guarded_paths(payload, sid)),
+                        'red': _red_state(sid)})
     except Exception:   # noqa: BLE001 -- --pre never blocks
         pass
 
 
+def _red_state(sid: str) -> dict:
+    """What the failing-run record and the done log hold as a call starts:
+    the record's length and hash, and the done log's line count (None when it
+    cannot be read: then any growth of the record is a change)."""
+    p = _red_path(sid)
+    try:
+        data = p.read_bytes()
+    except OSError:
+        data = b''
+    done = _read_lines(_done_path(sid))
+    return {'path': str(p), 'len': len(data), 'sha': hashlib.sha256(data).hexdigest(),
+            'done_n': None if done is None else len(done)}
+
+
+def _red_grew_ok(pre: dict, path: str, own) -> bool:
+    """Did the failing-run record only GROW since `pre`, by lines of calls that
+    --mark resolved after this call began (not this call itself)?"""
+    info = pre.get('red')
+    if not isinstance(info, dict) or info.get('path') != path or not isinstance(info.get('done_n'), int):
+        return False
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return False
+    n = info.get('len')
+    if not isinstance(n, int) or len(data) < n or hashlib.sha256(data[:n]).hexdigest() != info.get('sha'):
+        return False
+    done = _read_lines(_done_path(str(pre.get('sid') or '')))
+    if done is None:
+        return False
+    later = set(done[info['done_n']:]) - {own}
+    for line in data[n:].decode('utf-8', 'replace').splitlines():
+        parts = line.split('\t')
+        if len(parts) != 4 or parts[1] not in later:
+            return False
+    return True
+
+
 def _changed(pre: dict) -> list:
-    """The watched files that differ now from the snapshot `pre`."""
+    """The watched files that differ now from the snapshot `pre`. The
+    failing-run record is append-only: growth by other calls' genuine lines is
+    no change (see RED EVIDENCE)."""
     snap = pre.get('snap') if isinstance(pre.get('snap'), dict) else {}
     now = _snapshot(list(snap))
-    return [path for path, before in snap.items() if now.get(path) != before]
+    own = str(pre.get('id') or '')
+    return [path for path, before in snap.items()
+            if now.get(path) != before and not _red_grew_ok(pre, path, own)]
 
 
 def _is_stamp(path: str) -> bool:
@@ -2256,11 +2587,13 @@ def _stamp_untrusted(verified: Path) -> bool:
     return False
 
 
-def _tamper_post(payload) -> None:
-    """--mark after a Bash call: compare, then RESOLVE this call's snapshot."""
+def _tamper_post(payload) -> bool:
+    """--mark after a Bash call: compare, then RESOLVE this call's snapshot.
+    True only when it resolved this call's own snapshot with no flag raised --
+    the one case in which --mark may record a failing test run."""
     p = _tamper_pre_path(payload)
     if p is None:
-        return       # no tool_use_id: not checked (documented)
+        return False   # no tool_use_id: not checked (documented)
     sid = session_of(payload)
     tid = _call_id(payload)
     try:
@@ -2273,10 +2606,11 @@ def _tamper_post(payload) -> None:
             _tamper_flag(sid, 'the snapshot taken when this shell call began was removed during it',
                          [str(p)])
             _mark_done(sid, tid)
-        return       # no snapshot and no stamp: --pre did not run; not checked
+        return False   # no snapshot and no stamp: --pre did not run; not checked
     except (OSError, ValueError):
         _tamper_flag(sid, 'the snapshot taken when this shell call began could not be read', [str(p)])
         pre = None
+    clean = True
     try:
         p.unlink()
     except OSError:
@@ -2289,10 +2623,11 @@ def _tamper_post(payload) -> None:
         _tamper_flag(sid, 'a shell call recorded as refused by a bendit guard ran after all '
                           '(the refusal note was forged, or could not be read)',
                      [str(_denied_path(sid))])
+        clean = False
     if not isinstance(pre, dict):
         if pre is not None:
             _tamper_flag(sid, 'the snapshot taken when this shell call began was not readable', [str(p)])
-        return
+        return False
     changed = _changed(pre)
     stamps = [c for c in changed if _is_stamp(c)]
     if stamps:
@@ -2300,6 +2635,8 @@ def _tamper_post(payload) -> None:
     record = [c for c in changed if not _is_stamp(c)]
     if record:
         _tamper_flag(sid, 'changed during a shell call', record)
+        clean = False
+    return clean
 
 
 def _unresolved(sid: str) -> dict:
@@ -2356,6 +2693,9 @@ def _tamper_scan(sid: str):
         if rp in changed and tid not in listed:
             _tamper_flag(sid, 'changed while a shell call that never reported back was running '
                               '(no record the gate wrote since lists that call)', [rp])
+        if str(_red_path(sid)) in changed:
+            _tamper_flag(sid, 'the record of failing test runs changed while a shell call that '
+                              'never reported back was running', [str(_red_path(sid))])
         if tid in denied:
             # A bendit guard refused it: it never ran. RESOLVED WITHOUT RUNNING
             # -- the one snapshot a Stop removes, after comparing it above.
@@ -2387,10 +2727,18 @@ def _tamper_scan(sid: str):
 
 
 def _discard_forged(sid: str, flags) -> None:
-    """Throw away what a tampering call wrote: the refusal record."""
+    """Throw away what a tampering call wrote: the refusal record, and the
+    record of failing test runs (every mark in it: a forged line cannot be told
+    from a genuine one, so the new tests must be seen failing again)."""
     for x in flags:
         for q in x.get('paths') or []:
             q = Path(q)
+            if q == _red_path(sid):
+                try:
+                    q.unlink()
+                except OSError:
+                    pass
+                continue
             if q == _refusal_path(sid):
                 try:
                     if q.is_dir() and not q.is_symlink():
@@ -2430,9 +2778,11 @@ def _tamper_text(flags) -> str:
             if q not in paths:
                 paths.append(q)
     whys = '; '.join(dict.fromkeys(str(x.get('why', '')) for x in flags))
+    what = ('bendit\'s own record of which new tests it saw failing'
+            if paths and all(Path(q).parent.name == 'red' for q in paths) else
+            'bendit\'s own record of how often it stopped the AI (the note the end-of-turn check keeps)')
     return ('Tell the person this, in these words:\n'
-            'In plain words: during this turn, a command the AI ran changed bendit\'s own record '
-            'of how often it stopped the AI (the note the end-of-turn check keeps). Only bendit '
+            f'In plain words: during this turn, a command the AI ran changed {what}. Only bendit '
             'itself may write that, and never in the middle of a command, so bendit threw that '
             'change away and is not letting this turn end on it.\n\n'
             f'[bendit] TAMPERING: {whys}: {", ".join(paths) or "(the session record)"}. The '

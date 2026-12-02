@@ -404,6 +404,15 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   be one long turn, so past the third refusal later changes in it end the turn
   without your tests running: you are told, and the next session's brief
   counts it.
+- **A new test must have been seen failing.** When a turn changes production
+  code and adds a new test file, a passing check ends the turn only if bendit
+  saw that test fail earlier in the session: one test command, naming the
+  file, that exited non-zero. Tests are recognised by their names
+  (`test_*.py`, `*.test.ts`, `*_test.go` and the like), "new" means not yet
+  committed, and a skip reason still ends the turn. It relies on Claude Code
+  reporting failed commands (`PostToolUseFailure`), taken from its docs and
+  not yet seen live; not measured whether it changes how agents write tests.
+  ([reference](docs/reference.md#the-stop-gate-in-detail))
 - **It refuses at most 3 times per turn, and only on progress.** If the agent
   stops again with nothing changed since the last refusal, or after the third,
   the turn ends and you are told the code is NOT verified; the session brief

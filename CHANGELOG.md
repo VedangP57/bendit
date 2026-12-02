@@ -83,6 +83,16 @@ own data.
   `.claude/.bendit-state/proposals.jsonl` beside the fire log, which bendit's
   guards keep agents from writing. Not measured: how often it refuses in real
   use.
+- **RED evidence.** When a turn's unverified changes hold both production code
+  and a new (not yet committed) test file, the Stop gate accepts a passing
+  harness or a `verified` stamp only if bendit saw each new test fail earlier
+  in the session; otherwise it refuses and says how to record a failing run
+  or a skip reason. A failing run is one test-runner command that names the
+  file and exits non-zero, recorded from `PostToolUseFailure` in the session
+  index (`red/<session>`), which the guards refuse to write and the tamper
+  check watches as append-only. Turns with only tests, only code, or no tests
+  are judged as before. Not measured; `PostToolUseFailure` for a failed shell
+  command is taken from Claude Code's docs, not yet seen live.
 - **Doctor tiers.** `/bendit:doctor`'s self-check ends with one verdict line:
   READY, DEGRADED (only an optional advice hook is not running) or BLOCKED (a
   guard is off or could not be checked). Advice hooks are marked `optional`

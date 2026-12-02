@@ -266,7 +266,7 @@ same command. Which install Claude Code loads in that case is unverified.
 | **Enforced** | parsing the output of `ls` (a pipe into `wc`, `$(ls)`, a `for` list), only in a project whose `.claude/bendit.json` turns `ls-guard` on because `ls` there is a formatting alias or function; not yet measured | `PreToolUse` hook, exit 2 |
 | **Enforced** | edits in the primary checkout (not a `git worktree`) while it is on the integration branch (the `integrationBranch` field of the `primary-checkout-guard` entry in `.claude/bendit.json`, else `origin/HEAD`), only where `.claude/bendit.json` turns `primary-checkout-guard` on; the refusal gives the exact `git worktree add` command; not yet measured | `PreToolUse` hook on Edit, Write, MultiEdit and NotebookEdit, exit 2 |
 | **Enforced** | edits to files named `*.gen.*` ("edit the generator, not its output"); allocations in `*.hot.*` files (code that runs every frame or tick) | `PreToolUse` hook, exit 2 (opt in by file name; nothing fires until you rename a file) |
-| **Enforced** | edits to bendit's own state (`.claude/.bendit-state/*` except the skip note `skipped-<session>`, the session index with its `--pre` stamps, marks log and refusal record, `trusted-harnesses.json`), by Edit, Write, MultiEdit or NotebookEdit (`path-contracts`, rule `bendit-state-write`) or by a shell command that names them (the Bash guard, same rule id); reading them is allowed | `PreToolUse` hook, exit 2; the shell half reads command text, so it is best effort (see [the Bash guard](#the-bash-guard)) |
+| **Enforced** | edits to bendit's own state (`.claude/.bendit-state/*` except the skip note `skipped-<session>`, the session index with its `--pre` stamps, marks log, refusal record and failing-test-run record, `trusted-harnesses.json`), by Edit, Write, MultiEdit or NotebookEdit (`path-contracts`, rule `bendit-state-write`) or by a shell command that names them (the Bash guard, same rule id); reading them is allowed | `PreToolUse` hook, exit 2; the shell half reads command text, so it is best effort (see [the Bash guard](#the-bash-guard)) |
 | **Enforced** | ending a turn that edited code without running the project's verification command | `Stop` hook runs `.claude/verify-harness`; an escape exists and is always shown to you |
 | **Enforced** | a web app's behaviour in a real browser: a `scenarios/<name>.json` in the generated verify skill is run in Google Chrome by `lib/drive/drive.mjs` (Playwright 1.65.1, which `scripts/drive-setup.sh` installs into bendit's cache, never into the project; no browser is downloaded); only as far as your harness runs the verify skill's `verify`; not yet measured | the Stop gate runs the harness, `verify` runs every scenario, and a failing scenario fails the harness |
 | Check | that every guard can still run and refuse (python3 missing, a folder macOS made unreadable, a broken install) | `SessionStart` hook: silent when healthy; otherwise tells you and the agent which guards are off and how to fix it. Run `/bendit:doctor` any time: one verdict line, `READY`, `DEGRADED` (only an optional advice hook is not running; its row is `WARN`, never `OFF`) or `BLOCKED` (a guard is off or could not be checked), a `fix:` line under every failing row, and `selfcheck.py --json` for a program |
@@ -589,6 +589,9 @@ order:
    does not send the agent to `/bendit:verify`: that run's stamp alone cannot
    end the turn.
 
+Before a stamp (1) or a passing harness (3) is accepted, the RED-evidence
+check below must hold; a skip (2) still ends the turn.
+
 What counts as code: source files in most languages, SQL, shell, Prisma,
 CSS and HTML, plus build files (`package.json`, lockfiles, `compose.yaml`).
 Markdown, `node_modules` and build output do not count. Each session's edits
@@ -620,6 +623,56 @@ are shown (the rest are counted). A line that does not parse, has another
 shape or lists no findings is ignored, and the tail is shown as before.
 Whether agents fix failures faster from findings than from the tail is not
 measured.
+
+**RED evidence.** A test written together with the code it tests, and never
+seen failing, may pass whether or not that code works. So when a repo's
+unverified changes (its pending list: everything marked since it was last
+verified) hold both production code and a new test file, the gate accepts a
+passing harness or a stamp only if bendit saw each new test file fail earlier
+in the session. Otherwise it refuses, names the tests and the production
+files, and tells the agent how to record a failing run, or to record a skip
+reason when a failing run does not apply. A skip still ends the turn; a repo
+with no tests, and changes to only tests or only code, are judged as before.
+
+- *A test file* is recognised by its path: `test_*.py`, `*_test.py`,
+  `*_test.go`, `*_test.rb`, `*_spec.rb`, `*.test.<ext>`, `*.spec.<ext>`,
+  `Foo{Test,Tests,Spec}.{java,kt,kts,swift,php,cs,scala}` (case-sensitive:
+  `Latest.java` is not one), or any file under `__tests__/`.
+- *Production code* is a marked file with a source extension (the code list
+  above) that is not a test file and not under a `test`, `tests`, `spec`,
+  `specs`, `testdata`, `test-data`, `fixtures`, `__fixtures__`, `__mocks__`
+  or `e2e` folder. Build files, lockfiles and workflows do not count.
+- *New* means the path is not in `HEAD`; in a repo with no commit, every file
+  is new. A changed test that is already committed does not need RED evidence.
+- *A failing run* is recorded by `--mark` on `PostToolUseFailure` for a shell
+  command that exited non-zero (not an interrupt, and not exit 126 or 127),
+  when the command is one run of a test runner that names the test file:
+  optional `cd <dir> &&` prefixes and `VAR=value` words, then a runner
+  (pytest, python, node, bun, deno, npx, pnpm, npm, yarn, jest, vitest, mocha,
+  go, rspec, ruby, bash, sh and others) or the test file itself, with no `;`,
+  `|`, `||`, `&`, `$`, backquote or subshell. Redirections are allowed. A
+  pytest node id (`file::name`) or `file:line` counts as the file, and `go
+  test <dir>` names the `*_test.go` files in that folder. The file must exist
+  when the command ends: a run from before it was written does not count.
+- *Where it is kept, and why the agent cannot simply write it:* in the session
+  index (`red/<session>`: time, command id, repo, path), which both guards
+  refuse to write. `--mark` writes a line only for a command whose `--pre`
+  snapshot it has just resolved with no tamper flag, and a line counts only if
+  its command is in the log of commands `--mark` resolved. The file is in every
+  command's tamper snapshot as append-only: during a command it may only grow
+  by lines of other commands that reported back after that command started.
+  Any other change is tampering, and the stop that reports it throws the whole
+  record away, so the new tests must be seen failing again.
+- *Not covered,* as for the rest of the tamper check: `--pre` and `--mark`
+  both run by hand inside a command with a made-up id (the Bash guard refuses
+  the spellings it can read), a background job that writes after its command
+  returned, and a program that also rewrites the log of resolved commands.
+  bendit cannot tell why a run failed: a missing runner or a typo fails too.
+  It relies on Claude Code sending `PostToolUseFailure` for a failed shell
+  command, which is taken from its documentation, not yet seen in a live
+  session; without it, no failing run is recorded and such a turn needs a skip
+  reason. Not measured: whether this changes how often agents write tests that
+  never fail.
 
 **The escape hatch is visible.** The agent can record
 `echo "<one-line reason>" > <repo>/.claude/.bendit-state/skipped-<session>`;
@@ -1054,7 +1107,7 @@ Per-user state never lives in the plugin folder.
 | `.claude/.bendit-state/` in your project | which files changed, verified stamps, skip notes, the refusal log `fires.jsonl`, the suggest-guards proposal log `proposals.jsonl` (git-ignored; agents may read it, and write only the skip note) |
 | `~/.cache/bendit/v<version>/` | the copy the installer fetched |
 | `~/.cache/bendit/drive/<version>/` | Playwright, if you accepted it |
-| `~/.cache/bendit/verify-sessions/`, `live-sessions/` | per-session index (with the `--pre` stamps, the marks log and the Stop gate's refusal record; agents may not write it), and markers that let `/bendit:doctor` say whether bendit is live in this window (live markers removed after 30 days; stale verify entries after 7) |
+| `~/.cache/bendit/verify-sessions/`, `live-sessions/` | per-session index (with the `--pre` stamps, the marks log, the Stop gate's refusal record and the record of failing test runs, `red/<session>`; agents may not write it), and markers that let `/bendit:doctor` say whether bendit is live in this window (live markers removed after 30 days; stale verify entries after 7) |
 | `~/.config/bendit/trusted-harnesses.json` | your check approvals |
 | `~/.config/bendit/ports.json` | each web project's port block (a repo under the system temp folder is never registered) |
 | `.git/bendit-ports.json` in your project | which port each worktree holds |

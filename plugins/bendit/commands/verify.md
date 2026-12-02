@@ -53,6 +53,11 @@ person approve it, or record a skip reason.
   harness printed a `{"pass": ..., "findings": [...]}` line, and the gate shows
   those findings instead of the output tail. The harness's exit code is still
   what failed the turn, whatever that line says.
+- **the Stop gate says it "never saw it fail"** -> the change adds a new test
+  file next to production code, and no failing run of that test was recorded.
+  Run that test file on its own, as one command that names it, at a point
+  where it fails (with the production change set aside), then end the turn
+  again; or, if a failing run does not apply, record a skip reason.
 
 ## If the repo has no harness
 

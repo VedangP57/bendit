@@ -1795,6 +1795,195 @@ chk "... it names .claude/verify-harness and adopt --detailed, and not 'Run /ben
 rm -rf "$SKR"
 rm -rf "$PG"
 
+echo
+echo "  RED EVIDENCE -- a new test that changed with production code must have been seen failing (9f)"
+# What counts: a TEST FILE by its name (test_*.py, *_test.py|go|rb, *_spec.rb,
+# *.test.* / *.spec.*, *Test.java and the like, or anything under __tests__/);
+# PRODUCTION CODE is a marked file with a source extension that is not a test
+# and not under a test or fixture folder. NEW means not in HEAD. A failing run
+# is recorded by --mark from PostToolUseFailure, for ONE command that names the
+# test file, in the session index (red/<session>), and only for a call whose
+# --pre snapshot it resolves.
+RR="$T/red"; mkdir -p "$RR/src" "$RR/tests"
+git -C "$RR" init -q
+git -C "$RR" config user.email t@example.com; git -C "$RR" config user.name t
+printf 'def add(a, b):\n    return a + b\n' > "$RR/src/calc.py"
+printf 'import sys\nsys.exit(0)\n' > "$RR/tests/test_old.py"
+git -C "$RR" add -A >/dev/null 2>&1
+GIT_AUTHOR_DATE=2026-01-01T00:00:00 GIT_COMMITTER_DATE=2026-01-01T00:00:00 \
+  git -C "$RR" commit -qm init >/dev/null 2>&1
+mkdir -p "$RR/.claude"; printf 'true\n' > "$RR/.claude/verify-harness"; trust_harness "$RR"
+RED="$BENDIT_VERIFY_INDEX/red"
+# rcall <sid> <tool_use_id> <event> <command> [extra json] -- one Bash call, run
+# for real in $RR between --pre and the event Claude Code sends after it.
+rcall() {
+  local p; p=$(python3 -c 'import json,sys
+d = {"session_id": sys.argv[1], "tool_use_id": sys.argv[2], "hook_event_name": sys.argv[3],
+     "tool_name": "Bash", "tool_input": {"command": sys.argv[4]}, "cwd": sys.argv[5]}
+if sys.argv[3] == "PostToolUseFailure": d["error"] = "Exit code 1"
+d.update(json.loads(sys.argv[6]) if len(sys.argv) > 6 and sys.argv[6] else {})
+print(json.dumps(d))' "$1" "$2" "$3" "$4" "$RR" "${5:-}")
+  python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+  ( cd "$RR" && eval "$4" ) >/dev/null 2>&1
+  python3 "$H" --mark <<<"$p" >/dev/null 2>&1
+}
+# redit <sid> <rel> <content> -- an Edit/Write the way the engine marks it.
+redit() { mkdir -p "$(dirname "$RR/$2")"; printf '%s' "$3" > "$RR/$2"
+  printf '{"session_id":"%s","tool_name":"Write","tool_input":{"file_path":"%s"}}' "$1" "$RR/$2" | python3 "$H" --mark >/dev/null 2>&1; }
+rstop() { expect_capture "$3" python3 "$H" \
+            <<<"$(printf '{"session_id":"%s","cwd":"%s","stop_hook_active":%s}' "$1" "$RR" "$2")" >/dev/null; }
+rwant() { rstop "$1" false "$2"; chk "$2" "$EXPECT_CODE" "$3"; }
+rhas() { case "$EXPECT_STDERR$EXPECT_STDOUT" in *"$2"*) chk "$1" ok ok ;; *) chk "$1" "$EXPECT_STDERR" "contains: $2" ;; esac; }
+reset_rr() { git -C "$RR" checkout -q -- . 2>/dev/null; git -C "$RR" clean -qfd -e .claude 2>/dev/null; }
+FAILING='import sys
+sys.exit(1)
+'
+PASSING='import sys
+sys.exit(0)
+'
+# The recogniser, judged on paths alone.
+chk "which paths are tests, and which production code" "$(python3 -c '
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("rv", sys.argv[1]); m = importlib.util.module_from_spec(s)
+s.loader.exec_module(m)
+for p in ["tests/test_calc.py", "src/calc_test.py", "pkg/x_test.go", "spec/a_spec.rb", "web/a.test.ts",
+          "web/a.spec.tsx", "scripts/x.test.sh", "src/FooTest.java", "src/__tests__/a.ts",
+          "src/calc.py", "src/latest.py", "src/contest.py", "src/attest_x.py", "src/Latest.java",
+          "tests/helpers.py", "tests/fixtures/x.ts", "tests/conftest.py", "package.json", "src/x.css"]:
+    print(p, "test" if m.is_test_file(p) else "prod" if m.is_production(p) else "-")
+' "$H" | tr '\n' ';')" "tests/test_calc.py test;src/calc_test.py test;pkg/x_test.go test;spec/a_spec.rb test;web/a.test.ts test;web/a.spec.tsx test;scripts/x.test.sh test;src/FooTest.java test;src/__tests__/a.ts test;src/calc.py prod;src/latest.py prod;src/contest.py prod;src/attest_x.py prod;src/Latest.java prod;tests/helpers.py -;tests/fixtures/x.ts -;tests/conftest.py -;package.json -;src/x.css prod;"
+
+# r1: production code AND a new test, never seen failing -> refused, though the
+# harness passes; the turn says which test and what to do.
+redit r1 src/calc.py 'def add(a, b):
+    return a + b + 0
+'
+redit r1 tests/test_calc.py "$PASSING"
+rwant r1 "RED: production code and a NEW test, never seen failing -> refused, harness passing or not" 2
+rhas "... it names the test" "tests/test_calc.py"
+rhas "... and says bendit never saw it fail" "never saw it fail"
+rhas "... and how a failing run is recorded" "one command that names it"
+chk "... and the change is still pending" "$([ -s "$RR/.claude/.bendit-state/pending-r1" ] && echo pending || echo cleared)" pending
+# The agent runs the new test while it fails (the production change set aside).
+redit r1 tests/test_calc.py "$FAILING"
+rcall r1 u-r1a PostToolUseFailure "python3 tests/test_calc.py"
+chk "... the failing run is recorded in the session index" "$(grep -c 'tests/test_calc.py' "$RED/r1" 2>/dev/null || echo 0)" 1
+redit r1 tests/test_calc.py "$PASSING"
+rwant r1 "RED: the same turn, after a failing run of that test -> verified" 0
+rhas "... said as verified by the harness" "verified by red's declared harness"
+
+# Controls: the rule applies only to production code AND a new test together.
+reset_rr
+redit r2 src/calc.py 'def add(a, b):
+    return b + a
+'
+rwant r2 "RED CONTROL: production code only -> verified as before" 0
+reset_rr
+redit r3 tests/test_new3.py "$PASSING"
+rwant r3 "RED CONTROL: a new test only -> verified as before" 0
+reset_rr
+redit r4 src/calc.py 'def add(a, b):
+    return (a + b)
+'
+redit r4 tests/test_old.py 'import sys
+sys.exit(0)  # changed
+'
+rwant r4 "RED CONTROL: production code and an EXISTING test (in HEAD) -> verified as before" 0
+reset_rr
+redit r5 src/calc.py 'def add(a, b):
+    return a + b  # five
+'
+redit r5 tests/test_r5.py "$PASSING"
+sleep 1; echo "the test pins behaviour that already worked" > "$RR/.claude/.bendit-state/skipped-r5"
+rwant r5 "RED: a recorded skip reason still ends the turn" 0
+rm -f "$RR/.claude/.bendit-state/skipped-r5"
+
+# What does NOT record a failing run.
+reset_rr
+redit r6 src/calc.py 'def add(a, b):
+    return a + b  # six
+'
+redit r6 tests/test_r6.py "$PASSING"
+rcall r6 u-r6a PostToolUseFailure "python3 tests/test_r6.py; false"
+rcall r6 u-r6b PostToolUseFailure "false # python3 tests/test_r6.py"
+rcall r6 u-r6c PostToolUseFailure "python3 tests/test_r6.py || false"
+rcall r6 u-r6d PostToolUseFailure "python3 tests/test_r6.py | false"
+rcall r6 u-r6e PostToolUse "python3 tests/test_r6.py"
+rcall r6 u-r6f PostToolUseFailure "python3 tests/test_r6.py" '{"error": "Exit code 127"}'
+rcall r6 u-r6g PostToolUseFailure "python3 tests/test_r6.py" '{"is_interrupt": true}'
+rcall r6 u-r6h PostToolUseFailure "python3 tests/test_r6.py \$(false)"
+rcall r6 u-r6i PostToolUseFailure "false tests/test_r6.py"
+chk "none of: '; false', a comment, '|| false', a pipe, a passing call, exit 127, an interrupt, \$(...), a non-runner -> a failing mark" \
+    "$(grep -c 'test_r6' "$RED/r6" 2>/dev/null || echo 0)" 0
+rwant r6 "RED: only commands that do not count -> still refused" 2
+# A run of the test BEFORE the file existed fails too -- that is not evidence.
+reset_rr
+rcall r7 u-r7a PostToolUseFailure "python3 tests/test_r7.py"
+redit r7 src/calc.py 'def add(a, b):
+    return a + b  # seven
+'
+redit r7 tests/test_r7.py "$PASSING"
+rwant r7 "RED: a failing run from before the test file existed does not count" 2
+# Forms that DO count: a `cd` prefix, VAR=value, a pytest node id, a redirect.
+reset_rr
+redit r8 src/calc.py 'def add(a, b):
+    return a + b  # eight
+'
+redit r8 tests/test_r8.py "$FAILING"
+rcall r8 u-r8a PostToolUseFailure "cd tests && PYTHONDONTWRITEBYTECODE=1 python3 test_r8.py::test_add > /dev/null 2>&1"
+chk "a cd prefix, VAR=value, a pytest node id and a redirect still count" \
+    "$(grep -c 'tests/test_r8.py' "$RED/r8" 2>/dev/null || echo 0)" 1
+redit r8 tests/test_r8.py "$PASSING"
+rwant r8 "RED: such a run -> verified" 0
+
+# FORGERY. The record is bendit state: the guards refuse writing it, and a
+# write the guards miss, during a call, is caught by the tamper check.
+reset_rr
+redit r9 src/calc.py 'def add(a, b):
+    return a + b  # nine
+'
+redit r9 tests/test_r9.py "$PASSING"
+REDF="$RED/r9"
+rcall r9 u-r9a PostToolUse "python3 -c \"import os,sys; d=os.environ['BENDIT_VERIFY_INDEX']+'/re'+'d'; os.makedirs(d, exist_ok=True); open(d+'/r9','a').write('1.0\\tu-r9z\\t'+os.path.realpath('.')+'\\ttests/test_r9.py\\n')\""
+chk "... the forged line was really written" "$(grep -c 'test_r9' "$REDF" 2>/dev/null || echo 0)" 1
+rwant r9 "RED: a failing mark forged during a call -> TAMPERING, refused" 2
+rhas "... said as tampering" "TAMPERING"
+chk "... and the forged record is thrown away" "$([ -e "$REDF" ] && grep -c 'test_r9' "$REDF" || echo 0)" 0
+# A line written OUTSIDE any call (no snapshot to compare) names a call that
+# never reported back: it is not evidence.
+mkdir -p "$RED"; printf '1.0\tu-never\t%s\ttests/test_r9.py\n' "$(cd "$RR" && pwd -P)" >> "$REDF"
+rwant r9 "RED: a failing mark naming a call that never reported back -> not evidence, refused" 2
+rhas "... refused for RED, not for tampering" "never saw it fail"
+# The guards refuse a write to the record.
+chk "path-contracts refuses an Edit/Write to the failing-run record" \
+    "$(printf '{"tool_name":"Write","tool_input":{"file_path":"%s","content":"x"},"cwd":"%s"}' "$REDF" "$RR" | python3 "$SD/path-contracts.py" >/dev/null 2>&1; echo $?)" 2
+chk "block-dangerous-bash refuses a shell write to it" \
+    "$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"echo x >> "+sys.argv[1]},"cwd":sys.argv[2]}))' "$REDF" "$RR" | python3 "$SD/block-dangerous-bash.py" >/dev/null 2>&1; echo $?)" 2
+# A legitimate failing run of ANOTHER call while one is open is not tampering.
+reset_rr
+redit r10 src/calc.py 'def add(a, b):
+    return a + b  # ten
+'
+redit r10 tests/test_r10.py "$FAILING"
+p_open=$(printf '{"session_id":"r10","tool_use_id":"u-r10-open","tool_name":"Bash","tool_input":{"command":"sleep 1"},"cwd":"%s"}' "$RR")
+python3 "$H" --pre <<<"$p_open" >/dev/null 2>&1
+rcall r10 u-r10a PostToolUseFailure "python3 tests/test_r10.py"
+python3 "$H" --mark <<<"$p_open" >/dev/null 2>&1
+redit r10 tests/test_r10.py "$PASSING"
+rwant r10 "RED: a failing run recorded while another call was open -> not tampering, verified" 0
+# Go runs a package, not a file: `go test ./pkg` names the *_test.go files in it.
+# (The payload says the call failed; whether go is installed does not matter.)
+reset_rr
+redit r11 pkg/calc.go 'package calc
+'
+redit r11 pkg/calc_test.go 'package calc
+'
+rwant r11 "RED: Go -- the refusal suggests a package run" 2
+rhas "... go test ./pkg" "go test ./pkg"
+rcall r11 u-r11a PostToolUseFailure "go test ./pkg"
+rwant r11 "RED: Go -- after a failing \`go test ./pkg\` -> verified" 0
+rm -rf "$RR"
+
 expect_verify || fail=$((fail+1))
 
 rm -rf "$T" "$X"

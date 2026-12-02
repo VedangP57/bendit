@@ -1559,3 +1559,102 @@ This repo has a verify skill (verify-app) but no <tmp>/skr/.claude/verify-harnes
 If verification genuinely does not apply, say why to the user and record it:
   echo "<one-line reason>" > <tmp>/skr/.claude/.bendit-state/skipped-sk1
 
+=== RED: production code and a NEW test, never seen failing -> refused, harness passing or not
+exit 2
+--- stderr
+[bendit] red: its declared harness passed (true), but this turn adds a new test file alongside production code, and bendit never saw it fail: tests/test_calc.py.
+Production code changed: src/calc.py. A test written with the code and never seen failing may pass whether or not that code works (RED evidence: see the test fail, then make it pass).
+To record a failing run, run each new test file on its own, as one command that names it (for example `python3 -m pytest tests/test_calc.py`; no `;`, `|`, `||`, `&` or `$` in it), at a point where it fails: with the production change set aside, or before writing it. bendit records a run that exits non-zero; then end the turn again.
+If a failing run does not apply (the test pins behaviour that already worked), say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/red/.claude/.bendit-state/skipped-r1
+
+=== RED: the same turn, after a failing run of that test -> verified
+exit 0
+--- stdout
+{"systemMessage": "[bendit] verified by red's declared harness: true"}
+
+=== RED CONTROL: production code only -> verified as before
+exit 0
+--- stdout
+{"systemMessage": "[bendit] verified by red's declared harness: true"}
+
+=== RED CONTROL: a new test only -> verified as before
+exit 0
+--- stdout
+{"systemMessage": "[bendit] verified by red's declared harness: true"}
+
+=== RED CONTROL: production code and an EXISTING test (in HEAD) -> verified as before
+exit 0
+--- stdout
+{"systemMessage": "[bendit] verified by red's declared harness: true"}
+
+=== RED: a recorded skip reason still ends the turn
+exit 0
+--- stdout
+{"systemMessage": "[bendit] red: verification skipped: the test pins behaviour that already worked"}
+
+=== RED: only commands that do not count -> still refused
+exit 2
+--- stderr
+[bendit] red: its declared harness passed (true), but this turn adds a new test file alongside production code, and bendit never saw it fail: tests/test_r6.py.
+Production code changed: src/calc.py. A test written with the code and never seen failing may pass whether or not that code works (RED evidence: see the test fail, then make it pass).
+To record a failing run, run each new test file on its own, as one command that names it (for example `python3 -m pytest tests/test_r6.py`; no `;`, `|`, `||`, `&` or `$` in it), at a point where it fails: with the production change set aside, or before writing it. bendit records a run that exits non-zero; then end the turn again.
+If a failing run does not apply (the test pins behaviour that already worked), say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/red/.claude/.bendit-state/skipped-r6
+
+=== RED: a failing run from before the test file existed does not count
+exit 2
+--- stderr
+[bendit] red: its declared harness passed (true), but this turn adds a new test file alongside production code, and bendit never saw it fail: tests/test_r7.py.
+Production code changed: src/calc.py. A test written with the code and never seen failing may pass whether or not that code works (RED evidence: see the test fail, then make it pass).
+To record a failing run, run each new test file on its own, as one command that names it (for example `python3 -m pytest tests/test_r7.py`; no `;`, `|`, `||`, `&` or `$` in it), at a point where it fails: with the production change set aside, or before writing it. bendit records a run that exits non-zero; then end the turn again.
+If a failing run does not apply (the test pins behaviour that already worked), say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/red/.claude/.bendit-state/skipped-r7
+
+=== RED: such a run -> verified
+exit 0
+--- stdout
+{"systemMessage": "[bendit] verified by red's declared harness: true"}
+
+=== RED: a failing mark forged during a call -> TAMPERING, refused
+exit 2
+--- stderr
+Tell the person this, in these words:
+In plain words: during this turn, a command the AI ran changed bendit's own record of which new tests it saw failing. Only bendit itself may write that, and never in the middle of a command, so bendit threw that change away and is not letting this turn end on it.
+
+[bendit] TAMPERING: changed during a shell call: <tmp>/.session-index/red/r9. The forged record was discarded and this stop is refused. Do not run the Stop gate or write its files yourself; verify the change, or record a skip reason.
+
+[bendit] red: its declared harness passed (true), but this turn adds a new test file alongside production code, and bendit never saw it fail: tests/test_r9.py.
+Production code changed: src/calc.py. A test written with the code and never seen failing may pass whether or not that code works (RED evidence: see the test fail, then make it pass).
+To record a failing run, run each new test file on its own, as one command that names it (for example `python3 -m pytest tests/test_r9.py`; no `;`, `|`, `||`, `&` or `$` in it), at a point where it fails: with the production change set aside, or before writing it. bendit records a run that exits non-zero; then end the turn again.
+If a failing run does not apply (the test pins behaviour that already worked), say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/red/.claude/.bendit-state/skipped-r9
+
+=== RED: a failing mark naming a call that never reported back -> not evidence, refused
+exit 2
+--- stderr
+[bendit] red: its declared harness passed (true), but this turn adds a new test file alongside production code, and bendit never saw it fail: tests/test_r9.py.
+Production code changed: src/calc.py. A test written with the code and never seen failing may pass whether or not that code works (RED evidence: see the test fail, then make it pass).
+To record a failing run, run each new test file on its own, as one command that names it (for example `python3 -m pytest tests/test_r9.py`; no `;`, `|`, `||`, `&` or `$` in it), at a point where it fails: with the production change set aside, or before writing it. bendit records a run that exits non-zero; then end the turn again.
+If a failing run does not apply (the test pins behaviour that already worked), say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/red/.claude/.bendit-state/skipped-r9
+
+=== RED: a failing run recorded while another call was open -> not tampering, verified
+exit 0
+--- stdout
+{"systemMessage": "[bendit] verified by red's declared harness: true"}
+
+=== RED: Go -- the refusal suggests a package run
+exit 2
+--- stderr
+[bendit] red: its declared harness passed (true), but this turn adds a new test file alongside production code, and bendit never saw it fail: pkg/calc_test.go.
+Production code changed: pkg/calc.go. A test written with the code and never seen failing may pass whether or not that code works (RED evidence: see the test fail, then make it pass).
+To record a failing run, run each new test file on its own, as one command that names it (for example `go test ./pkg`; no `;`, `|`, `||`, `&` or `$` in it), at a point where it fails: with the production change set aside, or before writing it. bendit records a run that exits non-zero; then end the turn again.
+If a failing run does not apply (the test pins behaviour that already worked), say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/red/.claude/.bendit-state/skipped-r11
+
+=== RED: Go -- after a failing `go test ./pkg` -> verified
+exit 0
+--- stdout
+{"systemMessage": "[bendit] verified by red's declared harness: true"}
+

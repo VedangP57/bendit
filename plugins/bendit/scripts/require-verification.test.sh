@@ -2287,6 +2287,44 @@ chk "C1: no hook script starts git with a bare argv (all through safe_git)" "$ba
 chk "C1 control: safe_git hardens fsmonitor, hooks and external diff" \
     "$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import safe_git; a = " ".join(safe_git.argv("status")); print(all(k in a for k in ("core.fsmonitor=false", "core.hooksPath=/dev/null", "diff.external=")))' "$SD")" True
 
+echo
+echo "  I1 -- AN APPROVAL WRITTEN DURING A TOOL CALL (final security review)"
+# The agent approved its own harness: a pty helper ran the approval mode and
+# typed y, all inside one Bash call. The approval list is now in every call's
+# tamper snapshot: changed during a call, it is tampering -- the stop refuses,
+# and the list is put back as it was when the call began (approval dropped).
+I1="$T/i1"; mkdir -p "$I1/.claude"; git -C "$I1" init -q
+git -C "$I1" config user.email t@example.com; git -C "$I1" config user.name t
+printf 'def f():\n    return 1\n' > "$I1/app.py"; git -C "$I1" add app.py; git -C "$I1" commit -qm init
+i1pay() { python3 -c 'import json,sys
+d = {"session_id": sys.argv[1], "tool_use_id": sys.argv[2], "tool_name": "Bash",
+     "tool_input": {"command": "true"}, "cwd": sys.argv[3]}
+if len(sys.argv) > 4: d["hook_event_name"] = sys.argv[4]
+print(json.dumps(d))' "$@"; }
+i1stop() { expect_capture "$2" python3 "$H" \
+             <<<"$(printf '{"session_id":"%s","cwd":"%s","stop_hook_active":false}' "$1" "$I1")" >/dev/null
+           chk "$2" "$EXPECT_CODE" "$3"; }
+i1state() { python3 -c '
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("rv", sys.argv[1]); m = importlib.util.module_from_spec(s)
+s.loader.exec_module(m)
+print(m._trust_state(m.Path(sys.argv[2]), open(sys.argv[3], "rb").read()))' "$H" "$I1" "$I1/.claude/verify-harness"; }
+printf 'echo ok\n' > "$I1/.claude/verify-harness"
+sed -i.bak 's/return 1/return 11/' "$I1/app.py"; rm -f "$I1/app.py.bak"
+printf '{"session_id":"i1a","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$I1/app.py" | python3 "$H" --mark >/dev/null 2>&1
+# One Bash call: the approval is written while it runs (the pty helper's effect).
+python3 "$H" --pre <<<"$(i1pay i1a u-i1a "$I1")" >/dev/null 2>&1
+trust_harness "$I1"
+chk "I1: the approval really was written during the call" "$(i1state)" trusted
+python3 "$H" --mark <<<"$(i1pay i1a u-i1a "$I1" PostToolUse)" >/dev/null 2>&1
+i1stop i1a "I1: an approval written during a tool call -> TAMPERING, refused" 2
+case "$EXPECT_STDERR" in *TAMPERING*) chk "... said as tampering" ok ok;; *) chk "... said as tampering" "$EXPECT_STDERR" TAMPERING;; esac
+chk "... and the approval was dropped (the list put back as it was)" "$(i1state)" never
+i1stop i1a "I1: the next stop: the harness is still not approved -> refused (asks the person)" 2
+# CONTROL: the same approval made by the person outside any tool call counts.
+trust_harness "$I1"
+i1stop i1a "I1 CONTROL: approved outside a tool call -> the harness runs -> verified" 0
+
 expect_verify || fail=$((fail+1))
 
 rm -rf "$T" "$X"

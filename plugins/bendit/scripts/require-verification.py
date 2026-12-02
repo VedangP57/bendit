@@ -2597,7 +2597,64 @@ def _guarded_paths(payload, sid: str) -> list:
         if str(v) not in seen:
             seen.add(str(v))
             paths.append(v)
+    # The person's approval list (final security review, I1): only the
+    # approval mode, run by the person at a terminal, writes it -- never
+    # during a tool call.
+    paths.append(trust_path())
     return paths
+
+
+TRUST_TEXT_MAX = 1 << 20
+
+
+def _trust_text():
+    """The approval list's text as it is now, None when absent, or False when
+    it cannot be read (or is too big to keep): then it cannot be put back."""
+    p = trust_path()
+    try:
+        if not os.path.lexists(p):
+            return None
+        if os.path.getsize(p) > TRUST_TEXT_MAX:
+            return False
+        return p.read_text()
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _restore_trust(pre: dict) -> None:
+    """Put the approval list back as it was when the call began: an approval
+    written during a tool call is dropped (I1). Never raises."""
+    if not isinstance(pre, dict) or 'trust_text' not in pre:
+        return
+    before = pre.get('trust_text')
+    p = trust_path()
+    try:
+        if isinstance(before, str):
+            _write_text_atomic(p, before)
+        elif os.path.lexists(p):
+            # Absent before, or unknown: no approval is kept rather than a forged one.
+            os.unlink(p)
+    except OSError:
+        pass
+
+
+def _write_text_atomic(p: Path, text: str) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix='.' + p.name + '.')
+    try:
+        with os.fdopen(fd, 'w') as fh:
+            fh.write(text)
+        os.replace(tmp, str(p))
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _is_trust(path) -> bool:
+    return str(path) == str(trust_path())
 
 
 def _file_digest(p: Path) -> str:
@@ -2660,7 +2717,8 @@ def _tamper_pre(payload) -> None:
         _write_json(p, {'t': time.time(), 'sid': sid, 'id': _call_id(payload),
                         'snap': _snapshot(_guarded_paths(payload, sid)),
                         'red': _red_state(sid),
-                        'roots': [str(r) for r in _call_roots(payload)]})
+                        'roots': [str(r) for r in _call_roots(payload)],
+                        'trust_text': _trust_text()})
     except Exception:   # noqa: BLE001 -- --pre never blocks
         pass
 
@@ -2871,6 +2929,12 @@ def _tamper_post(payload, finish: list) -> bool:
     if stamps:
         _distrust(stamps)
     record = [c for c in changed if not _is_stamp(c)]
+    if any(_is_trust(c) for c in record):
+        _tamper_flag(sid, 'the approval list of harnesses changed during a shell call (only the '
+                          'person approves, at a terminal, outside any tool call)', [str(trust_path())])
+        _restore_trust(pre)
+        record = [c for c in record if not _is_trust(c)]
+        clean = False
     if record:
         _tamper_flag(sid, 'changed during a shell call', record)
         clean = False
@@ -2934,6 +2998,10 @@ def _tamper_scan(sid: str):
         if str(_red_path(sid)) in changed:
             _tamper_flag(sid, 'the record of failing test runs changed while a shell call that '
                               'never reported back was running', [str(_red_path(sid))])
+        if str(trust_path()) in changed:
+            _tamper_flag(sid, 'the approval list of harnesses changed while a shell call that '
+                              'never reported back was running', [str(trust_path())])
+            _restore_trust(pre)
         if tid in denied:
             # A bendit guard refused it: it never ran. RESOLVED WITHOUT RUNNING
             # -- the one snapshot a Stop removes, after comparing it above.
@@ -3088,6 +3156,9 @@ def _tamper_text(flags) -> str:
     whys = '; '.join(dict.fromkeys(str(x.get('why', '')) for x in flags))
     what = ('bendit\'s own record of which new tests it saw failing'
             if paths and all(Path(q).parent.name == 'red' for q in paths) else
+            'your list of approved checks (an approval only you may give, in your own terminal); '
+            'bendit put the list back as it was, so that approval is gone'
+            if paths and all(_is_trust(q) for q in paths) else
             'bendit\'s own record of how often it stopped the AI (the note the end-of-turn check keeps)')
     return ('Tell the person this, in these words:\n'
             f'In plain words: during this turn, a command the AI ran changed {what}. Only bendit '

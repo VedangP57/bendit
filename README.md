@@ -409,6 +409,11 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   by writing a one-line reason. You are always shown that reason.
 - **Your check runs with your permissions.** Once you approve it, the Stop gate
   runs `.claude/verify-harness` unsandboxed. Change it, and it needs approval again.
+- **The exit code is the verdict.** A harness may print a JSON findings line
+  (`{"pass": false, "findings": [...]}`) for the agent to read instead of the
+  output tail, but what that line says never passes or fails a turn.
+  ([reference](docs/reference.md#the-stop-gate-in-detail); not measured
+  whether it helps the agent.)
 - **Some shell writes are not noticed.** A code change made through a shell
   command is caught, deletions included: git says which files changed after
   the command started. Not caught: files git ignores, files a background

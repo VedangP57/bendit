@@ -579,7 +579,10 @@ order:
    and the reason is shown to you;
 3. `.claude/verify-harness`, a shell file the gate runs from the repo root, but
    only once a person approved that exact file for that repo. Exit 0 verifies;
-   anything else refuses the stop and shows the agent the output;
+   anything else refuses the stop and shows the agent the output: the lines
+   that look like failures, then the last 1,500 characters -- or, when the
+   harness printed a findings line (below), its findings instead of those
+   1,500 characters;
 4. otherwise it asks the agent for a harness it can run
    (`.claude/verify-harness`, which `/bendit:adopt --detailed` writes) or a
    recorded reason. In a repo with a verify skill but no approved harness it
@@ -601,6 +604,22 @@ a cloned repo could get code run on your machine with no prompt.
 
 The harness has a 300-second budget (`BENDIT_HARNESS_TIMEOUT`), kept below the
 hook's own timeout.
+
+**Structured findings (optional).** A harness may print one line of JSON,
+`{"pass": false, "findings": [...]}`. When it fails, the refusal then shows
+those findings, under `findings (from the harness's JSON line):`, instead of
+the raw output tail. A finding is a string, or an object whose `file`,
+`line`, `test` and `message` are shown as `file:line: test: message`. The exit
+code stays the verdict: a line saying `pass: true` from a harness that exited
+non-zero is still a failure, and the refusal says the two disagree; `pass:
+false` with exit 0 is verified, and you are told they disagree. The line is
+data: it is parsed with `json.loads` and nothing in it is run; control
+characters are dropped. Bounds: only a line of at most 64 KiB is parsed, the
+last valid one counts, and at most 20 findings of at most 300 characters each
+are shown (the rest are counted). A line that does not parse, has another
+shape or lists no findings is ignored, and the tail is shown as before.
+Whether agents fix failures faster from findings than from the tail is not
+measured.
 
 **The escape hatch is visible.** The agent can record
 `echo "<one-line reason>" > <repo>/.claude/.bendit-state/skipped-<session>`;

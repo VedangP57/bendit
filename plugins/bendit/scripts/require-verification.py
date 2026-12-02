@@ -1238,6 +1238,74 @@ def _failure_lines(out: str) -> list:
     return lines
 
 
+# STRUCTURED FINDINGS. A harness MAY print one line of JSON,
+#   {"pass": true|false, "findings": [...]}
+# and a refusal then shows those findings instead of the raw output tail: a
+# harness that knows what failed can say it in a few lines, where the tail is
+# whatever happened to be printed last. It is OPTIONAL and ADVISORY:
+#   * the EXIT CODE is the verdict, always. A line saying pass: true from a
+#     harness that exited non-zero is still a failure (and the refusal says the
+#     two disagree); pass: false with exit 0 is verified (and the person is told);
+#   * it is DATA. json.loads only -- nothing in it is run, imported, expanded or
+#     formatted as code -- and every finding is printed as text with control
+#     characters dropped (an ANSI escape cannot repaint the agent's view);
+#   * it is BOUNDED. Only a line of at most FINDINGS_LINE_MAX bytes is parsed;
+#     at most FINDINGS_MAX findings are shown, each cut to FINDING_CHARS;
+#   * the LAST line that parses as an object with a boolean "pass" and a list
+#     "findings" counts. A line that does not parse, or has another shape, or an
+#     empty list, is ignored, and the refusal shows the tail as before.
+# A finding is a string, or an object whose "file", "line", "test" and
+# "message" fields are shown as `file:line: test: message`; anything else is
+# shown as compact JSON.
+FINDINGS_LINE_MAX = 64 * 1024
+FINDINGS_MAX = 20
+FINDING_CHARS = 300
+_CONTROL = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+
+
+def _finding_text(f) -> str:
+    if isinstance(f, str):
+        text = f
+    elif isinstance(f, dict):
+        where = ''
+        if isinstance(f.get('file'), str) and f['file']:
+            where = f['file']
+            line = f.get('line')
+            if isinstance(line, (int, str)) and not isinstance(line, bool) and str(line):
+                where += f':{line}'
+        parts = [x for x in (where,
+                             f.get('test') if isinstance(f.get('test'), str) else '',
+                             f.get('message') if isinstance(f.get('message'), str) else '') if x]
+        text = ': '.join(parts) if parts else json.dumps(f, ensure_ascii=False, sort_keys=True)
+    else:
+        text = json.dumps(f, ensure_ascii=False)
+    text = ' '.join(_CONTROL.sub('', text).split())
+    return text if len(text) <= FINDING_CHARS else text[:FINDING_CHARS - 1] + '\u2026'
+
+
+def _findings(out: str):
+    """(pass, [finding text], more) from the harness's last valid findings
+    line, or None when it printed none (see STRUCTURED FINDINGS)."""
+    for line in reversed(out.splitlines()):
+        line = line.strip()
+        if not (line.startswith('{') and line.endswith('}')):
+            continue
+        if len(line.encode('utf-8', 'surrogateescape')) > FINDINGS_LINE_MAX:
+            continue
+        try:
+            data = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not (isinstance(data, dict) and isinstance(data.get('pass'), bool)
+                and isinstance(data.get('findings'), list)):
+            continue
+        items = [t for t in (_finding_text(f) for f in data['findings']) if t]
+        if not items:
+            continue
+        return data['pass'], items[:FINDINGS_MAX], max(0, len(items) - FINDINGS_MAX)
+    return None
+
+
 def _run_harness(cmd: str, root: Path, budget: float):
     """(returncode or None on timeout, output). Kills the WHOLE process group.
 
@@ -1610,20 +1678,33 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
         if rc is None:
             return 2, (f'[bendit] the declared harness did not finish in {budget:.0f}s, '
                        f'so {root.name} is NOT verified:\n  {cmd}'), files
+        found = _findings(out)
         if rc == 0:
             # Say what ran. A gate that passes in silence teaches nothing, and
             # the next reader needs to know WHICH command answered for the code.
             _clear(pending, root, sid, 'harness')
             return 0, (f'[bendit] verified by {root.name}\'s declared harness: {cmd}'
-                       + (f'\n{_DISTRUSTED_RAN}' if distrusted else '')), files
-        tail = out.strip()[-1500:]
+                       + (f'\n{_DISTRUSTED_RAN}' if distrusted else '')
+                       + ('\n[bendit] (its findings line says pass: false, but the harness '
+                          'exited 0; the exit code is the verdict)' if found and not found[0] else '')), files
         named = _failure_lines(out)
+        if found:
+            # The harness said what failed: show that, not the tail.
+            ok, items, more = found
+            detail = ('\n\nfindings (from the harness\'s JSON line):\n'
+                      + '\n'.join(f'  - {t}' for t in items)
+                      + (f'\n  (+{more} more findings)' if more else '')
+                      + (f'\n(the findings line says pass: true, but the harness exited {rc}; '
+                         f'the exit code is the verdict)' if ok else ''))
+        else:
+            tail = out.strip()[-1500:]
+            detail = f'\n\n{tail}' if tail else ''
         # No output (e.g. exit 127, command not found) gets no blank separator.
         return 2, ((f'{_DISTRUSTED_RAN}\n' if distrusted else '') +
                    f'[bendit] {root.name}\'s declared harness FAILED (exit {rc}), '
                    f'so {_shown(files)} is not verified:\n  {cmd}'
                    + ('\n\nfailures:\n' + '\n'.join(named) if named else '')
-                   + (f'\n\n{tail}' if tail else '')), files
+                   + detail), files
 
     reachable = escapes[0]
     harness = list((root / '.claude' / 'skills').glob('verify-*')) if (root / '.claude' / 'skills').is_dir() else []

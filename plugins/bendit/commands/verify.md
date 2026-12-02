@@ -49,6 +49,10 @@ person approve it, or record a skip reason.
   evidence (`artifacts/<scenario>-<timestamp>/checks.log`, response bodies)
   before reporting anything.
 - **everything passes** -> cite the evidence directory, not the fact that it passed.
+- **the Stop gate shows `findings (from the harness's JSON line):`** -> the
+  harness printed a `{"pass": ..., "findings": [...]}` line, and the gate shows
+  those findings instead of the output tail. The harness's exit code is still
+  what failed the turn, whatever that line says.
 
 ## If the repo has no harness
 

@@ -456,6 +456,88 @@ fake_ci 'for i in $(seq 1 120); do echo "  ok    passing noise line $i"; done; e
 dstop "no failure markers"
 chk "CONTROL: no failure markers -> blocked as before" "$EXPECT_CODE" 2
 hasnt "CONTROL: ...and no failures: heading is added" "failures:"
+
+# STRUCTURED FINDINGS (9d). A harness MAY print one JSON line
+# {"pass": <bool>, "findings": [...]}; the refusal then shows those findings
+# instead of the raw output tail. The EXIT CODE stays the verdict: the line is
+# read as data (json.loads, nothing evaluated), bounded, and a line that does
+# not parse or has the wrong shape falls back to the tail.
+rm -rf "$D"; mark "$T/src/f1.ts"
+fake_ci 'for i in $(seq 1 80); do echo "  ok    noise line $i"; done
+echo "{\"pass\": false, \"findings\": [{\"file\": \"src/f1.ts\", \"line\": 3, \"message\": \"expected 2, got 3\"}, \"plain finding text\", {\"test\": \"adds\", \"message\": \"timed out\"}]}"
+exit 1'
+dstop "findings: a JSON findings line replaces the tail"
+chk "findings line + exit 1 -> blocked" "$EXPECT_CODE" 2
+has "  ...under a findings heading" "findings (from the harness's JSON line):"
+has "  ...a file:line finding" "src/f1.ts:3: expected 2, got 3"
+has "  ...a plain string finding" "plain finding text"
+has "  ...a test finding" "adds: timed out"
+hasnt "  ...and the raw tail is NOT shown" "noise line 80"
+
+rm -rf "$D"; mark "$T/src/f2.ts"
+fake_ci 'echo "doing work"; echo "{\"pass\": true, \"findings\": [\"all good, says the harness\"]}"; exit 3'
+dstop "findings: pass:true with a non-zero exit is still FAILED"
+chk "pass:true but exit 3 -> STILL blocked (the exit code is the verdict)" "$EXPECT_CODE" 2
+has "  ...and the refusal says the line disagreed with the exit code" "says pass: true, but the harness exited 3"
+
+rm -rf "$D"; mark "$T/src/f3.ts"
+fake_ci 'for i in $(seq 1 5); do echo "  ok    tail line $i"; done
+echo "{\"pass\": false, \"findings\": [\"unterminated"; exit 1'
+dstop "findings: a malformed JSON line falls back to the tail"
+chk "malformed findings line -> blocked" "$EXPECT_CODE" 2
+hasnt "  ...no findings heading" "findings (from"
+has "  ...the tail is shown as before" "tail line 5"
+
+rm -rf "$D"; mark "$T/src/f4.ts"
+fake_ci 'echo "  ok    shape tail"; echo "{\"pass\": \"no\", \"findings\": \"not a list\"}"; exit 1'
+dstop "findings: a line of the wrong shape falls back to the tail"
+hasnt "wrong shape (pass not a bool, findings not a list) -> no findings heading" "findings (from"
+has "  ...the tail is shown" "shape tail"
+
+rm -rf "$D"; mark "$T/src/f5.ts"
+fake_ci 'python3 -c "
+import json
+print(json.dumps({\"pass\": False, \"findings\": [\"finding %d \" % i + \"x\" * 600 for i in range(100)]}))
+"; exit 1'
+dstop "findings: bounded -- 100 long findings"
+chk "100 findings -> at most 20 listed" "$(grep -c '^  - finding ' <<<"$EXPECT_STDERR")" 20
+has "  ...and the rest are counted" "(+80 more findings)"
+chk "  ...each finding cut to 300 characters" \
+    "$(grep '^  - finding 0 ' <<<"$EXPECT_STDERR" | python3 -c 'import sys; l = sys.stdin.read().rstrip("\n"); print("cut" if len(l) <= 304 else "long %d" % len(l))')" cut
+
+rm -rf "$D"; mark "$T/src/f6.ts"
+fake_ci 'python3 -c "
+import json
+print(json.dumps({\"pass\": False, \"findings\": [\"y\" * 70000]}))
+"; echo "  ok    huge tail"; exit 1'
+dstop "findings: a line over 64 KiB is not parsed"
+hasnt "a findings line over 64 KiB -> ignored, no findings heading" "findings (from"
+has "  ...the failure is still reported from the tail" "huge tail"
+
+rm -rf "$D"; mark "$T/src/f7.ts"
+fake_ci 'python3 -c "
+import json
+print(json.dumps({\"pass\": False, \"findings\": [\"\$(touch pwned) \`touch pwned2\` \x1b[31mred\x1b[0m and a bell \x07 here\"]}))
+"; exit 1'
+dstop "findings: data only -- nothing in a finding runs, control characters are dropped"
+chk "a finding that spells a command substitution runs nothing" \
+    "$([ -e "$T/pwned" ] || [ -e "$T/pwned2" ] && echo ran || echo inert)" inert
+chk "  ...and its escape and bell characters are not passed to the agent" \
+    "$(printf '%s' "$EXPECT_STDERR" | LC_ALL=C grep -c "$(printf '\033')\|$(printf '\007')")" 0
+has "  ...the text itself is shown" "red[0m and a bell"
+
+rm -rf "$D"; mark "$T/src/f8.ts"
+fake_ci 'echo "{\"pass\": false, \"findings\": [\"the harness says it failed\"]}"; exit 0'
+stopc nosession "$T" "findings: pass:false with exit 0 is verified (the exit code is the verdict)" >/dev/null
+chk "pass:false but exit 0 -> allowed: the exit code is the verdict" "$EXPECT_CODE" 0
+chk "  ...and the PERSON is told the line disagreed" \
+    "$(said "$EXPECT_STDOUT" | grep -c 'says pass: false, but the harness exited 0')" 1
+
+rm -rf "$D"; mark "$T/src/f9.ts"
+fake_ci 'echo "{\"pass\": false, \"findings\": []}"; echo "  ok    empty findings tail"; exit 1'
+dstop "findings: an empty findings list falls back to the tail"
+hasnt "an empty findings list -> no findings heading" "findings (from"
+has "  ...the tail is shown" "empty findings tail"
 rm -f "$FAKE"
 
 # An empty declaration is a misconfiguration, not a pass. A harness that cannot

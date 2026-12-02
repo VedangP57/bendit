@@ -65,6 +65,14 @@ own data.
   last refusal, at most 3 times a turn; before, it never refused a repeat stop.
   Every turn that still ends unverified is recorded, and the session brief
   says how many there were in the last 7 days.
+- **Structured harness findings (optional).** A `.claude/verify-harness` may
+  print one JSON line, `{"pass": false, "findings": [...]}`; when it fails,
+  the Stop gate shows the agent those findings instead of the raw output
+  tail. The exit code stays the verdict (`pass: true` with a non-zero exit is
+  still a failure), the line is parsed as data only, and it is bounded (one
+  line of at most 64 KiB, at most 20 findings of 300 characters). A line that
+  does not parse falls back to the tail. Not measured: whether agents fix
+  failures faster this way.
 - **Doctor tiers.** `/bendit:doctor`'s self-check ends with one verdict line:
   READY, DEGRADED (only an optional advice hook is not running) or BLOCKED (a
   guard is off or could not be checked). Advice hooks are marked `optional`

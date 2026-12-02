@@ -2612,6 +2612,12 @@ def _guarded_paths(payload, sid: str) -> list:
     # approval mode, run by the person at a terminal, writes it -- never
     # during a tool call.
     paths.append(trust_path())
+    # The session-start record of bendit's own files (final re-review, R-2):
+    # the hooks.json wrappers compare the plugin with it before trusting it.
+    try:
+        paths += sorted((index_dir() / 'plugin-files').glob(f'{sid}-*'))
+    except OSError:
+        pass
     return paths
 
 

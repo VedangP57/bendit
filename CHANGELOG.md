@@ -194,9 +194,15 @@ closes (each with a test that failed first):
   installed plugin (its hook scripts and `hooks.json`, under
   `$CLAUDE_PLUGIN_ROOT` or `~/.claude/plugins`) and of Claude Code's plugin
   registry are refused; reading them and running bendit's own scripts are
-  not. Each guard and the Stop gate now run behind a wrapper: a guard that
-  crashes, does not parse or is killed refuses the call, and a Stop gate that
-  cannot run refuses the stop once and tells you on the next.
+  not (best effort: the shell guard reads text). What holds whatever the
+  spelling: at session start bendit records a hash of its hook scripts, their
+  data files and `hooks.json`, and each guard's and the Stop gate's shell
+  wrapper hashes them again before trusting them; a change refuses the call,
+  or the stop (a repeat stop is let through, telling you it is NOT
+  verified). Hooks never load a cached `.pyc` in place of the source. Each
+  guard and the Stop gate run behind that wrapper: a guard that crashes, does
+  not parse or is killed refuses the call, and a Stop gate that cannot run
+  refuses the stop once and tells you on the next.
 - **Only you can approve a check.** A change to your list of approved checks
   made while one of the AI's commands runs is treated as tampering: the stop
   is refused and the list is put back as it was. The approval flag is refused
@@ -304,9 +310,10 @@ In plain words, what a review of bendit-flow found and this release closes:
 - **Developing bendit itself.** A bendit plugin folder inside the session's
   project (`claude --plugin-dir` pointing into the repo you work on) is that
   project's code, so its files are not guarded as bendit's own.
-- **A plugin file changed after install is not detected** at session start;
-  the guards refuse changes the agent tries to make, but a changed file is
-  not compared with the release.
+- **bendit's own files are compared with the session's start, not with the
+  release.** A change made before a session starts (or by a command that also
+  rewrites bendit's record of the files) is not caught; the shell guard's
+  refusal of writes to the plugin reads command text, so it is best effort.
 - **Managed settings.** With `allowManagedHooksOnly` set in Claude Code's
   managed settings, plugin hooks (bendit's included) do not run, and neither
   bendit's nor bendit-flow's doctor says so.

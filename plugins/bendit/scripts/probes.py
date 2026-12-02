@@ -60,6 +60,32 @@ def hook_entries(kit):
     return out
 
 
+# bendit's OWN FILES (final re-review, R-2). The session-start hook records a
+# hash of the plugin's hook scripts, their data files and hooks.json; every
+# guard wrapper and the Stop wrapper re-hash them in the shell and refuse on a
+# change. PLUGIN_HASH_SH is that shell code, verbatim (guard-startup.test.sh
+# checks every wrapper carries it): a probe session gets the record a real
+# session start writes by running the same text, so the two cannot drift --
+# not even for a file the hash cannot read.
+PLUGIN_HASH_SH = ('h=$(cd "$R" && { shasum -a 256 hooks/hooks.json scripts/*.py scripts/*.json 2>/dev/null'
+                  ' || sha256sum hooks/hooks.json scripts/*.py scripts/*.json 2>/dev/null; } | LC_ALL=C sort'
+                  ' | { shasum -a 256 2>/dev/null || sha256sum; } | cut -c1-64); ')
+
+
+def plugin_digest(kit):
+    import subprocess
+    p = subprocess.run(['/bin/sh', '-c', 'R="$1"; ' + PLUGIN_HASH_SH + 'printf "%s" "$h"', 'sh', kit],
+                       capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+    return p.stdout.strip()
+
+
+def plugin_record(index, sid, kit):
+    """Where the session-start hook keeps session `sid`'s record for `kit`."""
+    import hashlib
+    k = hashlib.sha256(kit.encode()).hexdigest()[:16]
+    return os.path.join(index, 'plugin-files', f'{sid}-{k}')
+
+
 def prepare(w):
     """Make the probe and temp dirs under w; return (probe_dir, env). Guards
     may keep state (post-edit-review's pre-edit snapshot, the Stop gate's
@@ -78,6 +104,13 @@ def prepare(w):
                BENDIT_LIVE_DIR=os.path.join(w, 'live'),
                GIT_CEILING_DIRECTORIES=w, PYTHONDONTWRITEBYTECODE='1',
                CLAUDE_PROJECT_DIR=probe)
+    # The record of bendit's own files a real session start writes, for the
+    # probe session (R-2): without it every wrapped guard refuses.
+    kit = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    rec = plugin_record(env['BENDIT_VERIFY_INDEX'], 'bendit-prove', kit)
+    os.makedirs(os.path.dirname(rec), exist_ok=True)
+    with open(rec, 'w') as fh:
+        fh.write(plugin_digest(kit) + '\n')
     return probe, env
 
 

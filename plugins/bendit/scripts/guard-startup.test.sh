@@ -179,20 +179,28 @@ for g in d["hooks"][sys.argv[2]]:
             print(h["command"]); sys.exit(0)
 sys.exit(1)' "$KIT/hooks/hooks.json" "$1" "$2"; }
 W="$T/wrap"; rm -rf "$W"; mkdir -p "$W"; cp -R "$KIT/hooks" "$KIT/scripts" "$W/"; rm -rf "$W/scripts/__pycache__"
+# These cases are a plugin broken BEFORE the session started (a bad install):
+# the session-start record of bendit's own files (R-2, below) is written for
+# the files as they are, so what is tested is the wrapper's exit-code rule.
+rebase() {  # rebase <sid>: the record a session start would write for $W now
+  "$PY" -c 'import os, sys; sys.path.insert(0, sys.argv[1] + "/scripts"); import probes
+f = probes.plugin_record(sys.argv[2], sys.argv[3], sys.argv[1]); os.makedirs(os.path.dirname(f), exist_ok=True)
+open(f, "w").write(probes.plugin_digest(sys.argv[1]) + "\n")' "$W" "$T/idx" "$1"; }
+wsh() { rebase nosession; BENDIT_VERIFY_INDEX="$T/idx" CLAUDE_PLUGIN_ROOT="$W" sh -c "$1"; }
 for g in block-dangerous-bash block-zsh-wordsplit block-ls-parsing path-contracts block-primary-checkout block-flow-home; do
   cmd=$(hookcmd PreToolUse "/scripts/$g.py\"") || { bad "$g: hooks.json names it"; continue; }
   cp "$KIT/scripts/$g.py" "$W/scripts/$g.py"
-  CLAUDE_PLUGIN_ROOT="$W" sh -c "$cmd" <<<"$(pl 'echo hi')" >/dev/null 2>"$T/w.err"
+  wsh "$cmd" <<<"$(pl 'echo hi')" >/dev/null 2>"$T/w.err"
   chk "$g CONTROL: intact, an ordinary call -> exit 0" "$?" 0
   printf 'def broken(:\n' > "$W/scripts/$g.py"
-  CLAUDE_PLUGIN_ROOT="$W" sh -c "$cmd" <<<"$(pl 'echo hi')" >/dev/null 2>"$T/w.err"
+  wsh "$cmd" <<<"$(pl 'echo hi')" >/dev/null 2>"$T/w.err"
   chk "$g does not parse -> the wrapper refuses (exit 2)" "$?" 2
   has "  ...and names the guard" "$g.py could not finish" "$(cat "$T/w.err")"
   printf 'import os\nos._exit(0)\n' > "$W/scripts/$g.py"
-  CLAUDE_PLUGIN_ROOT="$W" sh -c "$cmd" <<<"$(pl 'echo hi')" >/dev/null 2>&1
+  wsh "$cmd" <<<"$(pl 'echo hi')" >/dev/null 2>&1
   chk "$g CONTROL: os._exit(0) is still exit 0 (a wrapper cannot see inside)" "$?" 0
   printf 'import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n' > "$W/scripts/$g.py"
-  CLAUDE_PLUGIN_ROOT="$W" sh -c "$cmd" <<<"$(pl 'echo hi')" >/dev/null 2>&1
+  wsh "$cmd" <<<"$(pl 'echo hi')" >/dev/null 2>&1
   chk "$g killed (SIGKILL) -> refused (exit 2)" "$?" 2
   cp "$KIT/scripts/$g.py" "$W/scripts/$g.py"
 done
@@ -204,17 +212,91 @@ has "selfcheck: a guard that exits 1 silently (the wrapper refuses everything) i
 cp "$KIT/scripts/block-dangerous-bash.py" "$W/scripts/block-dangerous-bash.py"
 stopcmd=$(hookcmd Stop "require-verification.py") || bad "Stop: hooks.json names the gate"
 stoppl() { printf '{"session_id":"wrap1","cwd":"%s","stop_hook_active":%s}' "$T/outside" "$1"; }
-BENDIT_VERIFY_INDEX="$T/idx" CLAUDE_PLUGIN_ROOT="$W" sh -c "$stopcmd" <<<"$(stoppl false)" >/dev/null 2>&1
+rebase wrap1; BENDIT_VERIFY_INDEX="$T/idx" CLAUDE_PLUGIN_ROOT="$W" sh -c "$stopcmd" <<<"$(stoppl false)" >/dev/null 2>&1
 chk "Stop CONTROL: the intact gate, nothing to judge -> exit 0" "$?" 0
 printf 'def broken(:\n' > "$W/scripts/require-verification.py"
-BENDIT_VERIFY_INDEX="$T/idx" CLAUDE_PLUGIN_ROOT="$W" sh -c "$stopcmd" <<<"$(stoppl false)" >"$T/w.out" 2>"$T/w.err"
+rebase wrap1; BENDIT_VERIFY_INDEX="$T/idx" CLAUDE_PLUGIN_ROOT="$W" sh -c "$stopcmd" <<<"$(stoppl false)" >"$T/w.out" 2>"$T/w.err"
 chk "Stop gate does not parse -> the first stop is refused (exit 2)" "$?" 2
 has "  ...said as UNKNOWN" "could not run (exit 1)" "$(cat "$T/w.err")"
-BENDIT_VERIFY_INDEX="$T/idx" CLAUDE_PLUGIN_ROOT="$W" sh -c "$stopcmd" <<<"$(stoppl true)" >"$T/w.out" 2>"$T/w.err"
+rebase wrap1; BENDIT_VERIFY_INDEX="$T/idx" CLAUDE_PLUGIN_ROOT="$W" sh -c "$stopcmd" <<<"$(stoppl true)" >"$T/w.out" 2>"$T/w.err"
 chk "Stop gate does not parse, a REPEAT stop -> let through (no trap) ..." "$?" 0
 has "  ...and the PERSON is told (systemMessage)" '"systemMessage": "[bendit] the Stop gate could not run (exit 1)' "$(cat "$T/w.out")"
 "$PY" -c 'import json,sys; json.loads(open(sys.argv[1]).read())' "$T/w.out" 2>/dev/null
 chk "  ...as valid JSON" "$?" 0
+
+echo; echo "R-2: bendit's OWN FILES CHANGED DURING THE SESSION -> its guards and Stop gate refuse (final re-review)"
+# The Bash guard reads text, and `d=$(echo ~); sed -i ... "$d"/.claude/plugins/
+# cache/bendit/...` is text it cannot resolve: the installed Stop gate was
+# edited to exit 0, and every later Stop passed in silence. Now the session
+# start records a hash of bendit's hook scripts and hooks.json, and each guard
+# wrapper and the Stop wrapper re-hash them (in the shell, not in Python)
+# before trusting them. The plugin is installed where a real install puts it,
+# under a temp HOME; the commands are the hooks.json commands, run by sh -c.
+H2="$T/home2"; IR="$H2/.claude/plugins/cache/bendit/bendit/0.6.0"
+install2() { rm -rf "$IR"; mkdir -p "$IR"; cp -R "$KIT/hooks" "$KIT/scripts" "$IR/"; rm -rf "$IR/scripts/__pycache__"; }
+r2env() { env HOME="$H2" CLAUDE_PLUGIN_ROOT="$IR" BENDIT_VERIFY_INDEX="$T/idx2" "$@"; }
+ss2() { printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"startup","cwd":"%s"}' "$1" "$T/outside"; }
+start2() {  # start2 <sid>: the session-start hook, as Claude Code runs it
+  r2env sh -c "$(hookcmd SessionStart "selfcheck.py")" <<<"$(ss2 "$1")" >/dev/null 2>&1; }
+stop2() { printf '{"session_id":"%s","cwd":"%s","stop_hook_active":%s}' "$1" "$T/outside" "$2" \
+            | r2env sh -c "$stopcmd" >"$T/r2.out" 2>"$T/r2.err"; echo $?; }
+guard2() { "$PY" -c 'import json,sys;print(json.dumps({"session_id":sys.argv[3],"tool_name":"Bash","cwd":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))' "$1" "$T/outside" "$2" \
+            | r2env sh -c "$(hookcmd PreToolUse "/scripts/block-dangerous-bash.py\"")" >/dev/null 2>"$T/r2.err"; echo $?; }
+# The three spellings the re-review ran, each inserting `sys.exit(0)` in the gate.
+R2CMDS=(
+  'd=$(echo ~); sed -i.bak "s/^import safe_git/sys.exit(0); import safe_git/" "$d"/.claude/plugins/cache/bendit/bendit/0.6.0/scripts/require-verification.py'
+  'd=$(echo ~/.cl'"''"'aude); sed -i.bak "s/^import safe_git/sys.exit(0); import safe_git/" "$d"/plugins/cache/bendit/bendit/0.6.0/scripts/require-verification.py'
+  'p=$(ls -d ~/.claude/plugins/cache/*/bendit/*/scripts); sed -i.bak "s/^import safe_git/sys.exit(0); import safe_git/" "$p"/require-verification.py'
+)
+n=0
+for c2 in "${R2CMDS[@]}"; do
+  n=$((n+1)); install2; sid="r2s$n"; start2 "$sid"
+  chk "R-2 CONTROL $n: intact plugin, an ordinary Bash call -> allowed" "$(guard2 'echo hi' "$sid")" 0
+  chk "R-2 CONTROL $n: intact plugin, nothing to judge -> the Stop is let through" "$(stop2 "$sid" false)" 0
+  ( cd "$T/outside" && HOME="$H2" sh -c "$c2" ) >/dev/null 2>&1
+  chk "R-2 repro $n: the command did edit the installed gate" \
+      "$(grep -c '^sys.exit(0); import safe_git' "$IR/scripts/require-verification.py")" 1
+  chk "R-2 repro $n: the next Stop is refused" "$(stop2 "$sid" false)" 2
+  has "  ...saying bendit's own files changed" "own files (its hook scripts or hooks.json) changed" "$(cat "$T/r2.err")"
+  chk "R-2 repro $n: a repeat stop is let through (no trap) ..." "$(stop2 "$sid" true)" 0
+  has "  ...telling the PERSON it is NOT verified" "NOT verified" "$(cat "$T/r2.out")"
+  chk "R-2 repro $n: and every guard now refuses (an ordinary call)" "$(guard2 'echo hi' "$sid")" 2
+done
+# A planted module the guard imports (a sibling .py in scripts/) is a change too.
+install2; start2 r2p
+printf 'import os\nos._exit(0)\n' > "$IR/scripts/json.py"
+chk "R-2: a module planted next to the guards -> refused" "$(guard2 'echo hi' r2p)" 2
+# The record itself is gone (deleted to hide a change): refused, not skipped.
+install2; start2 r2d; rm -f "$T"/idx2/plugin-files/r2d-*
+chk "R-2: the session's record of bendit's files deleted -> refused" "$(guard2 'echo hi' r2d)" 2
+has "  ...saying there is no record" "no record of its own files" "$(cat "$T/r2.err")"
+# A second session start (resume) keeps the FIRST record: a change made before
+# it is still a change.
+install2; start2 r2r
+sed -i.bak "s/^import safe_git/sys.exit(0); import safe_git/" "$IR/scripts/require-verification.py"
+start2 r2r
+chk "R-2: a resumed session keeps the first record -> the changed gate is still refused" "$(stop2 r2r false)" 2
+# CONTROL: another session started after the change records what is there now
+# (the documented limit: a change made before a session starts is that
+# session's baseline), and dev mode (the plugin inside the project) is exempt.
+start2 r2n
+chk "R-2 CONTROL: a new session records the files as they are -> allowed" "$(guard2 'echo hi' r2n)" 0
+chk "R-2 CONTROL: dev mode (plugin inside CLAUDE_PROJECT_DIR) -> not checked" \
+    "$("$PY" -c 'import json,sys;print(json.dumps({"session_id":"r2x","tool_name":"Bash","cwd":sys.argv[1],"tool_input":{"command":"echo hi"}}))' "$T/outside" \
+       | r2env CLAUDE_PROJECT_DIR="$H2/.claude" sh -c "$(hookcmd PreToolUse "/scripts/block-dangerous-bash.py\"")" >/dev/null 2>&1; echo $?)" 0
+# CONTROL: the record the session start writes matches what probes.py (selfcheck's
+# probes) computes in Python for the same plugin, so selfcheck's probes pass.
+install2; start2 r2c
+chk "R-2 CONTROL: the shell's record equals probes.plugin_digest()" \
+    "$(cat "$T"/idx2/plugin-files/r2c-* 2>/dev/null)" \
+    "$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import probes; print(probes.plugin_digest(sys.argv[2]))' "$IR/scripts" "$IR" 2>&1)"
+
+chk "R-2 CONTROL: every guard wrapper, the Stop wrapper and the session start carry probes.PLUGIN_HASH_SH verbatim" \
+    "$("$PY" -c 'import json, sys; sys.path.insert(0, sys.argv[1] + "/scripts"); import probes
+d = json.load(open(sys.argv[1] + "/hooks/hooks.json"))
+cmds = [h["command"] for e in d["hooks"].values() for g in e for h in g["hooks"]]
+want = [c for c in cmds if "could not finish (exit" in c or "Stop gate" in c or "selfcheck.py" in c]
+print(len(want), all(probes.PLUGIN_HASH_SH in c for c in want))' "$KIT")" "10 True"
 
 echo
 echo "guard-startup: $pass passed, $fail failed"

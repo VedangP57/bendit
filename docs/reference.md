@@ -317,6 +317,20 @@ first git call and compares it after its last. Cost: Git LFS's filter is off
 too, so an LFS file git must re-read can count as changed. Not covered: git
 itself is found on PATH.
 
+bendit's own files (final re-review, R-2). The session-start hook (the
+selfcheck entry in `hooks.json`) writes, once per session and plugin root, a
+hash of `hooks/hooks.json`, `scripts/*.py` and `scripts/*.json` to
+`<session index>/plugin-files/<session>-<root key>` (a resumed session keeps
+the first record). Each guard's wrapper and the Stop wrapper compute the same
+hash in the shell (`shasum -a 256`, or `sha256sum`) before Python runs, and
+refuse on a change or a missing record; the Stop wrapper lets a repeat stop
+through with a message to the person that the turn is NOT verified. Python
+runs with `-X pycache_prefix=/dev/null/bendit`, so no `.pyc` is read in place
+of the hashed source. The record is in every shell call's tamper snapshot.
+Dev mode (a plugin root inside `$CLAUDE_PROJECT_DIR`) is not checked. Not
+covered: a change made before the session started, and a command that
+rewrites both the plugin and the record.
+
 Plugin options: `integrationBranch` (the branch `/bendit:ship` and
 `/bendit:review-diff` compare against; empty means detect) and `zshGuard` (default on).
 

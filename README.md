@@ -390,8 +390,15 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   run, so neither costs anything. A command that never reports back (killed,
   cancelled, or denied by another plugin's hook) makes the next stop run your
   check, or refuse without one; while it could still be running (15 minutes)
-  each stop checks again. bendit's own hook files and `hooks.json` are
-  guarded like its state, and a guard or Stop gate that crashes refuses
+  each stop checks again. A shell command that names bendit's own hook files
+  or `hooks.json` and writes them is refused (by text, so best effort). What
+  holds whatever the spelling: when a session starts, bendit records a hash
+  of those files, and before each guard and the Stop gate is trusted the
+  hook's shell wrapper hashes them again; a change, or a missing record,
+  refuses the call or the stop (a repeat stop is let through, telling you it
+  is NOT verified). A change made before a session starts is that session's
+  starting point, and a command that rewrites both the plugin and bendit's
+  record of it is not caught. A guard or Stop gate that crashes refuses
   rather than letting the call or the stop through. The tamper check does not
   catch a forgery that runs after its command has returned (a background
   job), a command with no `tool_use_id`, the gate run by hand once with a

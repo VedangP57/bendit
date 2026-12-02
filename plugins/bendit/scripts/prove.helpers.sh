@@ -6,8 +6,12 @@ KIT="$(cd "$SD/.." && pwd)"
 T=$(mktemp -d); T=$(cd "$T" && pwd -P); pass=0; fail=0
 trap 'rm -rf "$T"' EXIT
 export GIT_CEILING_DIRECTORIES="$T"
+# A FAIL also prints the failures: block of the last prove.sh run, if it has one:
+# an exit code alone does not say which row failed (v0.6.0's macOS run: exit 1
+# on a case whose privacy row passed, with nothing to show which row did not).
 chk() { if [ "$2" = "$3" ]; then printf '  ok    %s\n' "$1"; pass=$((pass+1));
-        else printf '  FAIL  %s (got [%s], wanted [%s])\n' "$1" "$2" "$3"; fail=$((fail+1)); fi; }
+        else printf '  FAIL  %s (got [%s], wanted [%s])\n' "$1" "$2" "$3"; fail=$((fail+1))
+          printf '%s\n' "${EXPECT_STDOUT:-}" | sed -n '/^failures:/,$s/^/        /p' | head -20; fi; }
 has() { case "$3" in *"$2"*) chk "$1" y y;; *) chk "$1 (missing '$2' in: $3)" n y;; esac; }
 
 expect_scrub_dir "$T" '<tmp>'

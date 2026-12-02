@@ -158,15 +158,16 @@ def has_dot_git(d):
 def git(d, *args, ok_codes=(0,)):
     """(exit code, stdout) of `git -C d args`; GitError when git cannot run or
     exits with a code not in ok_codes."""
-    env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_DROP}
-    env['GIT_OPTIONAL_LOCKS'] = '0'
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import safe_git     # every hook git call is hardened (final security review, C1)
+    env = safe_git.env({k: v for k, v in os.environ.items() if k not in _GIT_ENV_DROP})
     left = GIT_BUDGET - (time.monotonic() - _STARTED)
     late = GitError('git did not answer within this guard\'s %gs budget (the hook is killed at 10 s, '
                     'which would let the edit through); stuck at `git %s`' % (GIT_BUDGET, ' '.join(args)))
     if left <= 0.05:
         raise late
     try:
-        p = subprocess.run(['git', '-C', d] + list(args), capture_output=True, text=True,
+        p = subprocess.run(safe_git.argv('-C', d, *args), capture_output=True, text=True,
                            timeout=left, env=env, stdin=subprocess.DEVNULL)
     except FileNotFoundError:
         raise GitError('git is not installed (or not on PATH)')

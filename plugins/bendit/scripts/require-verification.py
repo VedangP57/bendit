@@ -108,6 +108,9 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import safe_git  # noqa: E402 -- every hook git call is hardened (C1)
+
 
 # What counts as code. Deliberately broad: a narrower list (once just the JS/TS
 # family plus .sql) exempted every Python or shell edit -- including this gate
@@ -384,10 +387,15 @@ def _run_git(argv: list, stdin, timeout: float, text: bool):
         timeout = min(timeout, GIT_CALL_TIMEOUT, _DEADLINE - time.monotonic())
         if timeout <= 0:
             return None
+    # HARDENED (safe_git): no fsmonitor, hook or diff program the repo's config
+    # names ever runs -- `git status` here once ran an agent-written
+    # core.fsmonitor that killed this hook (final security review, C1).
+    if argv[:1] == ['git']:
+        argv = safe_git.argv(*argv[1:])
     try:
         p = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             text=text, start_new_session=True)
+                             text=text, start_new_session=True, env=safe_git.env())
     except (OSError, subprocess.SubprocessError):
         return None
     try:
@@ -621,6 +629,9 @@ def only_dirty(paths: list) -> list:
 STAMP_SLACK = 1.0   # seconds: a filesystem with 1s timestamps floors them
 # The pending entry for a repo where git could not say what a shell call changed.
 UNCERTAIN = '(a shell command ran here and git could not list what it changed)'
+# The pending entry for a shell call that never reported back (see THE CALL
+# THAT NEVER FINISHED).
+NEVER_FINISHED = '(a shell command started here and bendit never saw it finish, so what it changed is unknown)'
 
 
 def _stamp_path(payload):
@@ -764,8 +775,9 @@ def mark(raw: str) -> int:
     named = isinstance(named, str) and bool(named)
     sid = session_of(payload)
     resolved = False
+    finish: list = []
     if not named:
-        resolved = _tamper_post(payload)
+        resolved = _tamper_post(payload, finish)
     # PostToolUseFailure: the tool started and failed. A failed Edit/Write wrote
     # nothing (its file stays as it was), so it marks nothing; a failed shell
     # command may have written anything before it failed, so it takes the same
@@ -812,6 +824,13 @@ def mark(raw: str) -> int:
         _index_add(sid, by_root.keys())
     if resolved:
         _record_red(payload, sid, _call_id(payload))
+    # LAST: the call is resolved only now that everything it changed is
+    # recorded. Killed or crashed before this line, it stays unresolved.
+    for f in finish:
+        try:
+            f.unlink()
+        except OSError:
+            pass
     return 0
 
 
@@ -1878,6 +1897,7 @@ def check(payload: dict) -> int:
     # The tamper check (see THE TAMPER CHECK) runs before anything is judged.
     # It never resolves a snapshot: only --mark does.
     untrusted, spend, spent = _tamper_scan(sid)
+    _judge_open_calls(sid, cwd_root)
     flags = _tamper_take(sid)
     if flags:
         _discard_forged(sid, flags)
@@ -2485,9 +2505,9 @@ def _red_marks(root: Path, sid: str) -> set:
 def _new_in(root: Path, rels: list) -> list:
     """Those of `rels` not in HEAD (all of them when there is no HEAD)."""
     try:
-        p = subprocess.run(['git', '-C', str(root), 'ls-tree', '-r', '--name-only', '-z', 'HEAD', '--'] + rels,
+        p = subprocess.run(safe_git.argv('-C', str(root), 'ls-tree', '-r', '--name-only', '-z', 'HEAD', '--') + rels,
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                           timeout=GIT_CALL_TIMEOUT)
+                           timeout=GIT_CALL_TIMEOUT, env=safe_git.env())
     except (OSError, subprocess.TimeoutExpired):
         return list(rels)
     if p.returncode != 0:
@@ -2549,20 +2569,28 @@ def _red_text(root: Path, how: str, gap, reachable: Path) -> str:
             f'  echo "<one-line reason>" > {shlex.quote(str(reachable))}')
 
 
-def _guarded_paths(payload, sid: str) -> list:
-    """The files the tamper check watches for this session."""
-    paths = [_refusal_path(sid), _red_path(sid)]
-    roots = list(_index_roots(sid))
+def _call_roots(payload) -> list:
+    """The repos a shell call starts in: its cwd's and the session project's,
+    found by walking up to a `.git` (no git call: --pre never runs git)."""
+    roots = []
     for start in (payload.get('cwd'), os.environ.get('CLAUDE_PROJECT_DIR')):
         if isinstance(start, str) and start:
             d = Path(start)
             for _ in range(64):
                 if (d / '.git').exists():
-                    roots.append(d)
+                    if d not in roots:
+                        roots.append(d)
                     break
                 if d.parent == d:
                     break
                 d = d.parent
+    return roots
+
+
+def _guarded_paths(payload, sid: str) -> list:
+    """The files the tamper check watches for this session."""
+    paths = [_refusal_path(sid), _red_path(sid)]
+    roots = list(_index_roots(sid)) + _call_roots(payload)
     seen = set()
     for r in roots:
         v = Path(r) / '.claude' / '.bendit-state' / 'verified'
@@ -2631,7 +2659,8 @@ def _tamper_pre(payload) -> None:
         sid = session_of(payload)
         _write_json(p, {'t': time.time(), 'sid': sid, 'id': _call_id(payload),
                         'snap': _snapshot(_guarded_paths(payload, sid)),
-                        'red': _red_state(sid)})
+                        'red': _red_state(sid),
+                        'roots': [str(r) for r in _call_roots(payload)]})
     except Exception:   # noqa: BLE001 -- --pre never blocks
         pass
 
@@ -2785,15 +2814,29 @@ def _stamp_untrusted(verified: Path) -> bool:
     return False
 
 
-def _tamper_post(payload) -> bool:
-    """--mark after a Bash call: compare, then RESOLVE this call's snapshot.
-    True only when it resolved this call's own snapshot with no flag raised --
+def _open_path(sid: str, tid: str) -> Path:
+    """Where a Stop moves the snapshot of a call that never reported back,
+    once it has judged that call as UNCERTAIN (see THE CALL THAT NEVER
+    FINISHED)."""
+    return index_dir() / 'tamper-open' / f'{sid}-{tid}'
+
+
+def _tamper_post(payload, finish: list) -> bool:
+    """--mark after a Bash call: compare; the snapshot is RESOLVED (removed)
+    only when --mark has recorded everything -- `finish` gets the file to
+    remove, and mark() removes it last. A --mark that dies before that leaves
+    the snapshot unresolved, and the Stop then judges the call UNCERTAIN.
+    True only when it found this call's own snapshot with no flag raised --
     the one case in which --mark may record a failing test run."""
     p = _tamper_pre_path(payload)
     if p is None:
         return False   # no tool_use_id: not checked (documented)
     sid = session_of(payload)
     tid = _call_id(payload)
+    if not p.exists() and _open_path(sid, tid).exists():
+        # A Stop already judged this call as one that never reported back;
+        # it reports back after all (a call still running at that Stop).
+        p = _open_path(sid, tid)
     try:
         pre = json.loads(p.read_text())
     except FileNotFoundError:
@@ -2809,10 +2852,7 @@ def _tamper_post(payload) -> bool:
         _tamper_flag(sid, 'the snapshot taken when this shell call began could not be read', [str(p)])
         pre = None
     clean = True
-    try:
-        p.unlink()
-    except OSError:
-        pass
+    finish.append(p)
     _mark_done(sid, tid)
     denied = _denied_ids(sid)
     if denied is None or tid in denied:
@@ -2919,9 +2959,79 @@ def _tamper_scan(sid: str):
                               'running (a Stop never runs during a tool call: it was run by hand)', [rp])
         elif tid in unresolved:
             (spent if was_spent else spend).add(tid)
+        elif _open_path(sid, tid).exists():
+            spent.add(tid)      # already judged UNCERTAIN by an earlier stop
         elif not was_spent:
             _tamper_flag(sid, 'the snapshot of a shell call the record lists is gone', [rp])
     return bool(spend), spend, spent
+
+
+# THE CALL THAT NEVER FINISHED. A shell call whose --pre ran but whose --mark
+# never finished -- killed by its hook timeout, crashed, or never fired (another
+# plugin's hook denied the call, the person pressed Esc) -- may have written
+# anything, and nothing recorded it: the C1 repro killed --mark through the
+# repo's own git config and the Stop let a failing change end the turn in
+# silence. So at a Stop, STRUCTURALLY and whatever any refusal record says,
+# each such call (one no bendit guard refused -- those never ran) makes its
+# repos UNCERTAIN: the gate runs the approved harness (no harness: refused,
+# with the usual way out -- a skip reason the person is shown).
+#
+# WHEN IT IS DONE WITH. A Stop cannot tell whether it is the real one or the
+# gate run by hand INSIDE that very call, so no Stop's judgment ends the matter
+# while the call could still be running: the call is judged again at every
+# Stop (once per pending list: an entry already pending is not re-added, so a
+# repeat stop with nothing new is "nothing changed") until it is older than
+# OPEN_FINAL. A foreground tool call ends within Claude Code's 10-minute
+# limit, so a call older than that is over; the first Stop after that judges
+# it one last time and moves its snapshot to tamper-open/, where a late --mark
+# still finds and compares it. Cost: while such a call is young, each pending
+# list re-added runs the harness again.
+OPEN_FINAL = 15 * 60
+
+
+def _judge_open_calls(sid: str, cwd_root) -> None:
+    """Record NEVER_FINISHED for every unresolved shell call of this session."""
+    for tid, pre in _unresolved(sid).items():
+        if not isinstance(pre, dict):
+            continue                    # unreadable: _tamper_scan flags it
+        roots = []
+        for r in pre.get('roots') or []:
+            if isinstance(r, str) and Path(r).is_dir() and Path(r) not in roots:
+                roots.append(Path(r))
+        if not roots:
+            snap = pre.get('snap') if isinstance(pre.get('snap'), dict) else {}
+            for q in snap:
+                q = Path(q)
+                if q.name == 'verified' and q.parent.name == '.bendit-state':
+                    r = q.parent.parent.parent
+                    if r.is_dir() and r not in roots:
+                        roots.append(r)
+        if not roots and cwd_root is not None:
+            roots.append(cwd_root)
+        # The same spelling as every other mark (git's toplevel: on macOS a
+        # temp folder is /var/... in the payload and /private/var/... to git).
+        roots = list(dict.fromkeys(repo_root(r) or r for r in roots))
+        for r in roots:
+            pending = r / '.claude' / '.bendit-state' / f'pending-{sid}'
+            try:
+                have = pending.read_text().splitlines() if pending.is_file() else []
+            except OSError:
+                have = []
+            if NEVER_FINISHED not in have:
+                _record(r, sid, [NEVER_FINISHED])
+        if roots:
+            _index_add(sid, roots)
+        t = pre.get('t')
+        if not isinstance(t, (int, float)) or time.time() - t < OPEN_FINAL:
+            continue                    # could still be running: judged again next stop
+        src = index_dir() / 'tamper-pre' / f'{sid}-{tid}'
+        dst = _open_path(sid, tid)
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            prune(dst.parent)
+            os.replace(str(src), str(dst))
+        except OSError:
+            pass                        # judged again next stop: fails closed
 
 
 def _discard_forged(sid: str, flags) -> None:

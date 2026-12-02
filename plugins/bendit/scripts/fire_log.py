@@ -67,6 +67,7 @@ import re
 import signal
 import stat
 import subprocess
+import sys
 
 PREVIEW_MAX = 120
 LOG_NAME = 'fires.jsonl'
@@ -210,8 +211,10 @@ def project_root(payload):
     if not start or not os.path.isdir(start):
         return None
     try:
-        out = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=start,
-                             capture_output=True, text=True, timeout=1)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import safe_git     # every hook git call is hardened (final security review, C1)
+        out = subprocess.run(safe_git.argv('rev-parse', '--show-toplevel'), cwd=start,
+                             capture_output=True, text=True, timeout=1, env=safe_git.env())
     except Exception:
         return None
     top = out.stdout.strip()

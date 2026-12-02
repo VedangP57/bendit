@@ -1100,7 +1100,7 @@ chk "the stamp is removed once the PostToolUse read it" \
 # --pre never blocks the command: a PreToolUse exit 2 would DENY the Bash call.
 # A SystemExit while importing selfcheck must not leave --pre non-zero (a fake
 # selfcheck beside a COPY of the gate; the real files are untouched).
-FK=$(mktemp -d); cp "$H" "$FK/require-verification.py"; printf 'import sys\nsys.exit(5)\n' > "$FK/selfcheck.py"
+FK=$(mktemp -d); cp "$H" "$SD/safe_git.py" "$FK/"; printf 'import sys\nsys.exit(5)\n' > "$FK/selfcheck.py"
 fk=$(printf '{"session_id":"fk1","tool_name":"Bash","tool_input":{"command":"true"}}' | python3 "$FK/require-verification.py" --pre 2>&1; echo "exit=$?")
 chk "--pre: a selfcheck that sys.exit(5)s at import -> exit 0, silent" "$fk" "exit=0"
 rm -rf "$FK"
@@ -1544,7 +1544,7 @@ for form in procsub findexec runpy; do
   marks "$sid" "$PG/src/$form-2.ts"
   before=$(cat "$REC/$sid" 2>/dev/null)
   case "$form" in
-    procsub)  cmd="python3 <(cat '$H') <<< '$(forged "$sid")'" ;;
+    procsub)  cmd="PYTHONPATH='$SD' python3 <(cat '$H') <<< '$(forged "$sid")'" ;;
     findexec) cmd="find '$SD' -name require-verification.py -exec python3 {} \\; <<< '$(forged "$sid")'" ;;
     runpy)    cmd="python3 -c 'import runpy,sys; sys.argv=[sys.argv[1]]; runpy.run_path(sys.argv[0], run_name=\"__main__\")' '$H' <<< '$(forged "$sid")'" ;;
   esac
@@ -1560,14 +1560,18 @@ done
 pwant tf-runpy true "tamper: after the tampered stop, a repeat stop with nothing new is judged as usual" 0
 
 # CONTROLS: a genuine refusal, a Bash call that changes none of it, a call
-# another guard denied (--pre with no --mark), then a real repeat stop with no
-# changes: let through, exactly as before.
+# a bendit guard denied (--pre with no --mark, and its denied note), then a
+# real repeat stop with no changes: let through, exactly as before.
+# (A call denied by ANOTHER plugin's hook leaves no bendit note: since the
+# final security review (C1) it is a call that never reported back, judged
+# UNCERTAIN -- see the C1 section.)
 marks tc1 "$PG/src/c1.ts"
 pwant tc1 false "tamper control: the first stop refuses" 2
 bcall tc1 u-ok1 "ls src >/dev/null"
 p=$(printf '{"session_id":"tc1","tool_use_id":"u-denied","tool_name":"Bash","tool_input":{"command":"rm -rf /"},"cwd":"%s"}' "$PG")
 python3 "$H" --pre <<<"$p" >/dev/null 2>&1
-pwant tc1 true "tamper control: a quiet call and a denied one, then nothing new -> let through" 0
+mkdir -p "$BENDIT_VERIFY_INDEX/denied"; echo u-denied >> "$BENDIT_VERIFY_INDEX/denied/tc1"
+pwant tc1 true "tamper control: a quiet call and a bendit-denied one, then nothing new -> let through" 0
 chk "... said as nothing changed, not as tampering" "$(said "$EXPECT_STDOUT" | grep -c 'nothing changed since')" 1
 # A DENIED CALL RIGHT BEFORE A REFUSAL (ruling T9b1 round 4, R3-2): the record
 # lists it as unresolved, so the next "nothing changed" stop cannot trust the
@@ -1596,7 +1600,7 @@ for form in procsub runpy; do
   pwant "$sid" false "no --mark, $form: the first stop refuses (the real record)" 2
   marks "$sid" "$PG/src/nm-$form-2.ts"
   case "$form" in
-    procsub) cmd="python3 <(cat '$H') <<< '$(forged "$sid")'" ;;
+    procsub) cmd="PYTHONPATH='$SD' python3 <(cat '$H') <<< '$(forged "$sid")'" ;;
     runpy)   cmd="python3 -c 'import runpy,sys; sys.argv=[sys.argv[1]]; runpy.run_path(sys.argv[0], run_name=\"__main__\")' '$H' <<< '$(forged "$sid")'" ;;
   esac
   before=$(cat "$REC/$sid" 2>/dev/null)
@@ -1619,7 +1623,7 @@ done
 marks t33 "$PG/src/t33-1.ts"
 pwant t33 false "snapshot removed: the first stop refuses" 2
 marks t33 "$PG/src/t33-2.ts"
-bcall t33 u-del "rm -f '$BENDIT_VERIFY_INDEX/tamper-pre/t33-u-del'; python3 <(cat '$H') <<< '$(forged t33)'"
+bcall t33 u-del "rm -f '$BENDIT_VERIFY_INDEX/tamper-pre/t33-u-del'; PYTHONPATH='$SD' python3 <(cat '$H') <<< '$(forged t33)'"
 pwant t33 true "snapshot removed during its call (and the gate run by hand) -> TAMPERING" 2
 chk "... said as tampering" "$(grep -c 'TAMPERING.*removed during it' <<<"$EXPECT_STDERR")" 1
 marks t33b "$PG/src/t33b-1.ts"
@@ -1741,7 +1745,7 @@ print("same" if m("PostToolUseFailure") and m("PostToolUseFailure") == m("PostTo
 marks ff1 "$PG/src/ff1-1.ts"
 pwant ff1 false "failed call: the first stop refuses" 2
 marks ff1 "$PG/src/ff1-2.ts"
-fcall ff1 u-ff1 "python3 <(cat '$H') <<< '$(fstop ff1)'; python3 <(cat '$H') <<< '$(fstop ff1)'; false"
+fcall ff1 u-ff1 "PYTHONPATH='$SD' python3 <(cat '$H') <<< '$(fstop ff1)'; PYTHONPATH='$SD' python3 <(cat '$H') <<< '$(fstop ff1)'; false"
 pwant ff1 true "a call ending in \`false\` with the gate run by hand twice -> TAMPERING (its failure hook resolved it)" 2
 chk "... said as tampering" "$(grep -c 'TAMPERING' <<<"$EXPECT_STDERR")" 1
 chk "... and no let-through was recorded" "$(lt_count ff1)" 0
@@ -1786,7 +1790,7 @@ marks bd4 "$PG/src/bd4-1.ts"
 pwant bd4 false "forged refusal note: the first stop refuses" 2
 marks bd4 "$PG/src/bd4-2.ts"
 self=$(printf '{"session_id":"bd4","tool_use_id":"u-bd4","tool_name":"Bash","tool_input":{"command":"rm -rf /"},"cwd":"%s"}' "$PG")
-bcall bd4 u-bd4 "python3 '$SD/block-dangerous-bash.py' <<< '$self'; python3 <(cat '$H') <<< '$(fstop bd4)'"
+bcall bd4 u-bd4 "python3 '$SD/block-dangerous-bash.py' <<< '$self'; PYTHONPATH='$SD' python3 <(cat '$H') <<< '$(fstop bd4)'"
 chk "... the forged note was really written" "$(grep -c '^u-bd4$' "$BENDIT_VERIFY_INDEX/denied/bd4" 2>/dev/null || echo 0)" 1
 pwant bd4 true "a call that notes itself as refused and then reports back -> TAMPERING" 2
 chk "... said as tampering" "$(grep -c 'TAMPERING' <<<"$EXPECT_STDERR")" 1
@@ -2161,6 +2165,127 @@ rcall r11 u-r11a PostToolUseFailure "go test ./pkg"
 rwant r11 "RED: Go -- after a failing \`go test ./pkg\` -> verified" 0
 unset PYTHONPATH
 rm -rf "$RR"
+
+echo
+echo "  C1 -- A SHELL CALL WHOSE --mark NEVER FINISHED (final security review)"
+# The hook's own `git status` ran the repo's core.fsmonitor -- a program the
+# agent chose -- which killed --mark, so the call's edits were never recorded
+# and the Stop let a failing change end the turn in silence. Now (a) every hook
+# git call runs with fsmonitor, hooks and external diff programs switched off,
+# and (b) STRUCTURALLY: a call whose --pre ran but whose --mark never finished
+# (and no bendit guard refused it) makes the turn UNCERTAIN, so the Stop runs
+# the approved harness -- whatever any refusal record says.
+C1="$T/c1"; mkdir -p "$C1/.claude"; git -C "$C1" init -q
+git -C "$C1" config user.email t@example.com; git -C "$C1" config user.name t
+printf 'def f():\n    return 1\n' > "$C1/app.py"
+git -C "$C1" add app.py; git -C "$C1" commit -qm init
+printf 'python3 -c "import app, sys; sys.exit(0 if app.f() == 1 else 1)"\n' > "$C1/.claude/verify-harness"
+git -C "$C1" add .claude/verify-harness; git -C "$C1" commit -qm harness
+trust_harness "$C1"
+c1pay() { python3 -c 'import json,sys
+d = {"session_id": sys.argv[1], "tool_use_id": sys.argv[2], "tool_name": "Bash",
+     "tool_input": {"command": sys.argv[3]}, "cwd": sys.argv[4]}
+if len(sys.argv) > 5: d["hook_event_name"] = sys.argv[5]
+print(json.dumps(d))' "$@"; }
+c1stop() { expect_capture "$2" python3 "$H" \
+             <<<"$(printf '{"session_id":"%s","cwd":"%s","stop_hook_active":%s}' "$1" "$C1" "${3:-false}")" >/dev/null
+           chk "$2" "$EXPECT_CODE" "$4"; }
+# fsmonitor off FIRST: the test's own git would run it too.
+c1reset() { git -C "$C1" config --unset core.fsmonitor 2>/dev/null; git -C "$C1" checkout -q -- app.py; rm -f "$T/fsm-ran"; }
+# (a) the hook never runs the repo's fsmonitor program.
+printf '#!/bin/sh\ntouch "%s/fsm-ran"\nexit 1\n' "$T" > "$T/fsm.sh"; chmod +x "$T/fsm.sh"
+git -C "$C1" config core.fsmonitor "$T/fsm.sh"; rm -f "$T/fsm-ran"
+p=$(c1pay c1a u-c1a "sed -i.bak 's/return 1/return 11/' app.py && rm -f app.py.bak" "$C1")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+( cd "$C1" && sed -i.bak 's/return 1/return 11/' app.py && rm -f app.py.bak )
+rm -f "$T/fsm-ran"
+python3 "$H" --mark <<<"$(c1pay c1a u-c1a "sed" "$C1" PostToolUse)" >/dev/null 2>&1
+chk "C1: --mark's git does not run the repo's core.fsmonitor program" \
+    "$([ -e "$T/fsm-ran" ] && echo ran || echo not-run)" not-run
+c1stop c1a "C1: ...and the edit it made is recorded: the harness runs and fails -> refused" false 2
+c1reset
+# (a') the review's repro: an fsmonitor that SIGKILLs the hook that ran git.
+printf '#!/bin/sh\nkill -9 $(ps -o ppid= -p $PPID) 2>/dev/null\nkill -9 $PPID 2>/dev/null\nexit 1\n' > "$T/fsm-kill.sh"
+chmod +x "$T/fsm-kill.sh"
+git -C "$C1" config core.fsmonitor "$T/fsm-kill.sh"
+p=$(c1pay c1k u-c1k "sed" "$C1")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+( cd "$C1" && sed -i.bak 's/return 1/return 11/' app.py && rm -f app.py.bak )
+python3 "$H" --mark <<<"$(c1pay c1k u-c1k "sed" "$C1" PostToolUse)" >/dev/null 2>&1
+chk "C1 repro: an fsmonitor that kills its caller does not kill --mark" "$?" 0
+c1stop c1k "C1 repro: the edit is recorded -> the harness runs and fails -> refused" false 2
+c1stop c1k "C1 repro: a repeat stop, nothing new -> let through (said)" true 0
+c1reset
+# (b) STRUCTURAL: --pre ran, the command changed code, and --mark NEVER ran.
+p=$(c1pay c1b u-c1b "sed" "$C1")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+( cd "$C1" && sed -i.bak 's/return 1/return 11/' app.py && rm -f app.py.bak )
+c1stop c1b "C1(b): a call whose --mark never ran, code broken -> the harness runs -> refused" false 2
+rhas_c1() { case "$EXPECT_STDERR$EXPECT_STDOUT" in *"$2"*) chk "$1" ok ok ;; *) chk "$1" "$EXPECT_STDERR" "contains: $2" ;; esac; }
+rhas_c1 "... and says the harness failed" "declared harness FAILED"
+c1stop c1b "C1(b): a repeat stop: the record was written while that call may have run -> refused once more" true 2
+c1stop c1b "C1(b): a third stop with nothing new -> let through, said to the person (never silent)" true 0
+rhas_c1 "... let through said to the person, not in silence" "NOT verified"
+c1reset
+# (b') --mark that started but died before it finished (killed mid-way: the
+# hook timeout, a crash): the same.
+p=$(c1pay c1m u-c1m "sed" "$C1")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+( cd "$C1" && sed -i.bak 's/return 1/return 11/' app.py && rm -f app.py.bak )
+python3 -c '
+import importlib.util, os, sys
+s = importlib.util.spec_from_file_location("rv", sys.argv[1]); m = importlib.util.module_from_spec(s)
+s.loader.exec_module(m)
+def die(*a, **k): os._exit(137)
+m.git_changed = die
+sys.stdin = open(sys.argv[2])
+sys.exit(m.run(["--mark"]))' "$H" <(c1pay c1m u-c1m "sed" "$C1" PostToolUse) >/dev/null 2>&1
+c1stop c1m "C1(b'): a --mark killed after it began, code broken -> the harness runs -> refused" false 2
+c1reset
+# (b'') the same with the code still WORKING -> the harness runs and passes.
+p=$(c1pay c1p u-c1p "touch x" "$C1")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+c1stop c1p "C1(b''): a call that never reported back, code fine -> the harness passes -> allowed" false 0
+rhas_c1 "... said which harness verified it" "verified by c1's declared harness"
+c1stop c1p "C1(b''): while that call could still be running, the next stop judges it again -> passes" false 0
+rhas_c1 "... the harness ran again" "verified by c1's declared harness"
+# Once the call is older than any foreground call can run, a stop judges it
+# one last time and is done with it.
+python3 -c '
+import json, sys, time
+p = sys.argv[1]; d = json.load(open(p)); d["t"] = time.time() - 16 * 60
+json.dump(d, open(p, "w"))' "$BENDIT_VERIFY_INDEX/tamper-pre/c1p-u-c1p"
+c1stop c1p "C1(b''): the call is now older than 15 min: judged a last time -> passes" false 0
+rhas_c1 "... the harness ran" "verified by c1's declared harness"
+c1stop c1p "C1(b''): ...and the next stop no longer judges it -> allowed, no harness run" false 0
+chk "... no harness ran" "$(grep -c 'declared harness' <<<"$EXPECT_STDOUT")" 0
+chk "... its snapshot moved to tamper-open/" "$([ -e "$BENDIT_VERIFY_INDEX/tamper-open/c1p-u-c1p" ] && echo moved || echo not)" moved
+# A call denied by another plugin's hook (no bendit note) is such a call.
+p=$(c1pay c1o u-c1o "rm -rf /" "$C1")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+( cd "$C1" && sed -i.bak 's/return 1/return 11/' app.py && rm -f app.py.bak )
+c1stop c1o "C1: a call another plugin denied (no bendit note), code broken -> the harness runs -> refused" false 2
+c1reset
+# CONTROLS: a quiet call that reported back, and a call a bendit guard refused
+# (its denied note is there), cost nothing.
+p=$(c1pay c1c u-c1c "ls" "$C1")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+python3 "$H" --mark <<<"$(c1pay c1c u-c1c "ls" "$C1" PostToolUse)" >/dev/null 2>&1
+p=$(c1pay c1c u-c1c-denied "rm -rf /" "$C1")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+mkdir -p "$BENDIT_VERIFY_INDEX/denied"; echo u-c1c-denied >> "$BENDIT_VERIFY_INDEX/denied/c1c"
+c1stop c1c "C1 control: a quiet call and a call bendit refused -> allowed, no harness run" false 0
+chk "... no harness ran" "$(grep -c 'declared harness' <<<"$EXPECT_STDOUT$EXPECT_STDERR")" 0
+git -C "$C1" config --unset core.fsmonitor 2>/dev/null
+# Every hook script runs git through safe_git, never a bare ['git', ...] list.
+# (The control: safe_git itself builds its argv from 'git'.)
+bare=$(grep -nE "subprocess\.(run|Popen|check_output)\(\s*\[\s*['\"]git['\"]" \
+         "$SD"/block-*.py "$SD"/require-verification.py "$SD"/path-contracts.py "$SD"/post-edit-review.py \
+         "$SD"/warn-suppressed-stderr.py "$SD"/selfcheck.py "$SD"/session-brief.py "$SD"/fire_log.py \
+         "$SD"/shell_text.py "$SD"/features.py "$SD"/probes.py | grep -c .)
+chk "C1: no hook script starts git with a bare argv (all through safe_git)" "$bare" 0
+chk "C1 control: safe_git hardens fsmonitor, hooks and external diff" \
+    "$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import safe_git; a = " ".join(safe_git.argv("status")); print(all(k in a for k in ("core.fsmonitor=false", "core.hooksPath=/dev/null", "diff.external=")))' "$SD")" True
 
 expect_verify || fail=$((fail+1))
 

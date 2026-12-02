@@ -86,11 +86,20 @@ def _unknown(reason):
 TIMED_OUT = "timed out"
 
 
+def _safe_git():
+    """Every hook git call is hardened (safe_git; final security review, C1).
+    Imported at the call, like features.py: a missing file is an error the
+    caller reports, never a traceback at session start."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import safe_git
+    return safe_git
+
+
 def git(cwd, *args, timeout=1.5):
     """Run git in cwd. Stdout is returned unstripped: -z output is NUL-framed."""
     try:
-        r = subprocess.run(["git", "--no-optional-locks", *args], cwd=cwd,
-                           capture_output=True, timeout=timeout)
+        r = subprocess.run(_safe_git().argv("--no-optional-locks", *args), cwd=cwd,
+                           capture_output=True, timeout=timeout, env=_safe_git().env())
     except subprocess.TimeoutExpired:
         return _unknown(TIMED_OUT)
     except OSError as e:  # git missing, or cwd is not a directory
@@ -159,9 +168,9 @@ def parse_status_v2(z):
 def on_remote(cwd, branch):
     """Whether origin has the branch, independent of any configured upstream."""
     try:
-        r = subprocess.run(["git", "--no-optional-locks", "show-ref", "--verify",
-                            "--quiet", f"refs/remotes/origin/{branch}"],
-                           cwd=cwd, capture_output=True, timeout=1.5)
+        r = subprocess.run(_safe_git().argv("--no-optional-locks", "show-ref", "--verify",
+                                         "--quiet", f"refs/remotes/origin/{branch}"),
+                           cwd=cwd, capture_output=True, timeout=1.5, env=_safe_git().env())
     except subprocess.TimeoutExpired:
         return _unknown(TIMED_OUT)
     except OSError as e:

@@ -242,7 +242,7 @@ def _ignored(state: int) -> bool:
     return True
 
 
-def _write(project_root: str, line: bytes, name: str = LOG_NAME) -> bool:
+def _write(project_root: str, line: bytes, name: str = LOG_NAME, rotate_at=None) -> bool:
     """Append `line` to <project>/.claude/.bendit-state/<name>, never through a
     symlink and only into folders and a file this user owns. Each step is
     opened relative to the last (dir_fd), so a folder swapped for a link
@@ -268,6 +268,17 @@ def _write(project_root: str, line: bytes, name: str = LOG_NAME) -> bool:
         fds.append(state)
         if not _mine(state, stat.S_ISDIR) or not _ignored(state):
             return False
+        if rotate_at:
+            # Over the bound: the log becomes <name>.1 (replacing an older .1)
+            # and a new one starts. rename() moves a link itself, never its
+            # target, and a non-regular file there is left for the open below
+            # to refuse.
+            try:
+                st = os.stat(name, dir_fd=state, follow_symlinks=False)
+                if stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and st.st_size >= rotate_at:
+                    os.replace(name, name + '.1', src_dir_fd=state, dst_dir_fd=state)
+            except FileNotFoundError:
+                pass
         # O_NONBLOCK: a FIFO with no reader fails at once instead of blocking.
         log = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | nofollow
                       | getattr(os, 'O_NONBLOCK', 0), 0o600, dir_fd=state)
@@ -281,14 +292,15 @@ def _write(project_root: str, line: bytes, name: str = LOG_NAME) -> bool:
             os.close(fd)
 
 
-def append(project_root: str, name: str, line: bytes) -> bool:
+def append(project_root: str, name: str, line: bytes, rotate_at=None) -> bool:
     """Append one line to another log beside fires.jsonl (suggest-guards'
     proposals.jsonl), by the same rules: never through a link, never creating
-    .claude/, owner-only. True once written; never raises."""
+    .claude/, owner-only; with `rotate_at`, a log of that many bytes or more is
+    first renamed to <name>.1. True once written; never raises."""
     if not project_root or os.sep in name or name in ('', '.', '..'):
         return False
     try:
-        return bool(_write(str(project_root), line, name))
+        return bool(_write(str(project_root), line, name, rotate_at))
     except Exception:
         return False
 

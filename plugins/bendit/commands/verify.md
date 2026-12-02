@@ -55,9 +55,11 @@ person approve it, or record a skip reason.
   what failed the turn, whatever that line says.
 - **the Stop gate says it "never saw it fail"** -> the change adds a new test
   file next to production code, and no failing run of that test was recorded.
-  Run that test file on its own, as one command that names it, at a point
-  where it fails (with the production change set aside), then end the turn
-  again; or, if a failing run does not apply, record a skip reason.
+  Run that test file on its own with its test runner (for example
+  `python3 -m pytest <file>`), as one command whose one target is that file,
+  at a point where its tests fail (with the production change set aside), and
+  do not edit the test afterwards; then end the turn again. If a failing run
+  does not apply, record a skip reason.
 
 ## If the repo has no harness
 

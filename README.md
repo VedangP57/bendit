@@ -265,9 +265,10 @@ If something is still open, it ends with "What to do next:" and numbered steps i
 - **Your own rules, the second time.** `/bendit:suggest-guards` finds the
   corrections you keep repeating in this project's past sessions, and
   `/bendit:new-guard` scaffolds a guard with its tests for one. A proposal
-  whose quoted evidence cannot be found in the session or commit it names is
-  refused, and every proposal and your answer are logged beside the fire log
-  (not yet measured in real use).
+  whose quoted text cannot be found in the session reply or commit it names is
+  refused (a quote of the corrected command alone can still hold), and every
+  proposal and your answer are logged beside the fire log (not yet measured in
+  real use).
   `/bendit:guard-report` shows which rules refused something lately, and which never do.
 
 What is a wall and what is a suggestion:
@@ -406,8 +407,10 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   counts it.
 - **A new test must have been seen failing.** When a turn changes production
   code and adds a new test file, a passing check ends the turn only if bendit
-  saw that test fail earlier in the session: one test command, naming the
-  file, that exited non-zero. Tests are recognised by their names
+  saw that test, as it is now, fail earlier in the session: one run of a
+  recognised test runner (pytest, unittest, go test, jest, vitest and others)
+  on that file, ending with the runner's own "tests failed" exit code. Tests
+  are recognised by their names
   (`test_*.py`, `*.test.ts`, `*_test.go` and the like), "new" means not yet
   committed, and a skip reason still ends the turn. It relies on Claude Code
   reporting failed commands (`PostToolUseFailure`), taken from its docs and

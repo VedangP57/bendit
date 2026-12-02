@@ -80,15 +80,19 @@ own data.
   be found in the source it names, or the proposal is refused (exit 2).
   Every proposal, held or refused, and later your answer (`--outcome
   p-<id>=accepted|declined`), is appended to
-  `.claude/.bendit-state/proposals.jsonl` beside the fire log, which bendit's
-  guards keep agents from writing. Not measured: how often it refuses in real
-  use.
+  `.claude/.bendit-state/proposals.jsonl` beside the fire log (rotated at
+  1 MiB), which bendit's guards keep agents from writing. It checks only that
+  each quote's text is in the source named; a quote of the corrected command
+  alone can hold, so it does not prove the person said anything. Not
+  measured: how often it refuses in real use.
 - **RED evidence.** When a turn's unverified changes hold both production code
   and a new (not yet committed) test file, the Stop gate accepts a passing
   harness or a `verified` stamp only if bendit saw each new test fail earlier
   in the session; otherwise it refuses and says how to record a failing run
-  or a skip reason. A failing run is one test-runner command that names the
-  file and exits non-zero, recorded from `PostToolUseFailure` in the session
+  or a skip reason. A failing run is one run of a recognised test runner on
+  that one file, ending with the runner's own "tests failed" code (1, or 101
+  for cargo), bound to the test's content (an edit voids it), recorded from
+  `PostToolUseFailure` in the session
   index (`red/<session>`), which the guards refuse to write and the tamper
   check watches as append-only. Turns with only tests, only code, or no tests
   are judged as before. Not measured; `PostToolUseFailure` for a failed shell

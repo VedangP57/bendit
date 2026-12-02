@@ -760,9 +760,23 @@ def print_git(args, state, commits_read, n_candidates, rows):
 # where it came from: `source: session` with the reply's id, or `source: git`
 # (optionally with the file). Each quote is looked up in THAT source, the same
 # way the listing read it (redacted, whitespace folded, any case); a quote that
-# is not there refuses the proposal (exit 2), which is logged as refused. So a
-# proposal cannot rest on a correction nobody made: a paraphrase, a quote from
-# another project, or an id that is not a reply here, is refused.
+# is not there refuses the proposal (exit 2), which is logged as refused.
+#
+# WHAT THAT CHECKS, EXACTLY: that each quote's text occurs in the source it
+# names -- for a session quote, in the words of the reply whose id it gives, or
+# in the command head that reply followed (`git push`); for a git quote, in a
+# commit subject (of the file it names). It refuses a paraphrase, words the
+# named reply does not hold, an id that is not one of this project's replies,
+# and a subject no commit has. It does NOT check that the reply corrects
+# anything (the listing includes replies that do not), and a session quote of
+# the command head alone holds under any reply that followed that command --
+# so a proposal can rest on no word the person said. Claude's judgement of
+# which replies are corrections is still what decides that.
+#
+# BOUNDED. When the log is over PROPOSAL_LOG_MAX bytes it is rotated to
+# proposals.jsonl.1 (one old copy kept, the older one dropped) before the next
+# line is written; --outcome reads the current file only, so a proposal rotated
+# out can no longer get an outcome.
 #
 # The log is bendit state: the Edit/Write guard and the Bash guard refuse a
 # write to it; only this script appends. It never creates `.claude/` where
@@ -774,6 +788,7 @@ QUOTE_MIN = 8                      # characters: a shorter quote matches anythin
 LAYERS = ('delete', 'structure', 'guard', 'prose')
 OUTCOMES = ('accepted', 'declined')
 PROPOSAL_LOG = 'proposals.jsonl'
+PROPOSAL_LOG_MAX = 1 << 20         # bytes before the log is rotated to .1
 _PID = re.compile(r'p-[0-9a-f]{10}')
 
 
@@ -918,7 +933,7 @@ def read_log(root: str):
 def append_log(root: str, entry: dict) -> bool:
     entry = dict(entry, ts=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
     line = (json.dumps(entry, ensure_ascii=False) + '\n').encode('utf-8', 'replace')
-    return fire_log.append(root, PROPOSAL_LOG, line)
+    return fire_log.append(root, PROPOSAL_LOG, line, rotate_at=PROPOSAL_LOG_MAX)
 
 
 def run_propose(args) -> int:

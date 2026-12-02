@@ -617,7 +617,8 @@ code stays the verdict: a line saying `pass: true` from a harness that exited
 non-zero is still a failure, and the refusal says the two disagree; `pass:
 false` with exit 0 is verified, and you are told they disagree. The line is
 data: it is parsed with `json.loads` and nothing in it is run; control
-characters are dropped. Bounds: only a line of at most 64 KiB is parsed, the
+characters are dropped. Bounds: only the last 64 KB of the output is
+searched, only a line of at most 64 KiB is parsed, the
 last valid one counts, and at most 20 findings of at most 300 characters each
 are shown (the rest are counted). A line that does not parse, has another
 shape or lists no findings is ignored, and the tail is shown as before.
@@ -644,18 +645,44 @@ with no tests, and changes to only tests or only code, are judged as before.
   or `e2e` folder. Build files, lockfiles and workflows do not count.
 - *New* means the path is not in `HEAD`; in a repo with no commit, every file
   is new. A changed test that is already committed does not need RED evidence.
-- *A failing run* is recorded by `--mark` on `PostToolUseFailure` for a shell
-  command that exited non-zero (not an interrupt, and not exit 126 or 127),
-  when the command is one run of a test runner that names the test file:
-  optional `cd <dir> &&` prefixes and `VAR=value` words, then a runner
-  (pytest, python, node, bun, deno, npx, pnpm, npm, yarn, jest, vitest, mocha,
-  go, rspec, ruby, bash, sh and others) or the test file itself, with no `;`,
-  `|`, `||`, `&`, `$`, backquote or subshell. Redirections are allowed. A
-  pytest node id (`file::name`) or `file:line` counts as the file, and `go
-  test <dir>` names the `*_test.go` files in that folder. The file must exist
-  when the command ends: a run from before it was written does not count.
+- *A failing run* is recorded by `--mark` on `PostToolUseFailure` (not an
+  interrupt) only when all of these hold:
+  - the command is one simple command: optional `cd <dir> &&` prefixes and
+    `VAR=value` words, redirections allowed, and no `;`, `|`, `||`, `&`, `$`,
+    backquote or subshell;
+  - it runs a recognised test runner, optionally behind a wrapper that passes
+    the exit code through (`npx`, `bunx`, `pnpm exec`/`dlx`, `yarn exec`,
+    `yarn <runner>`, `npm exec`, `uv run`, `poetry run`, `pipenv run`,
+    `bundle exec`). An interpreter counts only as a runner: `python -m pytest`
+    or `python -m unittest` (and only when that python can import the module:
+    without pytest, `python -m pytest` exits 1 having run nothing) and
+    `node --test`. Refused anywhere in the command: an inline program (`-c`,
+    `-e`, `--eval`, `-p`, `--print`, `-r`, `--require`, `--import`,
+    `--loader`), another `-m` module, `go test -exec`, and pytest's `-p`, `-c`,
+    `-o`, `--pyargs`, `--rootdir`, `--confcutdir`, `--config-file`;
+    `bash|sh|zsh <file>` counts only with a `.sh`/`.bash`/`.zsh` test file as
+    its one word and no option;
+  - its target is exactly one existing test file and no other existing path
+    (a pytest node id `file::name` or `file:line` counts as the file), or for
+    `go test <dir>` one folder, whose `*_test.go` files are all marked, or for
+    `cargo test --test <name>` `tests/<name>.rs`;
+  - the payload states the exit code, and it is that runner's own "tests
+    failed" code:
+
+    | runner | tests failed |
+    |---|---|
+    | pytest, `python -m unittest`, `go test`, jest, vitest, `node --test`, `bun test`, `deno test`, bats, rspec, a shell test script | 1 |
+    | `cargo test` | 101 |
+
+    Any other code (pytest 2-5: interrupted, internal error, usage error, no
+    tests collected), no stated code, or an unrecognised runner (mocha,
+    `npm test`, a bare `python3 test_x.py`) is not a failing run.
+
+  The file must exist when the command ends, and the mark stores its content
+  hash: editing the test after its failing run voids the mark, so it must be
+  seen failing again as it is now.
 - *Where it is kept, and why the agent cannot simply write it:* in the session
-  index (`red/<session>`: time, command id, repo, path), which both guards
+  index (`red/<session>`: time, command id, repo, path, content hash), which both guards
   refuse to write. `--mark` writes a line only for a command whose `--pre`
   snapshot it has just resolved with no tamper flag, and a line counts only if
   its command is in the log of commands `--mark` resolved. The file is in every
@@ -667,7 +694,13 @@ with no tests, and changes to only tests or only code, are judged as before.
   both run by hand inside a command with a made-up id (the Bash guard refuses
   the spellings it can read), a background job that writes after its command
   returned, and a program that also rewrites the log of resolved commands.
-  bendit cannot tell why a run failed: a missing runner or a typo fails too.
+  A runner's own configuration (a `conftest.py`, a jest or vitest config, a
+  plugin a config file names) can make a run exit with the "tests failed" code
+  without running the test; jest and vitest also exit 1 when no test matched;
+  and a test that fails for the wrong reason (a typo in it) counts. A
+  production change known only as uncertain (a shell write git could not
+  attribute) does not trigger the requirement, and a committed test moved
+  with `git mv` counts as new.
   It relies on Claude Code sending `PostToolUseFailure` for a failed shell
   command, which is taken from its documentation, not yet seen in a live
   session; without it, no failing run is recorded and such a turn needs a skip
@@ -933,12 +966,19 @@ be found, redacted and with whitespace and case folded, in that reply's words
 or in the command it corrected; a git quote must be part of a commit subject in
 the same last 2,000 commits (of the file it names, when it names one). A
 quote shorter than 8 characters counts only if it is the whole text. A quote
-that is not there (a paraphrase, another reply's words, an id from another
-project, a commit that never happened) refuses the proposal, exit 2. Held or
-refused, every proposal is appended to `.claude/.bendit-state/proposals.jsonl`
+whose text is not there -- a paraphrase, words the named reply does not hold,
+an id that is not one of this project's replies, a subject no commit has --
+refuses the proposal, exit 2. That is all it checks: it does not check that
+the reply corrects anything (the listing includes replies that do not), and a
+quote of the command head alone (`git push`) holds under any reply that
+followed that command, so a session proposal can rest on no word you said.
+Claude's judgement of which replies are corrections still decides that. Held
+or refused, every proposal is appended to `.claude/.bendit-state/proposals.jsonl`
 beside the fire log (time, id `p-<10 hex>`, source, layer, pattern, proposal,
 evidence, `proposed` or `refused` and why); `--outcome 'p-<id>=accepted'` (or
-`declined`) later records what you decided, once per held proposal. The log
+`declined`) later records what you decided, once per held proposal. At 1 MiB
+the log is rotated to `proposals.jsonl.1` (one old copy kept); a proposal
+rotated out can no longer get an outcome. The log
 is bendit state: the Edit/Write guard and the Bash guard refuse writes to it,
 only the script appends, and like the fire log it is never written where the
 project has no `.claude/` folder. The JSON goes in one single-quoted argument

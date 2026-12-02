@@ -813,6 +813,18 @@ run --root "$P" --projects-dir "$PD" --outcome "$PID=shipped"
 chk "an outcome word that is not accepted/declined: refused" "$CODE" 2
 chk "  ...and none of these was logged"        "$(lines)" "$n0"
 
+echo; echo "THE PROPOSAL LOG IS BOUNDED: AT 1 MiB IT IS ROTATED TO .1"
+"$PY" -c 'import sys; open(sys.argv[1], "a").write(("{\"kind\": \"filler\"}" + " " * 200 + "\n") * 5300)' "$LOG"
+big=$(wc -c <"$LOG" | tr -d ' ')
+run --root "$P" --projects-dir "$PD" --propose "$(prop session prose "$(ev "$IDRM" "never delete the build output")")"
+chk "a proposal on a log over 1 MiB: exit 0"     "$CODE" 0
+chk "  ...the old log is now proposals.jsonl.1, whole" "$(wc -c <"$LOG.1" | tr -d ' ')" "$big"
+chk "  ...and the new log holds just that proposal" "$(lines)" 1
+n0=$(lines)
+run --root "$P" --projects-dir "$PD" --outcome "$PID=declined"
+chk "  ...a proposal rotated out can no longer get an outcome" "$CODE" 2
+has "  ...because it is no longer in the log"   "$ERR" "is not a logged proposal"
+
 echo; echo "THE PROPOSAL LOG IS BENDIT STATE: THE GUARDS REFUSE WRITES TO IT"
 bp() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))' "$1" "$P"; }
 chk "Bash: appending to proposals.jsonl is refused" \

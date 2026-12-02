@@ -93,7 +93,10 @@ When you report what you verified, use the evidence rungs:
    - The GitHub release: download your machine's binary and `checksums.txt`
      from the draft, `shasum -a 256 -c --ignore-missing checksums.txt`, run the
      binary with `--version`, then publish the draft. Publishing runs the
-     release workflow's install smoke on Linux and both macOS CPUs.
+     release workflow's install smoke on Linux and both macOS CPUs, and
+     `.github/workflows/install-smoke.yml`, which installs bendit from the tag
+     with the curl installer on clean macOS and Linux runners and requires its
+     doctor to say READY or DEGRADED.
    - npm, bendit: `npm publish` in `packages/npm`.
    - npm, bendit-flow: download the `npm-packages` artifact of the release
      run (one `.tgz` per package, laid out from `packages/flow-npm`), then
@@ -105,6 +108,11 @@ When you report what you verified, use the evidence rungs:
      `python3 -m pip install build twine`, then `rm -rf dist`,
      `python3 -m build`, check the wheel holds the installer
      (`unzip -l dist/*.whl | grep bendit/install.sh`), and `twine upload dist/*`.
+   - Then run the **install smoke (bendit)** workflow by hand
+     (workflow_dispatch) with the tag. With `packages` on, it also installs
+     through the npm and PyPI packages just published, and runs the doctor
+     after each install. It needs no secret and publishes nothing. To try its
+     steps offline first, run `bash plugins/bendit/scripts/install-smoke.test.sh`.
 7. Homebrew, after the release is published (the formulas need the tag
    tarball and the release's binaries). Push both to `VedangP57/homebrew-tap`.
    bendit: the template is `packages/homebrew/bendit.rb.tmpl`; it takes the

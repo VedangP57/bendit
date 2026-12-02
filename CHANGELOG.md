@@ -125,6 +125,20 @@ own data.
   - `docs/GLOSSARY.md`;
   - `docs/trace-one-turn.md`, which follows one edit through every hook to
     the Stop gate.
+- **A post-release install smoke** (`.github/workflows/install-smoke.yml`).
+  When a release is published, it installs bendit from the tag with the curl
+  installer on clean macOS and Linux runners. Run by hand with a tag, it also
+  installs through the npm and PyPI packages. After each install it runs the
+  doctor and requires READY or DEGRADED. It needs no secret and publishes
+  nothing.
+  - The steps are `.github/workflows/install-smoke.sh`.
+    `install-smoke.test.sh` runs that same script offline, against a local
+    clone, with a stand-in `claude` that answers only `--version`.
+  - Homebrew and `claude plugin install` are not smoked. The tap is updated
+    by hand after the release, and the plugin install does not install from
+    a tag.
+  - It has not run on GitHub yet: no release has been published since it was
+    added.
 - **Doctor tiers.** `/bendit:doctor`'s self-check ends with one verdict line:
   READY, DEGRADED (only an optional advice hook is not running) or BLOCKED (a
   guard is off or could not be checked). Advice hooks are marked `optional`

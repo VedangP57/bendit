@@ -1305,6 +1305,15 @@ tests of what the hooks actually say; `.github/workflows/ci.sh` runs them all
 (stages `shell`, `imports`, `privacy`, `validate`) and fails if any stage ran
 nothing. CI runs it on Ubuntu and macOS.
 
+After a release is published, `.github/workflows/install-smoke.yml` installs
+bendit from the tag on clean Ubuntu and macOS runners and runs the doctor,
+which must say READY or DEGRADED. The release event runs the curl installer.
+Run by hand with a tag, it also runs the npm and PyPI packages, which are
+published by hand after the release. Its steps are
+`.github/workflows/install-smoke.sh`, and `install-smoke.test.sh` runs the
+same script offline. It needs no secret and publishes nothing. It is not yet
+run on GitHub.
+
 The `validate` stage runs `claude plugin validate`, then
 `scripts/plugin-lint.py <plugin dir>` on every plugin, for what validate
 lets through: every `${CLAUDE_PLUGIN_ROOT}/...` path in `hooks/hooks.json`

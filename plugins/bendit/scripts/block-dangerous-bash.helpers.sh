@@ -4,8 +4,13 @@
 # run <expected_exit> <label> <command-string>
 run() {
   local want="$1" label="$2" cmd="$3" err code
-  local payload; payload=$(python3 -c '
-import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$cmd")
+  # The command goes in on stdin, not argv: Linux caps ONE argument at 128 KiB
+  # (MAX_ARG_STRLEN), so a 200,000-character argv never reached python3, the
+  # guard read an empty payload and allowed it -- a harness error passing as
+  # the guard's verdict (Linux CI, v0.6.0). A payload that cannot be built fails.
+  local payload; payload=$(printf '%s' "$cmd" | python3 -c '
+import json,os,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":os.fsdecode(sys.stdin.buffer.read())}}))') && [ -n "$payload" ] || {
+    printf '  FAIL  %-46s could not build the payload\n' "$label"; fail=$((fail+1)); return; }
   expect_capture "$label" python3 "$HOOK" <<<"$payload"
   # STDERR specifically. That is the channel Claude Code feeds back to the
   # agent, and it is what the header above promises. Asserting on a merged
@@ -25,8 +30,9 @@ import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sy
 # The payload carries a cwd, as Claude Code's does, so relative words resolve.
 run_cwd() {
   local want="$1" label="$2" cwd="$3" cmd="$4" err code
-  local payload; payload=$(python3 -c '
-import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$cmd" "$cwd")
+  local payload; payload=$(printf '%s' "$cmd" | python3 -c '
+import json,os,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":os.fsdecode(sys.stdin.buffer.read())},"cwd":sys.argv[1]}))' "$cwd") && [ -n "$payload" ] || {
+    printf '  FAIL  %-46s could not build the payload\n' "$label"; fail=$((fail+1)); return; }
   expect_capture "$label" python3 "$HOOK" <<<"$payload"
   err=$EXPECT_STDERR; code=$EXPECT_CODE
   if [ "$code" -ne "$want" ]; then

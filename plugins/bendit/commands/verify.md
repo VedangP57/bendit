@@ -26,11 +26,13 @@ kit itself (`BENDIT_KIT_ROOT`, then a copy vendored under
 `... kit` says which copy it used.
 
 Exit 0 and the Stop gate's `verified` stamp come only from a full run where
-everything passed. Zero scenarios is a failure, not a pass. The Stop gate does
-not take a stamp written during a tool call as proof on its own: at the next
-stop it runs the repo's approved `.claude/verify-harness` itself, so the
-harness runs once more there. With no approved harness, the stamp does not end
-the turn.
+everything passed. Zero scenarios is a failure, not a pass. `/bendit:verify` gathers
+evidence, but it cannot end a turn on its own: the Stop gate does not take a
+stamp written during a tool call as proof. At the next stop it runs the repo's
+approved `.claude/verify-harness` itself, so the harness runs once more there.
+Without an approved harness the turn cannot end on this run: write
+`.claude/verify-harness` (or run `/bendit:adopt --detailed`) and have the
+person approve it, or record a skip reason.
 
 ## Reading the result
 

@@ -103,7 +103,7 @@ bendit/
       warn-suppressed-stderr.py     PostToolUse Bash
       path-contracts.py             PreToolUse Write|Edit|MultiEdit (.hot.* / .gen.*)
       post-edit-review.py           Pre/PostToolUse writes, band-aid patterns
-      require-verification.py       PostToolUse --mark + Stop gate
+      require-verification.py       PostToolUse(+Failure) --mark + Stop gate
       expect.sh                     snapshot test helper
       skill-budget.py               listing budget
       eval-freeze.py                freeze/verify eval inputs

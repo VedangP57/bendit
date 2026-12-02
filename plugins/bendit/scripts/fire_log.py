@@ -304,6 +304,45 @@ def _on_alarm(_signum, _frame):
     raise _Timeout()
 
 
+def _index_dir() -> str:
+    """The Stop gate's session index (require-verification.py index_dir())."""
+    override = os.environ.get('BENDIT_VERIFY_INDEX')
+    if override:
+        return override
+    cache = os.environ.get('XDG_CACHE_HOME') or os.path.join(os.path.expanduser('~'), '.cache')
+    return os.path.join(cache, 'bendit', 'verify-sessions')
+
+
+def _safe(text, cap: int) -> str:
+    return ''.join(c for c in text if c.isalnum() or c in '-_')[:cap] if isinstance(text, str) else ''
+
+
+def record_denied(payload) -> None:
+    """A bendit guard REFUSED this Bash call: note its tool_use_id in the
+    session index (denied/<session>), so the Stop gate knows the call never
+    ran. Its --pre snapshot then counts as resolved-without-running instead
+    of "a call that never reported back" (require-verification.py, THE TAMPER
+    CHECK). Same session and id spelling as the gate. Swallows everything."""
+    try:
+        if isinstance(payload, (str, bytes)):
+            payload = json.loads(payload)
+        if not isinstance(payload, dict):
+            return
+        tid = _safe(payload.get('tool_use_id'), 96)
+        if not tid:
+            return
+        sid = _safe(payload.get('session_id'), 64) or 'nosession'
+        d = os.path.join(_index_dir(), 'denied')
+        os.makedirs(d, exist_ok=True)
+        fd = os.open(os.path.join(d, sid), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            os.write(fd, (tid + '\n').encode('ascii', 'replace'))
+        finally:
+            os.close(fd)
+    except BaseException:
+        pass
+
+
 def record(project_root, guard: str, rule: str, command_preview: str) -> None:
     """Append one refusal to the project's fires.jsonl. Swallows every
     exception, never prints, gives up after 1.5 s. Writes nothing for

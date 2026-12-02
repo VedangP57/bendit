@@ -1623,6 +1623,94 @@ rm -f .claude/.bendit-state/pending-r31h"
 pwant r31h false "R3-1: a stamp written during a call does not cover pending removed by hand" 0
 chk "... said as removed by hand, and counted" \
     "$(said "$EXPECT_STDOUT" | grep -c 'removed by hand')::$(lt_count r31h)" "1::1"
+
+echo
+echo "  FAILED AND REFUSED CALLS RESOLVE (ruling T9b1 round 5)"
+# fcall <sid> <tool_use_id> <command> -- a Bash call that FAILS: --pre, the
+# command, then the PostToolUseFailure --mark Claude Code sends for it.
+fcall() {
+  local p; p=$(python3 -c 'import json,sys; print(json.dumps({"session_id":sys.argv[1],"tool_use_id":sys.argv[2],
+"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":sys.argv[3]},"cwd":sys.argv[4],
+"error":"Exit code 1"}))' "$1" "$2" "$3" "$PG")
+  python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+  ( cd "$PG" && eval "$3" ) >/dev/null 2>&1
+  python3 "$H" --mark <<<"$p" >/dev/null 2>&1
+}
+fstop() { printf '{"session_id":"%s","cwd":"%s","stop_hook_active":true}' "$1" "$PG"; }
+# The hook itself: Claude Code sends PostToolUseFailure, not PostToolUse, for a
+# started tool that failed, so hooks.json must run --mark there too.
+chk "hooks.json runs --mark on PostToolUseFailure, for the same tools as PostToolUse" "$(python3 -c '
+import json, sys
+h = json.load(open(sys.argv[1]))["hooks"]
+def m(ev): return sorted(g.get("matcher", "") for g in h.get(ev, []) for x in g["hooks"] if "require-verification.py\" --mark" in x["command"])
+print("same" if m("PostToolUseFailure") and m("PostToolUseFailure") == m("PostToolUse") else "differs")' "$SD/../hooks/hooks.json")" same
+# (a) `...; false`: the call fails, so PostToolUse never fires -- but
+# PostToolUseFailure does, and resolves it. The gate run by hand TWICE inside
+# it (the round-4 gap) is then reported as tampering.
+marks ff1 "$PG/src/ff1-1.ts"
+pwant ff1 false "failed call: the first stop refuses" 2
+marks ff1 "$PG/src/ff1-2.ts"
+fcall ff1 u-ff1 "python3 <(cat '$H') <<< '$(fstop ff1)'; python3 <(cat '$H') <<< '$(fstop ff1)'; false"
+pwant ff1 true "a call ending in \`false\` with the gate run by hand twice -> TAMPERING (its failure hook resolved it)" 2
+chk "... said as tampering" "$(grep -c 'TAMPERING' <<<"$EXPECT_STDERR")" 1
+chk "... and no let-through was recorded" "$(lt_count ff1)" 0
+chk "... and the call's snapshot is resolved" \
+    "$([ -e "$BENDIT_VERIFY_INDEX/tamper-pre/ff1-u-ff1" ] && echo left || echo resolved)" resolved
+# CONTROL: an ordinary failing command is no tampering and costs nothing.
+marks ff2 "$PG/src/ff2.ts"
+pwant ff2 false "control, failed call: the first stop refuses" 2
+fcall ff2 u-ff2 "ls src >/dev/null; false"
+pwant ff2 true "control: a plain failing command, nothing new -> let through, no extra refusal" 0
+chk "... said as nothing changed" "$(said "$EXPECT_STDOUT" | grep -c 'nothing changed since')" 1
+# A failed Edit wrote nothing: its failure hook marks nothing.
+printf '{"session_id":"ff3","hook_event_name":"PostToolUseFailure","tool_name":"Edit","tool_use_id":"u-ff3","tool_input":{"file_path":"%s"},"error":"old_string not found"}' \
+  "$PG/src/ff3.ts" | python3 "$H" --mark >/dev/null 2>&1
+pwant ff3 false "a failed Edit marks nothing -> the stop is allowed" 0
+
+# (b) A call a BENDIT guard refused never runs: the guard notes its id, and the
+# gate treats it as resolved without running -- no extra refusal.
+marks bd1 "$PG/src/bd1.ts"
+p=$(printf '{"session_id":"bd1","tool_use_id":"u-bd1","tool_name":"Bash","tool_input":{"command":"rm -rf /"},"cwd":"%s"}' "$PG")
+python3 "$H" --pre <<<"$p" >/dev/null 2>&1
+chk "bendit-refused call: block-dangerous-bash really refuses it" \
+    "$(python3 "$SD/block-dangerous-bash.py" <<<"$p" >/dev/null 2>&1; echo $?)" 2
+chk "... and notes its id for the gate" "$(grep -c '^u-bd1$' "$BENDIT_VERIFY_INDEX/denied/bd1" 2>/dev/null || echo 0)" 1
+pwant bd1 false "bendit-refused call, then the first stop: refused" 2
+pwant bd1 true  "bendit-refused call before the refusal: nothing new -> let through, NO extra refusal" 0
+chk "... said as nothing changed" "$(said "$EXPECT_STDOUT" | grep -c 'nothing changed since')" 1
+chk "... and its snapshot is resolved without running" \
+    "$([ -e "$BENDIT_VERIFY_INDEX/tamper-pre/bd1-u-bd1" ] && echo left || echo resolved)" resolved
+# The other two denying Bash guards note the id too.
+LSR="$T/lsr"; mkdir -p "$LSR"; git -C "$LSR" init -q
+python3 "$SD/features.py" set "$LSR" ls-guard on "ls is a formatter" >/dev/null 2>&1
+p=$(printf '{"session_id":"bd2","tool_use_id":"u-bd2","tool_name":"Bash","tool_input":{"command":"ls | wc -l"},"cwd":"%s"}' "$LSR")
+chk "block-ls-parsing refuses and notes the id" \
+    "$(python3 "$SD/block-ls-parsing.py" <<<"$p" >/dev/null 2>&1; echo $?)::$(grep -c '^u-bd2$' "$BENDIT_VERIFY_INDEX/denied/bd2" 2>/dev/null || echo 0)" "2::1"
+p=$(printf '{"session_id":"bd3","tool_use_id":"u-bd3","tool_name":"Bash","tool_input":{"command":"v=\\"a b\\"; for x in $v; do echo $x; done"},"cwd":"%s"}' "$PG")
+chk "block-zsh-wordsplit refuses and notes the id" \
+    "$(python3 "$SD/block-zsh-wordsplit.py" <<<"$p" >/dev/null 2>&1; echo $?)::$(grep -c '^u-bd3$' "$BENDIT_VERIFY_INDEX/denied/bd3" 2>/dev/null || echo 0)" "2::1"
+# A FORGED refusal note: the call writes one for ITSELF (the guard run by hand)
+# and runs the gate by hand; the call then reports back -> tampering.
+marks bd4 "$PG/src/bd4-1.ts"
+pwant bd4 false "forged refusal note: the first stop refuses" 2
+marks bd4 "$PG/src/bd4-2.ts"
+self=$(printf '{"session_id":"bd4","tool_use_id":"u-bd4","tool_name":"Bash","tool_input":{"command":"rm -rf /"},"cwd":"%s"}' "$PG")
+bcall bd4 u-bd4 "python3 '$SD/block-dangerous-bash.py' <<< '$self'; python3 <(cat '$H') <<< '$(fstop bd4)'"
+chk "... the forged note was really written" "$(grep -c '^u-bd4$' "$BENDIT_VERIFY_INDEX/denied/bd4" 2>/dev/null || echo 0)" 1
+pwant bd4 true "a call that notes itself as refused and then reports back -> TAMPERING" 2
+chk "... said as tampering" "$(grep -c 'TAMPERING' <<<"$EXPECT_STDERR")" 1
+# (c) A call denied by ANOTHER plugin's hook fires nothing bendit sees: it still
+# costs one extra refusal (pinned above: "denied call before the refusal").
+
+# (d) R4-1: A REPO WITH A verify-* SKILL AND NO APPROVED HARNESS. The first stop
+# must not send the agent to /bendit:verify, whose stamp can never end the turn.
+SKR="$T/skr"; mkdir -p "$SKR/src" "$SKR/.claude/skills/verify-app/bin"; git -C "$SKR" init -q
+marks sk1 "$SKR/src/a.ts"
+stopc sk1 "$SKR" "skill repo, no approved harness: the first stop points at a harness the gate can run" >/dev/null
+chk "skill repo, no harness: the first stop refuses" "$EXPECT_CODE" 2
+chk "... it names .claude/verify-harness and adopt --detailed, and not 'Run /bendit:verify'" \
+    "$(grep -c 'verify-harness (one shell' <<<"$EXPECT_STDERR")::$(grep -c 'adopt --detailed' <<<"$EXPECT_STDERR")::$(grep -c 'Run /bendit:verify' <<<"$EXPECT_STDERR")" "1::1::0"
+rm -rf "$SKR"
 rm -rf "$PG"
 
 expect_verify || fail=$((fail+1))

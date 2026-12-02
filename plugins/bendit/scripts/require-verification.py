@@ -15,15 +15,19 @@ WHAT VERIFIES A REPO, in order:
   3. `.claude/verify-harness` in the project: a command the gate RUNS, exit 0
      verifying the change and anything else refusing the stop -- but only once
      a PERSON approved that exact file for that repo (`--trust`, below);
-  4. otherwise the gate asks for a `verify-*` skill (/bendit:verify),
-     or for one to be scaffolded, or for a recorded reason.
+  4. otherwise the gate asks for a harness it can run: `.claude/verify-harness`
+     (/bendit:adopt --detailed writes one), or for a recorded reason. It does
+     not send the agent to /bendit:verify, whose stamp alone cannot end a turn.
 
 Modes:
   --trust [repo]  for a PERSON at a terminal: show the repo's harness and, on y,
            approve it (see WHO MAY MAKE THE GATE RUN A COMMAND). No TTY, no approval.
   --pre    PreToolUse(Bash): stamp when this call began (never blocks)
-  --mark   PostToolUse(Edit|Write|MultiEdit|Bash): record that code changed, in
-           the repo that holds the file, and index that repo under the session.
+  --mark   PostToolUse(Edit|Write|MultiEdit|Bash), and PostToolUseFailure for the
+           same tools: record that code changed, in the repo that holds the
+           file, and index that repo under the session. A FAILED Edit/Write
+           marks nothing (it wrote nothing); a failed shell call is judged like
+           one that succeeded.
            A Bash call's changed-file list is a working-tree diff, so files
            another session wrote are dropped on evidence -- see this_call()
   (none)   Stop: block if code changed in ANY repo this session marked and
@@ -758,6 +762,12 @@ def mark(raw: str) -> int:
     sid = session_of(payload)
     if not named:
         _tamper_post(payload)
+    # PostToolUseFailure: the tool started and failed. A failed Edit/Write wrote
+    # nothing (its file stays as it was), so it marks nothing; a failed shell
+    # command may have written anything before it failed, so it takes the same
+    # path as one that succeeded -- and its snapshot is resolved above.
+    if named and payload.get('hook_event_name') == 'PostToolUseFailure':
+        return 0
     # Every git call from here on -- finding the repo included -- shares one
     # GIT_BUDGET, so --mark finishes inside the hook's timeout however git behaves.
     _start_budget()
@@ -1631,9 +1641,18 @@ def _judge(root: Path, sid: str, cwd: Path, cwd_root, deadline: float):
                    f'If verification genuinely does not apply, say why to the user and record it:\n'
                    f'  echo "<one-line reason>" > {shlex.quote(str(reachable))}'), files
     if harness:
+        # NOT "run /bendit:verify": its stamp is written during a tool call, so
+        # it can never end the turn (THE TAMPER CHECK). Only a harness the gate
+        # runs itself can -- point at the one thing that will work.
+        decl = root / '.claude' / 'verify-harness'
         msg = (f'[bendit] You changed code in {root.name} and nothing has verified it: {shown}.\n'
-               f'Run /bendit:verify before finishing.\n'
-               f'If it genuinely does not apply, say why to the user and record it:\n'
+               f'This repo has a verify skill ({sorted(harness)[0].name}) but no {decl}, and only that '
+               f'file, run by this gate once the person approved it, can end the turn: '
+               f'/bendit:verify gathers evidence, but its stamp is not proof on its own. Write '
+               f'the command that runs the skill\'s checks into {decl} (one shell command per '
+               f'line; exit 0 means verified), or run /bendit:adopt --detailed, which writes it; '
+               f'then end the turn again and the gate asks the person to approve it.\n'
+               f'If verification genuinely does not apply, say why to the user and record it:\n'
                f'  echo "<one-line reason>" > {shlex.quote(str(reachable))}')
     else:
         # Everything the agent needs is IN this message. With three options
@@ -1914,8 +1933,10 @@ def _record_unusable(sid: str):
 #   * --pre (PreToolUse Bash) records a snapshot of the record and of each
 #     repo's `verified` stamp -- content hash, mtime, inode, or "absent" -- for
 #     this call (tamper-pre/<sid>-<tool_use_id>);
-#   * --mark (PostToolUse Bash) compares after the call and RESOLVES the
-#     snapshot: it deletes it and logs the call's id in tamper-done/<sid>. ONLY
+#   * --mark (PostToolUse Bash, and PostToolUseFailure Bash for a call that
+#     failed -- `...; false` -- so a failing call reports back too) compares
+#     after the call and RESOLVES the snapshot: it deletes it and logs the
+#     call's id in tamper-done/<sid>. Apart from a refused call (below), ONLY
 #     --mark resolves a snapshot. A record changed during a tool call is
 #     tampering, since only a Stop writes it and a Stop never runs while a tool
 #     call is in flight. A snapshot that is gone although this call's --pre ran
@@ -1943,12 +1964,20 @@ def _record_unusable(sid: str):
 # refused). A stamp written by the harness the gate runs, or by the person
 # outside any tool call, is trusted as before.
 #
+# A call one of bendit's own Bash guards REFUSED never runs and never reports
+# back. The guard notes its tool_use_id (denied/<sid>, fire_log.record_denied),
+# and the Stop compares that call's snapshot and then removes it: RESOLVED
+# WITHOUT RUNNING, at no extra refusal. A note for a call that reports back
+# after all, or for a call a record already lists, is forged: TAMPERING.
+#
 # NOT COVERED: a forgery that runs after its tool call has returned (a
 # background job, `(sleep 5; ...) &`); a program that also rewrites these
 # snapshots, the done log or untrusted-stamps; a call with no tool_use_id (or
 # from an older hooks.json with no --pre), which is not checked; the gate run
-# by hand TWICE inside one call whose PostToolUse never fires (the second run
-# spends the first's suspicion). A Stop of this session while one of its calls
+# by hand TWICE inside one call that never reports back at all -- a call
+# another plugin's hook denied, or one the person cancelled (Esc), fires no
+# later event -- (the second run spends the first's suspicion). Such a call
+# otherwise costs one extra refusal. A Stop of this session while one of its calls
 # is still running (a background agent's call) is reported as tampering when
 # that call reports back: fails closed.
 
@@ -2087,6 +2116,21 @@ def _done_ids(sid: str):
         return None
 
 
+def _denied_path(sid: str) -> Path:
+    return index_dir() / 'denied' / sid
+
+
+def _denied_ids(sid: str):
+    """The ids of this session's shell calls a bendit guard REFUSED (written
+    by fire_log.record_denied in the guard's PreToolUse); None if unreadable."""
+    try:
+        return set(x for x in _denied_path(sid).read_text().splitlines() if x)
+    except FileNotFoundError:
+        return set()
+    except OSError:
+        return None
+
+
 def _untrusted_path() -> Path:
     return index_dir() / 'untrusted-stamps'
 
@@ -2157,6 +2201,13 @@ def _tamper_post(payload) -> None:
     except OSError:
         pass
     _mark_done(sid, tid)
+    denied = _denied_ids(sid)
+    if denied is None or tid in denied:
+        # A call a bendit guard refused never runs, so it never reports back:
+        # a refusal note for a call that did is forged (or unreadable).
+        _tamper_flag(sid, 'a shell call recorded as refused by a bendit guard ran after all '
+                          '(the refusal note was forged, or could not be read)',
+                     [str(_denied_path(sid))])
     if not isinstance(pre, dict):
         if pre is not None:
             _tamper_flag(sid, 'the snapshot taken when this shell call began was not readable', [str(p)])
@@ -2208,7 +2259,12 @@ def _tamper_scan(sid: str):
     data = _refusal_data(sid)
     listed = _listed(data)
     unresolved = _unresolved(sid)
-    for tid, pre in unresolved.items():
+    denied = _denied_ids(sid)
+    if denied is None:
+        _tamper_flag(sid, 'the note of shell calls bendit\'s guards refused could not be read',
+                     [str(_denied_path(sid))])
+        denied = set()
+    for tid, pre in list(unresolved.items()):
         if pre is None:
             _tamper_flag(sid, 'a shell call\'s snapshot could not be read', [f'tamper-pre/{sid}-{tid}'])
             continue
@@ -2219,6 +2275,14 @@ def _tamper_scan(sid: str):
         if rp in changed and tid not in listed:
             _tamper_flag(sid, 'changed while a shell call that never reported back was running '
                               '(no record the gate wrote since lists that call)', [rp])
+        if tid in denied:
+            # A bendit guard refused it: it never ran. RESOLVED WITHOUT RUNNING
+            # -- the one snapshot a Stop removes, after comparing it above.
+            try:
+                (index_dir() / 'tamper-pre' / f'{sid}-{tid}').unlink()
+            except OSError:
+                pass
+            del unresolved[tid]
     done = _done_ids(sid) if listed else set()
     if done is None:
         _tamper_flag(sid, 'the log of shell calls that reported back could not be read',
@@ -2226,7 +2290,12 @@ def _tamper_scan(sid: str):
         done = set()
     spend, spent = set(), set()
     for tid, was_spent in listed.items():
-        if tid in done:
+        if tid in denied:
+            # Refused calls are resolved before any record is written, so a
+            # record never lists one -- unless the refusal note came later.
+            _tamper_flag(sid, 'a refusal note names a shell call the gate\'s record lists as '
+                              'still running (the note was written after the record)', [rp])
+        elif tid in done:
             _tamper_flag(sid, 'the Stop gate\'s record was written while a shell call was still '
                               'running (a Stop never runs during a tool call: it was run by hand)', [rp])
         elif tid in unresolved:

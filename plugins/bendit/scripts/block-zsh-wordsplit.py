@@ -228,6 +228,10 @@ def _record_fire(payload, rule: str, preview: str) -> None:
         sys.stdout = sys.stderr = io.StringIO()
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import fire_log
+        try:
+            fire_log.record_denied(payload)   # the Stop gate: this call never ran
+        except BaseException:
+            pass
         fire_log.record(fire_log.project_root(payload), 'block-zsh-wordsplit', rule, preview)
     except BaseException:
         pass

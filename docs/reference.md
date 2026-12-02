@@ -580,8 +580,11 @@ order:
 3. `.claude/verify-harness`, a shell file the gate runs from the repo root, but
    only once a person approved that exact file for that repo. Exit 0 verifies;
    anything else refuses the stop and shows the agent the output;
-4. otherwise it asks the agent for a verification skill, a scaffold, or a
-   recorded reason.
+4. otherwise it asks the agent for a harness it can run
+   (`.claude/verify-harness`, which `/bendit:adopt --detailed` writes) or a
+   recorded reason. In a repo with a verify skill but no approved harness it
+   does not send the agent to `/bendit:verify`: that run's stamp alone cannot
+   end the turn.
 
 What counts as code: source files in most languages, SQL, shell, Prisma,
 CSS and HTML, plus build files (`package.json`, lockfiles, `compose.yaml`).
@@ -618,7 +621,13 @@ the gate is a script: fed a payload by hand, it writes its record exactly as a
 real stop would. So `--pre` snapshots the gate's record and each repo's
 `verified` stamp (content hash, mtime, inode, or absent) when a shell command
 starts, and `--mark` compares when it ends and resolves the snapshot; only
-`--mark` resolves one. Only the gate writes its record, and a stop never runs
+`--mark` resolves one. `--mark` also runs on Claude Code's
+`PostToolUseFailure`, so a command that fails (`...; false`) reports back like
+one that succeeded. A command one of bendit's own Bash guards refused never
+runs: the guard notes its id (`denied/<session>` in the session index), and
+the next stop counts it as resolved without running, at no extra refusal; a
+note for a command that did report back, or that a record already lists, is
+forged and is tampering. Only the gate writes its record, and a stop never runs
 during a tool call, so a record changed during one is tampering: the next stop
 refuses, whatever the progress rule or the cap would say, throws the forged
 record away, writes its own, and tells you. A snapshot that vanished during
@@ -627,8 +636,8 @@ its own command (whose `--pre` is known to have run) is tampering too.
 Every record the gate writes lists the commands whose snapshots are still
 unresolved. At a later stop, a listed command that has since reported back
 was running when the record was written: tampering. A listed command that
-still has not reported back (another guard denied it, it was interrupted, or
-its end hook never fired) leaves the record untrusted: it is not taken as
+still has not reported back (another plugin's hook denied it, or you
+cancelled it: neither fires any later event) leaves the record untrusted: it is not taken as
 "nothing changed", and the stop is refused once more, counted toward the cap;
 that command then counts as spent, so a denied command right before a refusal
 costs one extra refusal. A listed snapshot that vanished before it was spent
@@ -648,8 +657,9 @@ Not covered: a forgery that runs after its command returned (a background
 job); a program that also rewrites these snapshots, the log of commands that
 reported back, or the list of distrusted stamps; a command with no
 `tool_use_id`, or whose `--pre` did not run (an older hooks.json), which is not
-checked; the gate run by hand twice inside one command whose end hook never
-fires (the second run spends the first one's suspicion). A stop of a session
+checked; the gate run by hand twice inside a command that never reports back
+at all, one another plugin's hook denied or you cancelled (the second run
+spends the first one's suspicion). A stop of a session
 while one of its own commands still runs (a background agent's) is reported
 as tampering when that command finishes: fails closed.
 

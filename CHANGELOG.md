@@ -49,11 +49,15 @@ own data.
   reported back when it was written: if one of them reports back later, the
   record was written during it (tampering); if one still has not, the record is
   not trusted as "nothing changed" and the stop is refused once more, counted
-  toward the cap. A `verified` stamp written during a command is never proof
-  (see Changed). Not covered: a forgery that runs after its command returned
-  (a background job), a program that also rewrites the snapshots, a command
-  with no `tool_use_id` or whose start snapshot did not run, and the gate run
-  by hand twice inside one command whose end hook never fires. Best effort for the shell: not caught are a script file that
+  toward the cap. A failed command reports back too (bendit now also runs on
+  Claude Code's `PostToolUseFailure`), and a command one of bendit's own guards
+  refused is noted as never run, at no extra refusal. A `verified` stamp
+  written during a command is never proof (see Changed). Not covered: a
+  forgery that runs after its command returned (a background job), a program
+  that also rewrites the snapshots, a command with no `tool_use_id` or whose
+  start snapshot did not run, and the gate run by hand twice inside a command
+  that never reports back at all (denied by another plugin's hook, or
+  cancelled by you). Best effort for the shell: not caught are a script file that
   imports the gate's code, a copy made with `cat`, and a path a program assembles from pieces at run time, or that a script file the command runs builds; a path held in a variable set by an earlier call; a list of paths fed through a `while read` loop; and deleting a folder far above a repo's state.
 - **A second refusal on progress, and an unverified-turn count.** When a Stop
   hook already refused this turn (bendit's own gate, or bendit-flow's
@@ -80,9 +84,10 @@ own data.
   command that only mentions it. At the next stop it runs the repo's approved
   `.claude/verify-harness` itself (pass: verified; fail: refused), so a stop
   after `/bendit:verify` runs the harness once more. A repo with no approved
-  harness can no longer end a turn on `/bendit:verify`'s stamp: the gate says
-  so and asks for a harness it can run (`/bendit:adopt --detailed` writes one)
-  or a skip reason. A stamp written outside any tool call, by you in a
+  harness can no longer end a turn on `/bendit:verify`'s stamp: from the first
+  stop the gate asks for a harness it can run (`/bendit:adopt --detailed`
+  writes one) or a skip reason, not for `/bendit:verify`, which still gathers
+  evidence. A stamp written outside any tool call, by you in a
   terminal, counts as before.
 - **bendit's own check gets 600 seconds** instead of the shorter default.
 - **Every CI action is pinned** to an exact commit, and installs of tools in the
@@ -140,7 +145,8 @@ In plain words, what a review of bendit-flow found and this release closes:
   Past the third, or with nothing new since the last, a stop is let through
   unverified (said to you, and counted by the session brief). A bendit-flow
   run can be one long turn, so it can reach that limit. A shell command another
-  guard denied right before a refusal costs one extra refusal. A Stop of a
+  plugin's hook denied, or that you cancelled, right before a refusal costs one
+  extra refusal (one of bendit's own guards refused costs none). A Stop of a
   session while one of its own commands is still running (a background
   agent's) is reported as tampering when that command finishes: fails closed.
 - `bendit-flow update` for Codex only is refused offline or with

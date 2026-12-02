@@ -4275,6 +4275,10 @@ def _record_fire(payload, rule: str, preview: str) -> None:
         if isinstance(payload, str):
             payload = json.loads(payload)
         import fire_log
+        try:
+            fire_log.record_denied(payload)   # the Stop gate: this call never ran
+        except BaseException:
+            pass
         fire_log.record(fire_log.project_root(payload), 'block-dangerous-bash', rule, preview)
     except BaseException:
         pass

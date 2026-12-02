@@ -366,11 +366,14 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   and tells you. A record written while a command had not yet reported back is
   not trusted as "nothing changed": that stop is refused once more. A
   `verified` stamp written during any command, `/bendit:verify` included, is
-  never proof: the gate runs the approved harness itself instead. It does not
-  catch a forgery that runs after its command has returned (a background job),
-  a command with no `tool_use_id`, the gate run by hand twice inside one
-  command whose end hook never fires, or a program that also rewrites bendit's
-  snapshots.
+  never proof: the gate runs the approved harness itself instead. A command
+  that fails reports back through Claude Code's failure hook, and one bendit's
+  own guards refused is noted as never run, so neither costs anything. It does
+  not catch a forgery that runs after its command has returned (a background
+  job), a command with no `tool_use_id`, the gate run by hand twice inside a
+  command that never reports back at all (one another plugin's hook denied, or
+  one you cancelled; such a command otherwise costs one extra refusal), or a
+  program that also rewrites bendit's snapshots.
 - **The shell guard is a best effort against an agent that is deliberately
   trying to get around it.** It reads the text of a command and judges it
   from the pieces it can know. An agent set on dodging it can often find a

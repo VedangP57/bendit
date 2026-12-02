@@ -2534,19 +2534,64 @@ _LOOPBACK = re.compile(r'(?:\blocalhost\b|\b127(?:\.\d{1,3}){3}\b|\[::1\]|\b0\.0
 _FLOW_ROUTE = re.compile(r'/api/runs\b|/api/triggers\b|/api/projects\b|/runs/[^\s/\'"]+/(?:comments|open)\b',
                          re.IGNORECASE)
 _FLOW_LOOSEN = ('--auto-approve', '--allow-trust-writes', '--allow-project-mcp', '--allow-bypass-permissions')
+# ONLY bendit-flow's own server, and only a request that changes something
+# (final re-review, R-4): the rule refused `curl localhost:3000/api/projects`
+# -- common route names in any web app, on any port, for every bendit user.
+# The port is the one bendit-flow's home records (server.port, written by
+# its server; the agent may not write it -- the home is guarded). A loopback
+# address with a port the text does not give literally (`:$P`, `:$(cat ..)`)
+# could be that port. No recorded port: no bendit-flow server, nothing to
+# approve.
+_LOOPBACK_PORT = re.compile(r'(?:\blocalhost\b\.?|\b127(?:\.\d{1,3}){3}\b|\[::1\]|\b0\.0\.0\.0\b'
+                            r'|\[::ffff:127[^\]]*\])(?::([^/\s\'"?#]*))?', re.IGNORECASE)
+_MUTATING = re.compile(
+    r'-X\s*[\'"]?(?:post|put|patch|delete)\b|--request[=\s]+[\'"]?(?:post|put|patch|delete)\b'
+    r'|(?<![A-Za-z])(?:post|put|patch|delete)(?![A-Za-z])'
+    r'|(?:^|\s)-[A-Za-z]*[dFT](?=[\s\'"@{]|$)'
+    r'|(?:^|\s)--(?:data(?:-\w+)?|json|form(?:-string)?|upload-file|post-data|post-file|body-data|body-file|method)\b'
+    r'|\burlopen\(\s*[^,()]+,|\bdata\s*=', re.IGNORECASE)
+
+
+def _flow_ports() -> set:
+    out = set()
+    for home in _flow_homes():
+        try:
+            with open(os.path.join(home, 'server.port')) as fh:
+                n = int(fh.read(16).strip())
+            if n > 0:
+                out.add(n)
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def _to_flow_server(text: str, ports: set) -> bool:
+    for m in _LOOPBACK_PORT.finditer(text):
+        port = m.group(1)
+        if port is None or port == '':
+            if 80 in ports or 443 in ports:
+                return True
+        elif port.isdigit():
+            if int(port) in ports:
+                return True
+        else:
+            return True       # a port only the shell knows
+    return False
 
 
 def flow_self_approval(command: str, simples):
     flat = _unquoted(_dollar_unescape(command))
     if not _LOOPBACK.search(flat) and 'flow' not in flat:
         return None
-    for c in lex(command).cmds:
+    ports = _flow_ports() if _LOOPBACK.search(flat) else set()
+    for c in (lex(command).cmds if ports else ()):
         argv = unwrap(c.argv)
         if _inert(argv, c):
             continue
         text = ' '.join(c.argv) + ' ' + ' '.join(c.herestrings) + ' ' + ''.join(h.body for h in c.heredocs)
         text = _dollar_unescape(text)
-        if _LOOPBACK.search(text) and _FLOW_ROUTE.search(text):
+        if (_FLOW_ROUTE.search(text) and _MUTATING.search(text)
+                and _to_flow_server(text, ports)):
             return FLOW_SELF_APPROVAL_REASON
     for s in simples:
         raw = s.cmd.argv if s.cmd.argv else s.argv

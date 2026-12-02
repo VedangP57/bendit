@@ -6925,6 +6925,66 @@ exit 0
 exit 0
 (silent)
 
+=== R-4: curl localhost:3000/api/projects (another app)
+exit 0
+(silent)
+
+=== R-4: curl -s localhost:5173/api/projects/42
+exit 0
+(silent)
+
+=== R-4: DELETE on another app's port 8080
+exit 0
+(silent)
+
+=== R-4: /api/projects-list on port 3000
+exit 0
+(silent)
+
+=== R-4: playwright --base-url localhost:3000/api/runs
+exit 0
+(silent)
+
+=== R-4: a GET of another app's /api/runs on 4000
+exit 0
+(silent)
+
+=== R-4: a GET of bendit-flow's own run list (a read)
+exit 0
+(silent)
+
+=== R-4: a GET of a run's comments (a read)
+exit 0
+(silent)
+
+=== R-4: DELETE on bendit-flow's port
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] approving a bendit-flow stage, or starting or changing a run through its local server, is the person's step: they use the dashboard or the bendit-flow command themselves.
+If this is genuinely required, ask the human to run it.
+
+=== R-4: -XPOST, flags run together
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] approving a bendit-flow stage, or starting or changing a run through its local server, is the person's step: they use the dashboard or the bendit-flow command themselves.
+If this is genuinely required, ask the human to run it.
+
+=== R-4: a port only the shell knows, with a body
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] approving a bendit-flow stage, or starting or changing a run through its local server, is the person's step: they use the dashboard or the bendit-flow command themselves.
+If this is genuinely required, ask the human to run it.
+
+=== R-4: requests.post to the server
+exit 2
+--- stderr
+BLOCKED by bendit safety hook: [bendit] approving a bendit-flow stage, or starting or changing a run through its local server, is the person's step: they use the dashboard or the bendit-flow command themselves.
+If this is genuinely required, ask the human to run it.
+
+=== R-4: no bendit-flow server recorded -> a POST is not its
+exit 0
+(silent)
+
 === R5-1: cat "$(echo ~)"/.b*/t*
 exit 2
 --- stderr

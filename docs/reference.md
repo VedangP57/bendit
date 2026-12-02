@@ -480,9 +480,15 @@ It refuses:
   guard can read, the program or name possibly behind a variable;
 - the agent approving its own bendit-flow run (`flow-self-approval`, best
   effort): a command naming a loopback address (`localhost`, `127.x.x.x`,
-  `[::1]`, `0.0.0.0`) with one of bendit-flow's mutating server routes
-  (`/api/runs`, `/api/triggers`, `/api/projects`, `/runs/<id>/comments` or
-  `/open`), outside a command that only shows text; and `bendit-flow run` or
+  `[::1]`, `0.0.0.0`) on the port bendit-flow's server recorded in its home
+  (`server.port`; a port given only through a variable or a substitution
+  counts as that port; no recorded port, no refusal), with one of
+  bendit-flow's server routes (`/api/runs`, `/api/triggers`, `/api/projects`,
+  `/runs/<id>/comments` or `/open`) and a sign that the request changes
+  something (`POST`, `PUT`, `PATCH` or `DELETE`, curl's `-X`, `-d`, `-F`,
+  `-T`, `--data*`, `--json`, `--form`, wget's `--post-data`, a `data=`
+  argument or a second `urlopen` argument), outside a command that only shows
+  text; and `bendit-flow run` or
   `schedule` with `--auto-approve`, `--allow-trust-writes`,
   `--allow-project-mcp` or `--allow-bypass-permissions`. A host, port or route
   built at run time is not caught;

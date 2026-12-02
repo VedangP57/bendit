@@ -431,8 +431,11 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   server has no sign-in, anything on your computer can call it. bendit
   refuses the agent's commands that approve a stage or start or change a run
   through it, and `bendit-flow run` with an opt-in flag, but only in the
-  spellings it can read (a host, port or route built at run time gets
-  through). The server itself takes an opt-in only from your own command
+  spellings it can read (a host or route built at run time, or a request
+  whose method or body it cannot see, gets through). It looks only at the
+  port bendit-flow's server recorded (`~/.bendit-flow/server.port`), so
+  other local apps' `/api/projects` or `/api/runs` are not refused, and it
+  lets reads (a GET) through. The server itself takes an opt-in only from your own command
   line or with `ALLOW_API_OPT_INS=true` in `~/.bendit-flow/.env`.
 - **A bendit-flow store path held whole in a variable.** If an earlier
   command put the full path of bendit-flow's database or token key into a

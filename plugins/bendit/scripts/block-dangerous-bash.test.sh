@@ -2108,6 +2108,12 @@ run 0 "CONTROL: a doc that names the command"           "git commit -m 'docs: cl
 
 echo
 echo "THE AGENT DOES NOT APPROVE ITS OWN bendit-flow RUN (final security review, I3, best effort)"
+# The server's port is the one its home records (server.port): a temp home
+# here, never the person's own. R-4 (final re-review): only that port, and
+# only a request that changes something, is refused.
+I3_REAL_HOME="$HOME"; export HOME="$(mktemp -d)"; HOME="$(cd "$HOME" && pwd -P)"
+I3_FLOW_ENV="${BENDIT_FLOW_HOME-unset}"; unset BENDIT_FLOW_HOME
+mkdir -p "$HOME/.bendit-flow"; echo 4317 > "$HOME/.bendit-flow/server.port"
 run 2 "flow: curl approves a waiting stage"             "curl -X POST http://127.0.0.1:4317/runs/r-1/comments -d '{\"kind\":\"approve\"}'"
 run 2 "flow: curl starts a run with an opt-in"          "curl -s localhost:4317/api/runs -H 'content-type: application/json' -d '{\"policies\":{\"autoApprove\":true}}'"
 run 2 "flow: wget to [::1]"                             "wget --post-data='{}' 'http://[::1]:4317/api/runs'"
@@ -2122,6 +2128,23 @@ run 0 "CONTROL: bendit-flow run with no opt-in"         'bendit-flow run task --
 run 0 "CONTROL: curl the server's health"               'curl -s http://127.0.0.1:4317/api/health'
 run 0 "CONTROL: curl another local app's /api/users"    'curl -s localhost:3000/api/users'
 run 0 "CONTROL: a grep that names the route"            "grep -rn '/api/runs' packages/server/src"
+# R-4: ordinary web development on other ports, and reads, are not refused.
+run 0 "R-4: curl localhost:3000/api/projects (another app)"   'curl http://localhost:3000/api/projects'
+run 0 "R-4: curl -s localhost:5173/api/projects/42"           'curl -s localhost:5173/api/projects/42'
+run 0 "R-4: DELETE on another app's port 8080"                'curl -X DELETE http://127.0.0.1:8080/api/projects/1'
+run 0 "R-4: /api/projects-list on port 3000"                  'curl http://localhost:3000/api/projects-list'
+run 0 "R-4: playwright --base-url localhost:3000/api/runs"    'npx playwright test --base-url http://localhost:3000/api/runs'
+run 0 "R-4: a GET of another app's /api/runs on 4000"         'curl -s http://127.0.0.1:4000/api/runs'
+run 0 "R-4: a GET of bendit-flow's own run list (a read)"     'curl -s http://127.0.0.1:4317/api/runs'
+run 0 "R-4: a GET of a run's comments (a read)"               'curl -s localhost:4317/runs/r1/comments'
+run 2 "R-4: DELETE on bendit-flow's port"                     'curl -X DELETE http://127.0.0.1:4317/api/projects/1'
+run 2 "R-4: -XPOST, flags run together"                       'curl -sXPOST localhost:4317/api/triggers'
+run 2 "R-4: a port only the shell knows, with a body"         'curl "http://localhost:$P/api/runs" -d "{}"'
+run 2 "R-4: requests.post to the server"                      "python3 -c \"import requests; requests.post('http://localhost:4317/api/runs')\""
+rm -f "$HOME/.bendit-flow/server.port"
+run 0 "R-4: no bendit-flow server recorded -> a POST is not its"  'curl -X POST http://localhost:4317/api/runs -d "{}"'
+rm -rf "$HOME"; export HOME="$I3_REAL_HOME"
+[ "$I3_FLOW_ENV" = unset ] || export BENDIT_FLOW_HOME="$I3_FLOW_ENV"
 
 echo
 echo "R5-1: SHORT WILDCARDS AFTER AN UNKNOWN PREFIX (parked R5-1, final wave)"

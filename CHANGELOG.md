@@ -226,8 +226,10 @@ closes (each with a test that failed first):
   200,000 characters or with more than 1,000 `cd`s; bendit-flow's guards do
   the same under a 25-second alarm.
 - **The agent cannot approve its own bendit-flow run** (best effort). A shell
-  command that sends a request to bendit-flow's local server to approve a
-  stage or start or change a run is refused, and so is `bendit-flow run` or
+  command that sends a request to bendit-flow's local server (the port it
+  recorded; other local apps are not affected) to approve a stage or start
+  or change a run (a POST, PUT, PATCH or DELETE, or a request with a body)
+  is refused, and so is `bendit-flow run` or
   `schedule` with `--auto-approve`, `--allow-trust-writes`,
   `--allow-project-mcp` or `--allow-bypass-permissions`. bendit-flow's server,
   when it has no sign-in, takes those opt-ins only from your own command line

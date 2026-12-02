@@ -7,6 +7,7 @@
 #   bash suggest-guards.test.sh
 set -uo pipefail
 SD="$(cd "$(dirname "$0")" && pwd)"
+. "$SD/speed.sh"   # BENDIT_TEST_SPEED_FACTOR for the speed checks
 PY_GIVEN="${PY:-}"
 PY="$(command -v "${PY:-python3}")"
 S="$SD/suggest-guards.py"
@@ -345,7 +346,7 @@ chk "  (the lines are under the line cap, so they are read)" \
 t0=$("$PY" -c 'import time;print(time.time())')
 crun "$L" --min 1 --json
 el=$("$PY" -c 'import sys,time;print("%.1f" % (time.time() - float(sys.argv[1])))' "$t0")
-chk "exit 0, under 5 s (took ${el}s)"            "$CODE $("$PY" -c 'import sys; print(float(sys.argv[1]) < 5)' "$el")" "0 True"
+chk "exit 0, under 5 s (took ${el}s)"            "$CODE $(speed_under "$el" 5 && echo True || echo False)" "0 True"
 hasnt "  the message canary never appears"       "$OUT" "MSGCANARY"
 hasnt "  the command canary never appears"       "$OUT" "CMDCANARY"
 printf '%s' "$OUT" >"$J"
@@ -635,7 +636,7 @@ chk "without --git, git is never run"            "$(wc -l <"$T/gitcalls" | tr -d
 t0=$("$PY" -c 'import time;print(time.time())')
 grun --root "$G" --projects-dir "$PD" --min 2 --git --json
 el=$("$PY" -c 'import sys,time;print("%.1f" % (time.time() - float(sys.argv[1])))' "$t0")
-chk "exit 0, under 5 s on 5 000 commits (took ${el}s)" "$CODE $("$PY" -c 'import sys; print(float(sys.argv[1]) < 5)' "$el")" "0 True"
+chk "exit 0, under 5 s on 5 000 commits (took ${el}s)" "$CODE $(speed_under "$el" 5 && echo True || echo False)" "0 True"
 chk "  nothing on stderr"                        "$ERR" ""
 has "  git ran"                                  "$(cat "$T/gitcalls")" "log"
 chk "  and only read-only subcommands"           "$(cat "$T/gitrefused")" ""

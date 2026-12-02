@@ -20,6 +20,7 @@
 #   bash selfcheck.test.sh [--accept]
 set -uo pipefail
 SD="$(cd "$(dirname "$0")" && pwd)"
+. "$SD/speed.sh"   # BENDIT_TEST_SPEED_FACTOR for the speed checks
 KIT="$(cd "$SD/.." && pwd)"
 # PY picks the interpreter under test. Left unset, the suite runs on python3,
 # then AGAIN on /usr/bin/python3 (3.9 on macOS) when it exists. The snapshot is
@@ -141,7 +142,7 @@ chk "every guard answered: exit 0" "$HOOK_RC" 0
 chk "  ...and SILENT on stdout (a check that talks every session gets ignored)" "$HOOK_OUT" ""
 chk "  ...and on stderr" "$HOOK_ERR" ""
 ms=$("$PY" -c "print(int(($t1 - $t0) * 1000))")
-chk "  ...in well under 2s (took ${ms}ms; it runs on every session start)" "$([ "$ms" -lt 2000 ] && echo fast || echo slow)" fast
+chk "  ...in well under 2s (took ${ms}ms; it runs on every session start)" "$(speed_under "$ms" 2000 && echo fast || echo slow)" fast
 capture "healthy kit" "$KIT"
 # Inside a real session CLAUDE_PROJECT_DIR names the USER's project. The ls-guard
 # probe must still read the bendit.json it wrote into its own probe dir, not that

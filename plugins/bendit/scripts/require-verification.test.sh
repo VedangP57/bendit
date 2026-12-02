@@ -3,6 +3,7 @@
 # one that never fires is theatre -- both directions are tested here.
 set -uo pipefail
 SD="$(cd "$(dirname "$0")" && pwd)"
+. "$SD/speed.sh"   # BENDIT_TEST_SPEED_FACTOR for the speed checks
 H="$SD/require-verification.py"
 T=$(mktemp -d); pass=0; fail=0
 
@@ -330,7 +331,7 @@ t1=$(python3 -c 'import time;print(time.time())')
 chk "all 200 shell-edited files are recorded, not the last 40" \
     "$(grep -c . "$D/pending-nosession" 2>/dev/null || echo 0)" "200"
 chk "and marking 200 files takes well under the 10s hook timeout (<2s)" \
-    "$(python3 -c "import sys;print('fast' if $t1-$t0 < 2 else 'slow: %.1fs' % ($t1-$t0))")" fast
+    "$(d=$(python3 -c "print('%.2f' % ($t1-$t0))"); speed_under "$d" 2 && echo fast || echo "slow: ${d}s")" fast
 rm -rf "$T/src/many"
 rm -rf "$D" "$W/.claude"
 
@@ -1110,7 +1111,7 @@ pt0=$(python3 -c 'import time;print(time.time())')
 cpre A6 t6
 pt1=$(python3 -c 'import time;print(time.time())')
 chk "and --pre is fast (<0.5s)" \
-    "$(python3 -c "print('fast' if $pt1-$pt0 < 0.5 else 'slow: %.2fs' % ($pt1-$pt0))")" fast
+    "$(d=$(python3 -c "print('%.2f' % ($pt1-$pt0))"); speed_under "$d" 0.5 && echo fast || echo "slow: ${d}s")" fast
 
 echo
 echo "  THE SHELL WITHOUT A DIFF -- git says what a Bash call wrote"
@@ -1347,15 +1348,15 @@ chk "17 CONTROL: the tree really holds 20,000 files" \
     "$(/usr/bin/find "$SG/r17/node_modules" -type f | wc -l | tr -d ' ')" 20000
 sgtimed sg17 "$SG/r17" u17 "ls"
 chk "17 read-only ls over 20k untracked files: --mark under 2 s (took ${SG_SECS}s)" \
-    "$(python3 -c "print('fast' if $SG_SECS < 2 else 'slow')")" fast
+    "$(speed_under "$SG_SECS" 2 && echo fast || echo slow)" fast
 chk "17 ...and marks nothing" "$(sgpending sg17 "$SG/r17")" none
 sgtimed sg17b "$SG/r17b" u17b "/usr/bin/find node_modules -type f -exec touch {} +"
 chk "17b touching all 20k untracked files: --mark under 2 s (took ${SG_SECS}s)" \
-    "$(python3 -c "print('fast' if $SG_SECS < 2 else 'slow')")" fast
+    "$(speed_under "$SG_SECS" 2 && echo fast || echo slow)" fast
 chk "17b ...and marks nothing (node_modules is never gated)" "$(sgpending sg17b "$SG/r17b")" none
 sgtimed sg17c "$SG/r17c" u17c "/usr/bin/find gen -type f -exec touch {} +"
 chk "17c touching 2,100 code files outside node_modules: --mark under 2 s (took ${SG_SECS}s)" \
-    "$(python3 -c "print('fast' if $SG_SECS < 2 else 'slow')")" fast
+    "$(speed_under "$SG_SECS" 2 && echo fast || echo slow)" fast
 chk "17c ...and the root is recorded as uncertain, not listed file by file" \
     "$(grep -c 'git could not list' "$SG/r17c/.claude/.bendit-state/pending-sg17c" 2>/dev/null || echo 0)" 1
 

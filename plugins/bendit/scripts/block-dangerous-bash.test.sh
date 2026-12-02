@@ -16,6 +16,7 @@ expect_init "$D/block-dangerous-bash.expected"
 
 # The case helpers are shared with block-dangerous-bash-lease.test.sh.
 . "$D/block-dangerous-bash.helpers.sh"
+. "$D/speed.sh"
 
 echo "MUST BLOCK (exit 2, reason on stderr)"
 run 2 "rm -rf /"                        'rm -rf /'
@@ -1037,7 +1038,7 @@ r = subprocess.run([sys.executable, sys.argv[1]], input=payload.encode(), captur
 print(f'{time.time() - t:.2f}' if r.returncode == 0 else f'99 (exit {r.returncode})')
 PY
 )
-if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1].split()[0]) < 2 else 1)' "$speed"; then
+if speed_under "$speed" 2; then   # 2 s times BENDIT_TEST_SPEED_FACTOR (speed.sh)
   printf '  ok    %-46s\n' "2000 lines inspected in under 2s"; pass=$((pass+1))
 else
   printf '  FAIL  %-46s took %ss\n' "2000 lines inspected in under 2s" "$speed"; fail=$((fail+1))
@@ -1290,7 +1291,7 @@ for nsp in 40000 70000; do
   python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "rm -rf ~/work$pad" \
     | python3 "$D/block-dangerous-bash.py" >/dev/null 2>"$r3e"; r3=$?
   took=$(python3 -c "import time; print(round(time.time() - $t0, 1))")
-  if [ "$r3" = 2 ] && python3 -c "import sys; sys.exit(0 if $took < 3 else 1)" && grep -q 'recursive delete' "$r3e"; then
+  if [ "$r3" = 2 ] && speed_under "$took" 3 && grep -q 'recursive delete' "$r3e"; then
     printf '  ok    %-46s\n' "R-3: rm -rf ~/work + $nsp spaces -> refused in ${took}s"; pass=$((pass+1))
   else printf '  FAIL  %-46s exit %s after %ss: %s\n' "R-3: rm -rf ~/work + $nsp spaces -> refused under 3 s" "$r3" "$took" "$(head -c 200 "$r3e")"; fail=$((fail+1)); fi
 done

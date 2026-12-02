@@ -13,6 +13,7 @@
 #   bash fire-log.test.sh
 set -uo pipefail
 SD="$(cd "$(dirname "$0")" && pwd)"
+. "$SD/speed.sh"   # BENDIT_TEST_SPEED_FACTOR for the speed checks
 pass=0; fail=0
 # The project comes from CLAUDE_PROJECT_DIR first; unset it so each case names
 # its project through the payload's cwd, as a hook run outside Claude would.
@@ -377,8 +378,8 @@ fire_log.redact("warm up")
 slow = []
 for c in cases:
     t = time.time(); fire_log.redact(rep(c)); d = time.time() - t
-    if d >= 1: slow.append("%r %.1fs" % (c, d))
-print(", ".join(slow))' 2>&1)
+    if d >= float(sys.argv[1]): slow.append("%r %.1fs" % (c, d))
+print(", ".join(slow))' "$(speed_limit 1)" 2>&1)
 }
 for py in python3 /usr/bin/python3; do
   command -v "$py" >/dev/null 2>&1 || continue
@@ -407,7 +408,7 @@ t0=$(python3 -c 'import time;print(time.time())')
 code="$(guard "$DB" "$(bash_payload "$HY" "$P")" "$T/hy")"
 el=$(python3 -c 'import sys,time;print("%.1f" % (time.time() - float(sys.argv[1])))' "$t0")
 chk "a refused 20 KB a-a-... command: exit 2 in under 3 s (took ${el}s)" \
-    "$code $(python3 -c 'import sys; print(float(sys.argv[1]) < 3)' "$el")" "2 True"
+    "$code $(speed_under "$el" 3 && echo True || echo False)" "2 True"
 case "$(cat "$T/hy.err")" in *"BLOCKED by bendit safety hook"*) ok "  with its message intact";; *) bad "  with its message intact" "$(head -c 200 "$T/hy.err")";; esac
 chk "  and it is logged (redaction finished inside the limit)" "$(lines "$LOG") $(field "$LOG" rule)" "1 force-push"
 

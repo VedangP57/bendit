@@ -28,6 +28,7 @@
 #   bash guard-startup.test.sh          (PY=/usr/bin/python3 to run under 3.9)
 set -uo pipefail
 SD="$(cd "$(dirname "$0")" && pwd)"
+. "$SD/speed.sh"   # BENDIT_TEST_SPEED_FACTOR for the speed checks
 KIT="$(cd "$SD/.." && pwd)"
 PY="${PY:-python3}"
 pass=0; fail=0
@@ -341,7 +342,7 @@ pad=$(printf '%*s' 70000 '')
 r3rec
 read -r rc secs <<<"$(timed "$bashcmd" "$T/r3.json")"
 chk "R-3 repro: rm -rf ~/work + 70,000 spaces through the real wrapper -> refused" "$rc" 2
-chk "  ...well inside the hook's 10 s" "$([ "$secs" -lt 8 ] && echo fast || echo "slow ${secs}s")" fast
+chk "  ...well inside the hook's 10 s" "$(speed_under "$secs" 8 && echo fast || echo "slow ${secs}s")" fast
 chk "  ...and the temp ~/work is still there (nothing ran it)" "$(cat "$H3/work/file" 2>/dev/null)" keep
 # A guard stuck inside one regex (the GIL held, so its own watchdog cannot fire).
 "$PY" - "$IR3/scripts/block-dangerous-bash.py" <<'PY'

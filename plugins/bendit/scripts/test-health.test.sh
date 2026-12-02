@@ -188,12 +188,34 @@ has "  run 1 is cut short, not counted" "$OUT" "cut short by the budget"
 has "  harness: not measured, because no run completed" "$OUT" "harness as a whole: not measured, because no run completed"
 has "  ...and why it stopped" "$OUT" "was cut short by the 1.5s budget"
 chk "  it returned within the budget plus slack" "$([ $((t1 - t0)) -le 6 ] && echo bounded || echo "took $((t1 - t0))s")" bounded
-run --root "$B" --budget 3600.5 --runs 1 --seed 1
-has "--budget over the cap is capped and said" "$OUT" "is above the cap, so 3600s was used"
+run --root "$B" --budget 600 --runs 1 --seed 1
+has "--budget over the cap (540, under the Bash tool's 600 s) is capped and said" "$OUT" "is above the cap, so 540s was used"
 BENDIT_HARNESS_TIMEOUT=1 run --root "$B" --runs 2 --seed 1
 has "the gate's per-run limit: each run timed out, counted" "$OUT" "run 2  seed 2  timed out after"
 has "  harness not measured: both timed out" "$OUT" "2 timed out after 1s"
 script "$B" 'sleep 3'
+
+echo; echo "KILLED, TEST-HEALTH TAKES THE HARNESS WITH IT"
+# The harness runs in a session of its own; a signal to test-health does not
+# reach it. Killed mid-run (Esc on the Bash call, Ctrl-C, a hangup), test-health
+# used to leave the suite running, orphaned.
+K="$(repo killme 'echo $$ > hpid; exec sleep 47')"; approve "$K"
+for sig in TERM INT HUP; do
+  rm -f "$K/hpid"
+  "$PY" "$S" --root "$K" --runs 1 --seed 1 >/dev/null 2>&1 &
+  th=$!
+  for _ in $(seq 1 100); do [ -s "$K/hpid" ] && break; sleep 0.1; done
+  hp="$(cat "$K/hpid" 2>/dev/null)"
+  kill -"$sig" "$th" 2>/dev/null; wait "$th" 2>/dev/null; code=$?
+  alive=none
+  for _ in $(seq 1 30); do
+    if [ -n "$hp" ] && kill -0 "$hp" 2>/dev/null; then alive=alive; sleep 0.1; else alive=none; break; fi
+  done
+  [ -n "$hp" ] || alive="no harness pid recorded"
+  chk "SIG$sig: the harness (sleep) does not survive test-health" "$alive" none
+  [ "$alive" = alive ] && kill -9 "$hp" 2>/dev/null
+  chk "  test-health exits 128+signal" "$code" "$((128 + $(kill -l "$sig")))"
+done
 
 echo; echo "THE HARNESS CHANGES DURING THE RUNS"
 C="$(repo changes 'sh ./h.sh')"; approve "$C"

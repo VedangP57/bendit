@@ -1324,8 +1324,11 @@ def harness_command(data: bytes) -> str:
                      if l.strip() and not l.lstrip().startswith('#')).strip()
 
 
-def _run_harness(cmd: str, root: Path, budget: float):
+def _run_harness(cmd: str, root: Path, budget: float, started=None):
     """(returncode or None on timeout, output). Kills the WHOLE process group.
+
+    `started`, when given, is called with the Popen as soon as it exists, so a
+    caller that can itself be killed (test-health.py) can kill the group too.
 
     `subprocess.run(shell=True, timeout=...)` kills only the shell. Anything
     the harness started keeps the output pipes open, and run() then waits on
@@ -1335,6 +1338,8 @@ def _run_harness(cmd: str, root: Path, budget: float):
     """
     p = subprocess.Popen(cmd, shell=True, cwd=str(root), stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    if started is not None:
+        started(p)
     try:
         out, _ = p.communicate(timeout=budget)
         return p.returncode, out or ''

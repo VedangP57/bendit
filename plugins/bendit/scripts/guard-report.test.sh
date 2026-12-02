@@ -187,6 +187,13 @@ printf "RULES = ['r']\nSTALE_WHEN = {'r': {'review_by': '2020-13-45', 'why': 'x'
 has "a review date that is not a date is malformed" "$(python3 "$FR" --root "$SP2" 2>&1)" "review_by is not a YYYY-MM-DD date"
 printf "RULES = ['r']\nSTALE_WHEN = {'r': {'quiet_days': True, 'why': 'x'}}\n" >"$FP/scripts/g2.py"
 has "quiet_days True is not a number of days" "$(python3 "$FR" --root "$SP2" 2>&1)" "quiet_days is not a whole number of days"
+printf "RULES = ['r']\nSTALE_WHEN = {'r': {'quiet_days': 'bad', 'why': 'x'}}\nSTALE_WHEN = {'r': {'review_by': '2020-01-01', 'why': 'the last one wins'}}\n" >"$FP/scripts/g2.py"
+has "two STALE_WHEN assignments: the last counts, as at run time" "$(python3 "$FR" --root "$SP2" 2>&1)" "STALE  g2/r: review date 2020-01-01 has passed -- the last one wins"
+FUT="$T/futureproj"; mkdir -p "$FUT/.claude/.bendit-state"; git -C "$FUT" init -q
+LOG="$FUT/.claude/.bendit-state/fires.jsonl"; fixture -3 g1 other
+python3 "$FR" --root "$FUT" >"$T/fut.out" 2>&1
+has "a log whose oldest line is in the future covers 0 days, never a negative count" "$(cat "$T/fut.out")" "g1/quiet (the log covers only 0 of 30 days)"
+LOG="$SP2/.claude/.bendit-state/fires.jsonl"
 printf "RULES = ['r']\nSTALE_WHEN = open('/etc/passwd').read()\n" >"$FP/scripts/g2.py"
 python3 "$FR" --root "$SP2" >"$T/code.out" 2>&1
 chk "STALE_WHEN that is code is never run: exit 0" "$?" 0

@@ -643,8 +643,11 @@ and stops if the file or its approval changed.
 
 The time is bounded. Each run gets the gate's per-run limit
 (`BENDIT_HARNESS_TIMEOUT`). All runs together get `--budget`: 540 s by
-default, at most 3600. A run the budget cuts short is reported as cut and is
-not counted.
+default, and never more, because the Bash tool stops a call at 600 s. A run
+the budget cuts short is reported as cut and is not counted. If test-health is
+itself killed (SIGTERM, SIGINT or SIGHUP, as when the call is stopped), it
+kills the running harness's whole process group first, so no suite is left
+running.
 
 Per-test results come from three sources, in this order:
 

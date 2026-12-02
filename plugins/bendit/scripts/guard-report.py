@@ -102,14 +102,16 @@ def rules_of(path: str):
 
 def literal_of(path: str, name: str):
     """The literal a guard assigns to `name` at module level, or None. Raises
-    ValueError when the assignment is there but is not a literal."""
+    ValueError when the assignment is there but is not a literal. With two
+    assignments the LAST counts, as it does when the guard runs."""
     with open(path, encoding='utf-8') as f:
         tree = ast.parse(f.read())
+    last = None
     for node in tree.body:
         if (isinstance(node, ast.Assign)
                 and any(getattr(t, 'id', None) == name for t in node.targets)):
-            return ast.literal_eval(node.value)
-    return None
+            last = node
+    return None if last is None else ast.literal_eval(last.value)
 
 
 STALE_KINDS = ('review_by', 'quiet_days')
@@ -167,7 +169,9 @@ def stale_inventory():
 def stale_report(entries, bad, last_any, oldest, now, have_log) -> list:
     """The STALE WHEN lines: a summary, each condition met, then the unknown."""
     met, unknown, not_met = [], [], 0
-    covers = int((now - oldest).total_seconds() // 86400) if oldest else None
+    # A line stamped in the future (a clock that was wrong) would give a
+    # negative span: no line in the log is older than today, so it covers 0 days.
+    covers = max(0, int((now - oldest).total_seconds() // 86400)) if oldest else None
     for guard, rule, kind, v, why in entries:
         g, r = safe(guard), safe(rule)
         if kind == 'review_by':

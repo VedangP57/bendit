@@ -22,7 +22,7 @@ write whatever it writes when the gate runs it.)
 HOW LONG. --runs defaults to 3 and is capped at MAX_RUNS. Each run gets the
 gate's own per-run limit (BENDIT_HARNESS_TIMEOUT, default 300 s), and every run
 together gets --budget (default 540 s, below the Bash tool's 600 s ceiling;
-capped at MAX_BUDGET). A run the budget cut short is reported as cut, and is
+capped there too: MAX_BUDGET). A run the budget cut short is reported as cut, and is
 not counted as a pass or a fail.
 
 SHUFFLED, WHERE THE HARNESS SUPPORTS IT. A harness is one shell command, so
@@ -67,6 +67,7 @@ import json
 import math
 import os
 import random
+import signal
 import re
 import statistics
 import sys
@@ -77,7 +78,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_RUNS = 3
 MAX_RUNS = 10
 DEFAULT_BUDGET = 540.0
-MAX_BUDGET = 3600.0
+MAX_BUDGET = 540.0       # the Bash tool stops a call at 600 s; nothing may outlive it
 DEFAULT_SLOW = 1.0
 SEED_ENV = 'BENDIT_SHUFFLE_SEED'
 SCAN = 1 << 20           # characters searched for the JSON line, from the end
@@ -217,7 +218,26 @@ def _fmt_s(x) -> str:
     return f'{x:.1f}s'
 
 
+# KILLED, IT TAKES THE HARNESS WITH IT. The harness runs in a session of its
+# own (so a timeout kills its whole group), which also means a signal to this
+# script never reaches it: killed by Esc on the Bash call, a Ctrl-C or a hangup,
+# test-health exited and left the suite running, orphaned. So on SIGTERM,
+# SIGINT and SIGHUP the running harness's group is killed first.
+_RUNNING: list = []
+
+
+def _on_signal(signum, _frame):
+    for p in list(_RUNNING):
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    os._exit(128 + signum)
+
+
 def main(argv) -> int:
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, _on_signal)
     ap = argparse.ArgumentParser(prog='test-health.py',
                                  description="Run the approved harness N times; report flaky, failing and slow tests.")
     ap.add_argument('--runs', type=int, default=DEFAULT_RUNS, help=f'runs (default {DEFAULT_RUNS}, at most {MAX_RUNS})')
@@ -302,10 +322,11 @@ def main(argv) -> int:
         os.environ[SEED_ENV] = str(seed)
         t0 = time.monotonic()
         try:
-            rc, out = rv._run_harness(cmd, root, limit)
+            rc, out = rv._run_harness(cmd, root, limit, started=_RUNNING.append)
         except OSError as e:
             stopped = f'the harness could not start ({e})'
             break
+        _RUNNING.clear()
         took = time.monotonic() - t0
         cut = rc is None and limit < per_run
         run = {'n': i + 1, 'seed': seed, 'exit': rc, 'seconds': round(took, 3),

@@ -110,7 +110,9 @@ own data.
   are shuffled only when the harness passes the `BENDIT_SHUFFLE_SEED` it is
   given to its runner, and the report says whether the harness's command names
   it. It writes nothing, and it is not a verification. Not measured: whether
-  it finds flakes people then fix.
+  it finds flakes people then fix. The budget can't be set above 540 s, so the
+  runs end before the Bash tool's 600 s limit. If test-health is killed, it
+  stops the harness it started.
 - **"Stale when" on guard rules, and decision records.** A guard may give a
   rule a condition for a fresh look (`STALE_WHEN`: a `review_by` date, or
   `quiet_days`: no refusal in N days of a log at least that old).
@@ -133,7 +135,9 @@ own data.
   nothing.
   - The steps are `.github/workflows/install-smoke.sh`.
     `install-smoke.test.sh` runs that same script offline, against a local
-    clone, with a stand-in `claude` that answers only `--version`.
+    clone, with a stand-in `claude` that answers only `--version`. It also
+    runs the script under a pseudo-terminal: run from a terminal, the
+    installer never asks its question there and never starts `claude`.
   - Homebrew and `claude plugin install` are not smoked. The tap is updated
     by hand after the release, and the plugin install does not install from
     a tag.

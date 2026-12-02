@@ -19,7 +19,9 @@
 #          tag.
 #
 # Every route gets a new, empty project folder and its own BENDIT_CACHE, so
-# nothing is reused, and stdin from /dev/null. With no terminal the installer
+# nothing is reused, stdin from /dev/null, and the installer's terminal set to
+# a path that does not exist (so a controlling terminal, when this runs from
+# one, is never used). With no terminal the installer
 # fetches bendit at the tag, prints the `claude --plugin-dir ...` command
 # instead of starting Claude, and exits 0. The checks:
 #   1. the installer exits 0 and printed "There is no terminal to open Claude on";
@@ -55,6 +57,13 @@ command -v python3 >/dev/null 2>&1 || fail "python3 is not on PATH"
 SMOKE_DIR="${SMOKE_DIR:-$(mktemp -d)}"
 PROJECT="$SMOKE_DIR/project"
 export BENDIT_CACHE="$SMOKE_DIR/cache"
+# NO TERMINAL, EVEN FROM ONE. `</dev/null` and `env -i` keep the controlling
+# terminal, and the installer opens ${BENDIT_TTY:-/dev/tty} to ask its
+# questions and then `exec claude ... /bendit:adopt`. Run from a person's
+# terminal, that asked the bendit-flow question and started their real claude.
+# A path that does not exist is the installer's own "no terminal".
+export BENDIT_TTY="$SMOKE_DIR/no-tty"
+[ ! -e "$BENDIT_TTY" ] || fail "$BENDIT_TTY exists; it must not"
 mkdir -p "$PROJECT" "$BENDIT_CACHE" || fail "cannot create $SMOKE_DIR"
 git -C "$PROJECT" init -q || fail "git init failed in $PROJECT"
 LOG="$SMOKE_DIR/install.log"

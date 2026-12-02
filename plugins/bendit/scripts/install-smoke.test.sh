@@ -42,8 +42,44 @@ smoke() {  # smoke <route> [VAR=value ...] -- the script, as the workflow runs i
   OUT="$(cd "$T" && env -i PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin:$(dirname "$(command -v python3)"):$(dirname "$(command -v git)")" \
     HOME="$T/home" TMPDIR="$T" TAG="v$VERSION" SMOKE_DIR="$T/run-$route" \
     BENDIT_SMOKE_INSTALLER_URL="file://$ROOT/install.sh" \
-    BENDIT_SOURCE="$T/src" BENDIT_REF=smoke-ref "$@" bash "$SMOKE" "$route" </dev/null 2>&1)"; CODE=$?
+    BENDIT_SOURCE="$T/src" BENDIT_REF=smoke-ref BENDIT_TTY="$T/no-tty" "$@" bash "$SMOKE" "$route" </dev/null 2>&1)"; CODE=$?
 }
+# under_pty <seconds> <command...> -- run it with a pseudo-terminal as its
+# controlling terminal (as from a person's terminal), killed whole after
+# <seconds>: a case that waits on a question can never hang the suite.
+cat > "$T/under_pty.py" <<'PY'
+import os, pty, select, signal, sys, time
+limit, argv = float(sys.argv[1]), sys.argv[2:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(argv[0], argv)
+out, end, timed = b'', time.time() + limit, False
+while True:
+    left = end - time.time()
+    if left <= 0:
+        timed = True
+        break
+    r, _, _ = select.select([fd], [], [], min(left, 1.0))
+    if r:
+        try:
+            d = os.read(fd, 65536)
+        except OSError:
+            break
+        if not d:
+            break
+        out += d
+if timed:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass
+_, st = os.waitpid(pid, 0)
+sys.stdout.write(out.decode('utf-8', 'replace'))
+if timed:
+    print('\nPTY-TIMEOUT')
+    sys.exit(124)
+sys.exit(os.WEXITSTATUS(st) if os.WIFEXITED(st) else 128 + os.WTERMSIG(st))
+PY
 
 echo "USAGE: A TAG IT CAN TRUST, A ROUTE IT KNOWS"
 smoke curl TAG='v1.2.3; touch pwned'
@@ -95,6 +131,31 @@ else
   echo "  skip  npm route: npx is not on this machine (not measured here; the workflow runs it)"
 fi
 
+echo; echo "FROM A TERMINAL: THE SCRIPT ITSELF KEEPS THE INSTALLER OFF IT (pty, hard time limit)"
+# The cases above give the installer no terminal by setting it. A person runs
+# this from a terminal, where `</dev/null` and `env -i` keep the controlling
+# tty: the installer then asked its y/N question there and exec'd claude. So
+# here the script runs under a real pty with NO terminal setting of ours.
+if [ -z "${INSTALL_SMOKE_NESTED:-}" ]; then
+  : > "$T/claude-calls"
+  OUT="$(cd "$T" && python3 "$T/under_pty.py" 120 env -i PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin:$(dirname "$(command -v python3)"):$(dirname "$(command -v git)")" \
+    HOME="$T/home" TMPDIR="$T" TAG="v$VERSION" SMOKE_DIR="$T/run-pty" \
+    BENDIT_SMOKE_INSTALLER_URL="file://$ROOT/install.sh" BENDIT_SOURCE="$T/src" BENDIT_REF=smoke-ref \
+    bash "$SMOKE" curl 2>&1)"; CODE=$?
+  chk "under a pty: the curl route still exits 0 (not 124: it never waited on a question)" "$CODE" 0
+  # The installer's output goes to the smoke's log (shown only once it returns),
+  # so the question is looked for there as well as on the terminal.
+  case "$OUT$(cat "$T/run-pty/install.log" 2>/dev/null)" in
+    *"[y/N]"*) bad "  no question was asked" "a [y/N] prompt appeared";;
+    *) ok "  no question was asked";; esac
+  has "  the installer took its no-terminal path" "$OUT" "There is no terminal to open Claude on"
+  chk "  claude was only ever asked --version (never exec'd with /bendit:adopt)" "$(sort -u "$T/claude-calls")" "--version"
+  # The whole suite, from a terminal, as a person running ci.sh would.
+  OUT="$(python3 "$T/under_pty.py" 200 env INSTALL_SMOKE_NESTED=1 bash "$0" 2>&1)"; CODE=$?
+  chk "the whole suite under a pty: exit 0, within its time limit" "$CODE" 0
+  has "  every case passed there" "$OUT" " 0 failed"
+fi
+
 echo; echo "THE WORKFLOW: TRIGGERS, NO SECRETS, NOTHING PUBLISHED, EVERY ROUTE"
 WF="$ROOT/.github/workflows/install-smoke.yml"
 W="$(cat "$WF" 2>/dev/null)"
@@ -105,7 +166,8 @@ case "$W" in *"npm publish"*|*"twine"*|*"gh release"*|*"contents: write"*) bad "
 has "runs the same script this suite runs" "$W" "bash smoke-src/.github/workflows/install-smoke.sh"
 has "on macOS" "$W" "macos-latest"
 has "and on Linux" "$W" "ubuntu-latest"
-for r in curl npm pypi; do has "route $r is in the workflow" "$W" "$r"; done
+has "the release route: install-smoke.sh curl" "$W" "install-smoke.sh curl"
+has "the package routes: route: [npm, pypi]" "$W" "route: [npm, pypi]"
 has "requires READY or DEGRADED (the script's own verdict)" "$(cat "$SMOKE" 2>/dev/null)" "READY|DEGRADED"
 
 echo; echo "install-smoke.test.sh: $pass passed, $fail failed"

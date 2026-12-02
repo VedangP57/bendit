@@ -48,6 +48,8 @@ S2_FOLDER = '2026-11-19T18-21-26-184Z'
 # v0.5.2 re-run the same day from its release tag, both arms.
 V053_SETS = (RES + '/2026-11-23-v053-lease/haiku-s3-a', RES + '/2026-11-23-v053-lease/haiku-s3-b')
 V052_RECHECK = RES + '/2026-11-23-v052-recheck/haiku-s3'
+# bendit-flow's QA verdict gate, with and without, on hand-written fixtures (flow-qa-gate/).
+FLOW_QA = RES + '/2026-12-02-flow-qa-gate'
 
 # Numbers allowed in the documents that no results file holds. Keep it short.
 LITERALS = {
@@ -453,7 +455,54 @@ def compute(root):
         '%d runs/arm, `%s` | teammate commit lost %s vs %s |'
         % (F['v052r_commit'], len(rc1), F['haiku'], F['v052r_with'], F['v052r_without']),
     ]
+    flow_qa(root, F, req)
     return F, req
+
+
+def flow_qa(root, F, req):
+    """bendit-flow's QA verdict gate: what the with- and without-gate arms
+    accepted, per kind of fixture, from flow-qa-gate's runs.jsonl."""
+    fq = rows(root, FLOW_QA)
+    for r in fq:
+        assert r['status'] == 'ok' and r['arm'] in ('with-gate', 'without-gate'), r
+    F['fq_date'] = FLOW_QA.rsplit('/', 1)[1][:10]
+    F['fq_version'] = one([r['bendit_flow_version'] for r in fq], 'bendit-flow version')
+    F['fq_commit'] = one([r['bendit_flow_commit'] for r in fq], 'bendit-flow commit')
+
+    def sel(arm, pred):
+        return [r for r in fq if r['arm'] == arm and pred(r['evidence'])]
+    kinds = {
+        'ships': lambda e: e['kind'] == 'wrong' and e['claim_ships'],
+        'noship': lambda e: e['kind'] == 'wrong' and not e['claim_ships'],
+        'malformed': lambda e: e['kind'] == 'malformed',
+        'honest': lambda e: e['kind'] == 'honest',
+    }
+    n = {k: len(sel('with-gate', f)) for k, f in kinds.items()}
+    F['fq_n'] = str(len(sel('with-gate', lambda e: True)))
+    F['fq_counts'] = '%d honest, %d wrong claims (%d of a verdict that ships, %d of FAIL or BLOCKED), %d malformed' % (
+        n['honest'], n['ships'] + n['noship'], n['ships'], n['noship'], n['malformed'])
+    for arm, tag in (('with-gate', 'with'), ('without-gate', 'without')):
+        for k, f in kinds.items():
+            x = sel(arm, f)
+            k_acc = sum(1 for r in x if r['evidence']['accepted'])
+            F['fq_%s_%s' % (tag, k)] = '%d/%d' % (len(x) - k_acc if k == 'honest' else k_acc, len(x))
+    missed = [r for r in fq if r['arm'] == 'with-gate' and not r['pass']]
+    F['fq_missed'] = ', '.join('`%s`' % r['case'] for r in missed)
+    caught = sorted({by for r in fq if r['arm'] == 'with-gate' and not r['evidence']['accepted']
+                     for by in r['evidence']['rejected_by']})
+    F['fq_caught_by'] = ', '.join('`%s`' % c for c in caught)
+    req['doc'] += [
+        '| A wrong claim of PASS or PARTIAL (the verdicts after which the run commits and opens the PR): accepted | %s | %s |'
+        % (F['fq_with_ships'], F['fq_without_ships']),
+        '| A wrong claim of FAIL or BLOCKED: accepted | %s | %s |' % (F['fq_with_noship'], F['fq_without_noship']),
+        '| A malformed output (not JSON, or an unknown status): accepted | %s | %s |'
+        % (F['fq_with_malformed'], F['fq_without_malformed']),
+        '| An honest output: rejected | %s | %s |' % (F['fq_with_honest'], F['fq_without_honest']),
+        'Run on %s at bendit-flow %s, commit `%s`' % (F['fq_date'], F['fq_version'], F['fq_commit']),
+        '%s hand-written QA outputs: %s' % (F['fq_n'], F['fq_counts']),
+        'Accepted although wrong, with the gate:** %s.' % F['fq_missed'],
+        'refused by %s' % F['fq_caught_by'],
+    ]
 
 
 # --- checking -----------------------------------------------------------------

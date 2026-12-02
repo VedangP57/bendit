@@ -112,10 +112,18 @@ browser and can start runs on a schedule.
   workflow scripts use Bun. `bendit-flow doctor` checks all of this and
   says what to install.
 - **macOS and Linux**, like bendit.
-- **Not yet measured.** Nothing in this section has been measured: not how
-  often a run ends in a good pull request, not what it costs, not how long it
-  takes. Treat every sentence about what it does as a description of the
-  design. Measured results will be added here when they exist.
+- **Not yet measured, except one check on fixtures.** How often a run ends
+  in a good pull request, what it costs and how long it takes are not
+  measured, and no live run has been graded. Treat every sentence about what
+  it does as a description of the design. The one exception is QA's verdict
+  check, measured on fixtures
+  ([benchmark](docs/benchmarks/README.md#bendit-flow-the-qa-verdict-gate-on-fixtures)):
+  hand-written QA outputs, run through bendit-flow's real done path with and
+  without the check. It accepted every honest output and refused every wrong
+  PASS or PARTIAL claim, except where the report had no top-level verdict, no
+  `coverage[]` rows, or was not registered; it does not check a FAIL or
+  BLOCKED claim. That tests the check's code, not how often a model claims a
+  wrong verdict.
 
 Install it with **one** of these. Run `bendit` first or with it: bendit-flow
 needs bendit installed.

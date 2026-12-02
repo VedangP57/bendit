@@ -284,3 +284,51 @@ traces in the real stream-json shape. `twins/fake_claude.py` stands in for
 `claude plugin eval` (sandbox layout, sealing, aggregate JSON with a judge
 cost) and runs bendit's real Stop gate, so the runner is tested end to end.
 `scripts/bench.test.sh` runs all of it with no model.
+
+## bendit-flow
+
+Two pieces, neither run through `run.sh` or `claude plugin eval`.
+
+**The QA verdict gate, with and without** (`flow-qa-gate/`). No model, no
+network. `measure.ts` hands each fixture QA output in `cases.json` to
+bendit-flow's real done path (core's `finishStep`, for a run of the shipped
+`qa` stage alone, in its in-memory storage) and, for the without arm, trusts
+the claimed verdict. It refuses to run outside bendit-flow's
+`scripts/test-env.sh` and gives bendit-flow a temp home. `grade.py` computes
+each case's truth from its report's per-check results, refuses a hand label
+that disagrees, and writes `runs.jsonl` and `summary.txt`. It measures the
+gate's code on chosen fixtures, not a model.
+
+```bash
+bash plugins/bendit/evals/bench/flow-qa-gate/run.sh    # writes results/2026-12-02-flow-qa-gate/
+```
+
+**The smoke** (`flow-smoke/`), an OWNER step: it runs the real Claude Code
+through bendit-flow and tmux, so it costs usage.
+
+```bash
+bash plugins/bendit/evals/bench/flow-smoke/run.sh
+```
+
+It copies `fixtures/repo` (a small Python module and its
+`orchestrate.config.yaml`) into a temp folder as a git repo with a local bare
+origin, writes the shipped quick workflow with its PR node cut off
+(`grade_smoke.py cut-workflow`, which refuses a quick.yaml of another shape),
+runs `bendit-flow run` on `fixtures/prompt.txt`, waits for the run to end
+(`FLOW_SMOKE_TIMEOUT`, default 3600 s), saves `bendit-flow orchestrate get` and
+`... events`, and grades them with `grade_smoke.py`: every stage completed,
+every verifier on an accepted done passed (and at least one ran), the last
+review approved, the branch is clean conventional commits ahead of main, and
+its own tests and the hidden tests in `fixtures/hidden` (never in the repo)
+pass on a copy of the branch. Then it removes the run, and stops the server
+if it started it. Exit 0 PASSED, 1 FAILED, 2 could not run or grade.
+
+Offline checks, no model: `scripts/flow-bench.test.sh` (both graders, against
+recorded-shape run outputs and real scratch repos, pass and fail cases), and,
+under bendit-flow's test env, `flow-smoke/check-testdata.ts` (the recorded
+shapes against bendit-flow's own state and event schemas, and the cut
+workflow through its own compiler):
+
+```bash
+cd plugins/bendit-flow && scripts/test-env.sh bun ../bendit/evals/bench/flow-smoke/check-testdata.ts
+```

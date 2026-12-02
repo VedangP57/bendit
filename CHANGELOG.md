@@ -197,6 +197,21 @@ In plain words, what a review of bendit-flow found and this release closes:
 - **The installer no longer uses `gh` or a GitHub login.** It downloads the
   public release with `curl`, checks it, then swaps it in with one rename.
 
+### Evidence
+- **One bendit-flow gate is measured, on hand-written fixtures only: QA's
+  verdict check**, with and without the gate, through bendit-flow's real done
+  path ([docs/benchmarks](docs/benchmarks/README.md#bendit-flow-the-qa-verdict-gate-on-fixtures)).
+  It accepted every honest QA output and refused every wrong PASS or PARTIAL
+  claim except three kinds: a report with no top-level verdict, a report with
+  no `coverage[]` rows, and no registered report. By design it does not check
+  a FAIL or BLOCKED claim. This tests the gate's code, not how often a model
+  claims a wrong verdict.
+- **A bendit-flow smoke is built, not yet run.**
+  `plugins/bendit/evals/bench/flow-smoke/run.sh` runs the quick workflow, cut
+  before its PR node, on a scratch repo and grades the run with a script; it
+  needs the real Claude Code, so it is an owner step. No live bendit-flow run
+  has been graded.
+
 ### Known limits
 - **The shell guard is best effort against an agent that is trying to dodge
   it.** Known: a short wildcard path after a part only the command's own

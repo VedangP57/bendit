@@ -2407,6 +2407,18 @@ r1call r1c u-r1d "sed -i.bak 's/return 1/return 1 /' app.py && rm -f app.py.bak"
 r1stop r1c "R-1 CONTROL: a working change and an approved harness -> verified" 0
 git -C "$R1" checkout -q -- app.py 2>/dev/null
 
+echo
+echo "  R-6 -- BENDIT_HARNESS_TIMEOUT IS CAPPED AT 300 (final re-review)"
+# Above the Stop hook's 360 s Claude Code would kill the gate mid-harness.
+budget() { BENDIT_HARNESS_TIMEOUT="$1" python3 -c '
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("rv", sys.argv[1]); m = importlib.util.module_from_spec(s)
+s.loader.exec_module(m); print(m.harness_budget())' "$H"; }
+chk "R-6: BENDIT_HARNESS_TIMEOUT=999 -> 300" "$(budget 999)" 300.0
+chk "R-6: BENDIT_HARNESS_TIMEOUT=1e9 -> 300" "$(budget 1e9)" 300.0
+chk "R-6 CONTROL: BENDIT_HARNESS_TIMEOUT=2 -> 2" "$(budget 2)" 2.0
+chk "R-6 CONTROL: unset -> 300" "$(budget '')" 300.0
+
 expect_verify || fail=$((fail+1))
 
 rm -rf "$T" "$X"

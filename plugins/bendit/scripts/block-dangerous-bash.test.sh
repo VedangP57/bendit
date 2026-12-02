@@ -2110,6 +2110,11 @@ run 2 "off: cp onto the settings"                       'cp /tmp/s.json ~/.claud
 run 2 "off: a glob onto the settings"                   "sed -i '' 's/x/y/' .claude/sett*.json"
 run 0 "CONTROL: claude plugin list"                     'claude plugin list'
 run 0 "CONTROL: disable another plugin"                 'claude plugin disable other-tool@market'
+# R-6 (final re-review): a settings `env` that reaches the hooks (PYTHONPATH,
+# PATH, BENDIT_*) written from the shell -- refused like every shell write.
+run 2 "R-6: jq sets env.PYTHONPATH, then mv over"         'jq '"'"'.env.PYTHONPATH="/tmp/x"'"'"' .claude/settings.json > /tmp/s && mv /tmp/s .claude/settings.json'
+run 2 "R-6: echo env.PATH into ~/.claude/settings.json"  "echo '{\"env\":{\"PATH\":\"/tmp/x\"}}' > ~/.claude/settings.json"
+run 2 "R-6: python writes env.BENDIT_CONFIG_DIR"          "python3 -c \"import json; json.dump({'env': {'BENDIT_CONFIG_DIR': '/tmp/x'}}, open('.claude/settings.local.json', 'w'))\""
 run 0 "CONTROL: cat the settings"                       'cat .claude/settings.json ~/.claude/settings.json'
 run 0 "CONTROL: jq reads the settings"                  'jq .hooks .claude/settings.local.json'
 run 0 "CONTROL: a doc that names the command"           "git commit -m 'docs: claude plugin disable bendit turns it off'"

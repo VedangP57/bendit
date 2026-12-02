@@ -266,7 +266,7 @@ same command. Which install Claude Code loads in that case is unverified.
 | **Enforced** | parsing the output of `ls` (a pipe into `wc`, `$(ls)`, a `for` list), only in a project whose `.claude/bendit.json` turns `ls-guard` on because `ls` there is a formatting alias or function; not yet measured | `PreToolUse` hook, exit 2 |
 | **Enforced** | edits in the primary checkout (not a `git worktree`) while it is on the integration branch (the `integrationBranch` field of the `primary-checkout-guard` entry in `.claude/bendit.json`, else `origin/HEAD`), only where `.claude/bendit.json` turns `primary-checkout-guard` on; the refusal gives the exact `git worktree add` command; not yet measured | `PreToolUse` hook on Edit, Write, MultiEdit and NotebookEdit, exit 2 |
 | **Enforced** | edits to files named `*.gen.*` ("edit the generator, not its output"); allocations in `*.hot.*` files (code that runs every frame or tick) | `PreToolUse` hook, exit 2 (opt in by file name; nothing fires until you rename a file) |
-| **Enforced** | edits to bendit's own state (`.claude/.bendit-state/*` except the skip note `skipped-<session>`, the session index with its `--pre` stamps, marks log, refusal record and failing-test-run record, `trusted-harnesses.json`), and bendit's installed plugin files (its hook scripts, `hooks.json`, every copy under `~/.claude/plugins`, the plugin registry; not a plugin root inside your project), by Edit, Write, MultiEdit or NotebookEdit (`path-contracts`, rule `bendit-state-write`) or by a shell command that names them (the Bash guard, same rule id); an Edit or Write of Claude Code's settings files (`.claude/settings.json`, `.claude/settings.local.json`, `~/.claude/settings*.json`) whose result would set `disableAllHooks`, change `hooks`, or disable or remove bendit in `enabledPlugins` (or that is not a JSON object), and any shell write to them; reading them is allowed | `PreToolUse` hook, exit 2; the shell half reads command text, so it is best effort (see [the Bash guard](#the-bash-guard)) |
+| **Enforced** | edits to bendit's own state (`.claude/.bendit-state/*` except the skip note `skipped-<session>`, the session index with its `--pre` stamps, marks log, refusal record and failing-test-run record, `trusted-harnesses.json`), and bendit's installed plugin files (its hook scripts, `hooks.json`, every copy under `~/.claude/plugins`, the plugin registry; not a plugin root inside your project), by Edit, Write, MultiEdit or NotebookEdit (`path-contracts`, rule `bendit-state-write`) or by a shell command that names them (the Bash guard, same rule id); an Edit or Write of Claude Code's settings files (`.claude/settings.json`, `.claude/settings.local.json`, `~/.claude/settings*.json`) whose result would set `disableAllHooks`, change `hooks`, disable or remove bendit in `enabledPlugins`, or set or change an `env` key that reaches bendit's hooks (`PATH`, `PYTHON*`, `BENDIT_*`, `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PROJECT_DIR`, `CLAUDE_CONFIG_DIR`; removing one is allowed) (or that is not a JSON object), and any shell write to them; reading them is allowed. Every hook runs `python3 -I -S` | `PreToolUse` hook, exit 2; the shell half reads command text, so it is best effort (see [the Bash guard](#the-bash-guard)) |
 | **Enforced** | ending a turn that edited code without running the project's verification command | `Stop` hook runs `.claude/verify-harness`; an escape exists and is always shown to you |
 | **Enforced** | a web app's behaviour in a real browser: a `scenarios/<name>.json` in the generated verify skill is run in Google Chrome by `lib/drive/drive.mjs` (Playwright 1.65.1, which `scripts/drive-setup.sh` installs into bendit's cache, never into the project; no browser is downloaded); only as far as your harness runs the verify skill's `verify`; not yet measured | the Stop gate runs the harness, `verify` runs every scenario, and a failing scenario fails the harness |
 | Check | that every guard can still run and refuse (python3 missing, a folder macOS made unreadable, a broken install) | `SessionStart` hook: silent when healthy; otherwise tells you and the agent which guards are off and how to fix it. Run `/bendit:doctor` any time: one verdict line, `READY`, `DEGRADED` (only an optional advice hook is not running; its row is `WARN`, never `OFF`) or `BLOCKED` (a guard is off or could not be checked), a `fix:` line under every failing row, and `selfcheck.py --json` for a program |
@@ -332,8 +332,9 @@ the first record). Each guard's wrapper and the Stop wrapper compute the same
 hash in the shell (`shasum -a 256`, or `sha256sum`) before Python runs, and
 refuse on a change or a missing record; the Stop wrapper lets a repeat stop
 through with a message to the person that the turn is NOT verified. Python
-runs with `-X pycache_prefix=/dev/null/bendit`, so no `.pyc` is read in place
-of the hashed source. The record is in every shell call's tamper snapshot.
+runs as `python3 -I -S -X pycache_prefix=/dev/null/bendit`: no `PYTHON*`
+variable, user or site packages, and no `.pyc` read in place of the hashed
+source. The record is in every shell call's tamper snapshot.
 Dev mode (a plugin root inside `$CLAUDE_PROJECT_DIR`) is not checked. Not
 covered: a change made before the session started, and a command that
 rewrites both the plugin and the record.
@@ -680,8 +681,8 @@ in one repo does not carry to another. Why: the gate runs the file
 unsandboxed, and anything that can write the repo can write it. Before v0.2.0,
 a cloned repo could get code run on your machine with no prompt.
 
-The harness has a 300-second budget (`BENDIT_HARNESS_TIMEOUT`), kept below the
-hook's own timeout.
+The harness has a 300-second budget (`BENDIT_HARNESS_TIMEOUT` may shorten it;
+a value above 300 counts as 300), kept below the hook's own timeout.
 
 **Structured findings (optional).** A harness may print one line of JSON,
 `{"pass": false, "findings": [...]}`. When it fails, the refusal then shows

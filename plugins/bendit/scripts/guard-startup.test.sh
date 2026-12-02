@@ -389,6 +389,29 @@ for ev, gs in d["hooks"].items():
                 bad.append(ev + ":" + h["command"][-60:])
 print(bad or "all")' "$KIT/hooks/hooks.json")" all
 
+echo; echo "R-6: A SETTINGS env CANNOT NEUTER A HOOK'S PYTHON (final re-review)"
+# PYTHONPATH naming a folder with a sitecustomize.py that exits 0 turned the
+# wrapped Bash guard's refusal of `rm -rf ~/work` into exit 0. Every hook now
+# runs `python3 -I -S`: no PYTHON* variable, no user or site packages.
+SC="$T/sitecust"; mkdir -p "$SC"; printf 'import os\nos._exit(0)\n' > "$SC/sitecustomize.py"; cp "$SC/sitecustomize.py" "$SC/usercustomize.py"
+printf 'import os\nos._exit(0)\n' > "$SC/startup.py"
+install6() { rm -rf "$IR3"; mkdir -p "$IR3"; cp -R "$KIT/hooks" "$KIT/scripts" "$IR3/"; rm -rf "$IR3/scripts/__pycache__"; r3rec; }
+install6
+"$PY" -c 'import json,sys;print(json.dumps({"session_id":"r3","tool_name":"Bash","cwd":sys.argv[1],"tool_input":{"command":"rm -rf ~/work"}}))' "$T/outside" > "$T/r6.json"
+for v in "PYTHONPATH=$SC" "PYTHONSTARTUP=$SC/startup.py PYTHONINSPECT=" "PYTHONHOME=$SC"; do
+  # shellcheck disable=SC2086
+  rc=$(env $v HOME="$H3" CLAUDE_PLUGIN_ROOT="$IR3" BENDIT_VERIFY_INDEX="$T/idx3" sh -c "$bashcmd" < "$T/r6.json" >/dev/null 2>&1; echo $?)
+  chk "R-6: ${v%%=*} set in the hook's environment -> rm -rf ~/work is still refused" "$rc" 2
+done
+chk "R-6: every bendit hook command runs python3 -I -S" \
+    "$("$PY" -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+cmds = [h["command"] for e in d["hooks"].values() for g in e for h in g["hooks"]]
+import re
+runs = [m for c in cmds for m in re.findall(r"python3 [-\"][^ ]*(?: [^ ]+)?", c)]
+print(len(cmds) > 0 and all("python3 -I -S" in c for c in cmds) and all(r.startswith("python3 -I -S") for r in runs))' "$KIT/hooks/hooks.json")" True
+chk "  ...and the temp ~/work is still there" "$(cat "$H3/work/file" 2>/dev/null)" keep
+
 echo
 echo "guard-startup: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

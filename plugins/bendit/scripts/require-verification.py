@@ -208,11 +208,14 @@ RECENT_COMMIT_WINDOW = 600
 
 
 def harness_budget() -> float:
+    """BENDIT_HARNESS_TIMEOUT, never above HARNESS_TIMEOUT: past the Stop
+    hook's 360 s Claude Code kills the gate mid-harness (final re-review,
+    R-6). Shorter is allowed (tests use it)."""
     raw = os.environ.get('BENDIT_HARNESS_TIMEOUT', '')
     try:
         v = float(raw)
         if v > 0:
-            return v
+            return min(v, float(HARNESS_TIMEOUT))
     except ValueError:
         pass
     return float(HARNESS_TIMEOUT)

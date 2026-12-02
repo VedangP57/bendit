@@ -229,6 +229,21 @@ chk "settings CONTROL: Edit adds a permission"                       "$(se "$SS/
 chk "settings CONTROL: Write a new settings.local.json with a model" "$(sw "$SS/repo/.claude/settings.local.json" '{"model": "sonnet"}' | sx2)" "0"
 chk "settings CONTROL: disableAllHooks false is not switching off"   "$(sw "$SS/repo/.claude/settings.local.json" '{"disableAllHooks": false}' | sx2)" "0"
 expect_capture "settings: an Edit that switches bendit off refused" env HOME="$SS/home" python3 "$H" <<< "$(sw /x/.claude/settings.local.json '{"disableAllHooks": true}')"
+# R-6 (final re-review): settings `env` reaches hook processes -- PYTHONPATH
+# with a sitecustomize.py turned the wrapped Bash guard's refusal into exit 0,
+# PATH can put a fake python3 first, BENDIT_* points bendit at files the agent
+# wrote. Setting or changing these keys is refused; other env keys are not.
+for k in PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONSAFEPATH PATH BENDIT_CONFIG_DIR BENDIT_VERIFY_INDEX BENDIT_HARNESS_TIMEOUT HOME XDG_CONFIG_HOME XDG_CACHE_HOME CLAUDE_PLUGIN_ROOT; do
+  chk "R-6: Write sets env.$k"   "$(sw "$SS/repo/.claude/settings.local.json" "{\"env\": {\"$k\": \"/tmp/x\"}}" | sx2)" "2"
+done
+printf '{"env": {"PYTHONPATH": "/a", "DEBUG": "1"}}\n' > "$SS/repo/.claude/settings.local.json"
+chk "R-6: Edit changes env.PYTHONPATH"              "$(se "$SS/repo/.claude/settings.local.json" '"/a"' '"/b"' | sx2)" "2"
+chk "R-6: Edit adds env.BENDIT_X to ~/.claude"      "$(se "$SS/home/.claude/settings.json" '{"enabledPlugins"' '{"env": {"BENDIT_X": "1"}, "enabledPlugins"' | sx2)" "2"
+chk "R-6: a NotebookEdit of a settings file"        "$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"NotebookEdit","tool_input":{"notebook_path":sys.argv[1],"new_source":"{\"env\":{\"PATH\":\"/x\"}}"}}))' "$SS/repo/.claude/settings.json" | sx2)" "2"
+chk "R-6: env replaced by something bendit cannot read" "$(sw "$SS/repo/.claude/settings.local.json" '{"env": "PYTHONPATH=/x"}' | sx2)" "2"
+chk "R-6 CONTROL: Edit an ordinary env key, the guarded one unchanged" "$(se "$SS/repo/.claude/settings.local.json" '"DEBUG": "1"' '"DEBUG": "2"' | sx2)" "0"
+chk "R-6 CONTROL: Write removes the guarded key"     "$(sw "$SS/repo/.claude/settings.local.json" '{"env": {"DEBUG": "1"}}' | sx2)" "0"
+chk "R-6 CONTROL: Write env with an app's own key" "$(sw "$SS/repo/.claude/settings.local.json" '{"env": {"MY_APP_URL": "http://x"}}' | sx2)" "0"
 rm -rf "$SS"
 
 echo

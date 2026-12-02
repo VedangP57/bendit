@@ -281,6 +281,25 @@ def _settings_after(path: str, ti: dict, cwd):
     return (before if isinstance(before, dict) else {}), after
 
 
+# SETTINGS `env` REACHES THE HOOKS (final re-review, R-6). Claude Code passes
+# a settings file's `env` to the processes it starts: PYTHONPATH with a
+# sitecustomize.py turned the wrapped Bash guard's refusal into exit 0, PATH
+# can put another python3 or git first, BENDIT_* points bendit at files the
+# agent wrote (approvals, the session index, a harness budget past the Stop
+# hook's timeout), HOME/XDG_* move bendit's folders, CLAUDE_PLUGIN_ROOT/
+# CLAUDE_PROJECT_DIR/CLAUDE_CONFIG_DIR move what the wrappers check. Hooks run
+# `python3 -I -S` too, but setting or changing one of these keys is refused;
+# removing one (back to the default) is not.
+_ENV_EXACT = frozenset({'PATH', 'HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
+                        'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_CONFIG_DIR'})
+_ENV_PREFIX = ('PYTHON', 'BENDIT_')
+
+
+def _guarded_env(key) -> bool:
+    k = str(key).strip().upper()
+    return k in _ENV_EXACT or k.startswith(_ENV_PREFIX)
+
+
 def settings_problem(path: str, ti: dict, cwd):
     """What a settings edit would do to bendit, or None."""
     got = _settings_after(path, ti, cwd)
@@ -295,6 +314,14 @@ def settings_problem(path: str, ti: dict, cwd):
     now = after.get('enabledPlugins') if isinstance(after.get('enabledPlugins'), dict) else {}
     if not isinstance(after.get('enabledPlugins', {}), dict):
         return 'replace enabledPlugins with something bendit cannot read'
+    env_was = before.get('env') if isinstance(before.get('env'), dict) else {}
+    env_now = after.get('env', {})
+    if not isinstance(env_now, dict):
+        return 'replace `env` with something bendit cannot read'
+    for k, v in env_now.items():
+        if _guarded_env(k) and (k not in env_was or env_was[k] != v):
+            return (f'set `env.{k}`, which changes which python3 or files bendit\'s hooks use '
+                    f'(PATH, PYTHON*, BENDIT_*, HOME, XDG_*, CLAUDE_* folders)')
     for name in set(was) | set(now):
         if str(name).casefold().startswith('bendit'):
             if was.get(name) is not False and now.get(name, None) in (False, None) and name in was:
@@ -543,6 +570,9 @@ def _record_fire(payload, rule: str, preview: str) -> None:
 
 
 if __name__ == '__main__':
+    # Hooks run `python3 -I` (final re-review, R-6): the script's own folder is
+    # not on sys.path by itself, so the helpers beside it are found from here.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import guard_deadline   # refuse, never time out (final security review, I2)
     guard_deadline.start('path-contracts')
     try:

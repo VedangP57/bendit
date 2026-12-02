@@ -212,8 +212,12 @@ closes (each with a test that failed first):
   `uninstall` or `remove` of bendit, and removing its marketplace, are
   refused; so is an edit of `.claude/settings.json`,
   `.claude/settings.local.json` or `~/.claude/settings*.json` that would set
-  `disableAllHooks`, change `hooks` or disable bendit, and any shell write to
-  those files.
+  `disableAllHooks`, change `hooks`, disable bendit or set an `env` key
+  that reaches bendit's hooks (`PATH`, `PYTHON*`, `BENDIT_*`, `HOME`,
+  `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `CLAUDE_PLUGIN_ROOT`,
+  `CLAUDE_PROJECT_DIR`, `CLAUDE_CONFIG_DIR`), and any shell write to those
+  files. Every hook runs `python3 -I -S` (no `PYTHONPATH`, user or site
+  packages), and `BENDIT_HARNESS_TIMEOUT` above 300 counts as 300.
 - **Arithmetic and default values hide no command.** A command inside
   `$(( ))`, `(( ))` or `${x:-...}` (and `:=`, `:+`, `:?`) is now judged like
   any other, also between single quotes inside a double-quoted `${...}`

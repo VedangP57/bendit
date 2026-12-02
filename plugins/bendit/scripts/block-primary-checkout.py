@@ -412,6 +412,9 @@ def _record_fire(payload, rule, preview):
 
 
 if __name__ == '__main__':
+    # Hooks run `python3 -I` (final re-review, R-6): the script's own folder is
+    # not on sys.path by itself, so the helpers beside it are found from here.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import guard_deadline   # refuse, never time out (final security review, I2)
     guard_deadline.start('block-primary-checkout')
     try:

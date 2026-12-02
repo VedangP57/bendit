@@ -3231,10 +3231,100 @@ def _state_simple(command, s, everything, inside, in_state) -> bool:
         ops = [x for x in args if not x.startswith('-')]
         if ops and any(_is_code(f) for f in _canon_forms(ops[0])):
             words = [x for x in words if x != ops[0]]
+    if name in ('cp', 'gcp', 'mv', 'gmv', 'install') and _copies_settings_into_claude(args):
+        return True
     named = [x for x in words if hit(x, ancestors=name in _STATE_MOVERS)]
     if not named and not any(_state_text(t) for t in texts if name not in _STATE_READERS):
         return False
+    if named and not texts and _settings_source_only(name, a, args, named):
+        return False
     return not _state_reads(name, args)
+
+
+# A SETTINGS FILE AS A SOURCE (final re-review, minor). Claude Code's settings
+# files are state for shell WRITES (I5); `git add .claude/settings.json`, a
+# commit, and `cp .claude/settings.json /tmp/x` only read them. Every other
+# state file keeps the plain rule.
+_SETTINGS_FILES = ('settings.json', 'settings.local.json')
+
+
+def _settings_word(word: str) -> bool:
+    for f in _canon_forms(word):
+        parts = os.path.normpath(_expand_word(f)).replace('\\', '/').split('/')
+        if len(parts) >= 2 and parts[-1].casefold() in _SETTINGS_FILES and parts[-2].casefold() == '.claude':
+            return True
+    return False
+
+
+def _cp_target(args):
+    """(target, sources) of a cp/mv/install argument list, or None if unsure."""
+    ops, target, k = [], None, 0
+    while k < len(args):
+        x = args[k]
+        if x == '--':
+            ops += args[k + 1:]
+            break
+        if x in ('-t', '--target-directory') and k + 1 < len(args):
+            target = args[k + 1]
+            k += 2
+            continue
+        if x.startswith('--target-directory='):
+            target = x.split('=', 1)[1]
+        elif x.startswith('-t') and len(x) > 2 and not x.startswith('--'):
+            target = x[2:]
+        elif x.startswith('-') and x != '-':
+            pass
+        else:
+            ops.append(x)
+        k += 1
+    if target is None:
+        if len(ops) < 2:
+            return None
+        return ops[-1], ops[:-1]
+    return target, ops
+
+
+def _copies_settings_into_claude(args) -> bool:
+    """`cp /tmp/settings.json .claude/` or `cp -t .claude ...`: a source named
+    like a settings file, into a `.claude` folder, writes the settings file."""
+    got = _cp_target(args)
+    if got is None:
+        return False
+    target, sources = got
+    into = any(os.path.basename(os.path.normpath(_expand_word(f))).casefold() == '.claude'
+               for f in _canon_forms(target))
+    def could_be(x):
+        b = os.path.basename(x.rstrip('/')).casefold()
+        if b in _SETTINGS_FILES:
+            return True
+        try:
+            return bool(_GLOB_CHARS.search(b)) and any(fnmatch.fnmatchcase(n, b) for n in _SETTINGS_FILES)
+        except re.error:
+            return True
+    return into and any(could_be(x) for x in sources)
+
+
+def _settings_source_only(name, a, args, named) -> bool:
+    if not all(_settings_word(x) for x in named):
+        return False
+    if name == 'git':
+        i, _ = _git(a)
+        if i is None or a[i] not in ('add', 'commit'):
+            return False
+        k = 1
+        while k < i:            # only `-C <dir>`: no -c, --git-dir, --exec-path
+            if a[k] == '-C' and k + 1 < i:
+                k += 2
+            else:
+                return False
+        return True
+    if name in ('cp', 'gcp'):
+        got = _cp_target(args)
+        if got is None:
+            return False
+        target, sources = got
+        return target not in named and not _settings_word(target) and all(x in sources for x in named)
+    return False
 
 
 _OUT_OPTS = ('--output', '--output-file', '--output-directory', '--log-file', '--LOG-FILE', '--outfile',

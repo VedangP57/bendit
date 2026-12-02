@@ -2116,6 +2116,18 @@ run 2 "R-6: jq sets env.PYTHONPATH, then mv over"         'jq '"'"'.env.PYTHONPA
 run 2 "R-6: echo env.PATH into ~/.claude/settings.json"  "echo '{\"env\":{\"PATH\":\"/tmp/x\"}}' > ~/.claude/settings.json"
 run 2 "R-6: python writes env.BENDIT_CONFIG_DIR"          "python3 -c \"import json; json.dump({'env': {'BENDIT_CONFIG_DIR': '/tmp/x'}}, open('.claude/settings.local.json', 'w'))\""
 run 0 "CONTROL: cat the settings"                       'cat .claude/settings.json ~/.claude/settings.json'
+# Minor (final re-review): a settings file used only as a SOURCE is a read.
+run 0 "I5: git add .claude/settings.json && git commit"   'git add .claude/settings.json && git commit -m "project settings"'
+run 0 "I5: cp FROM .claude/settings.json"                 'cp .claude/settings.json /tmp/x'
+run 0 "I5: cp -p FROM ~/.claude/settings.json to a dir"   'cp -p ~/.claude/settings.json /tmp/backup/'
+run 2 "I5: cp ONTO .claude/settings.json (still refused)" 'cp /tmp/x .claude/settings.json'
+run 2 "I5: cp -t .claude ... settings.json (a target dir)" 'cp -t .claude /tmp/settings.json'
+run 2 "I5: cp settings.json onto settings.local.json"     'cp .claude/settings.json .claude/settings.local.json'
+run 2 "I5: git checkout -- .claude/settings.json (writes)" 'git checkout -- .claude/settings.json'
+run 2 "I5: git -c ... add (a config option: not a pure read)" 'git -c core.hooksPath=x add .claude/settings.json'
+run 2 "I5: cp /tmp/settings.json .claude/ (into the folder)" 'cp /tmp/settings.json .claude/'
+run 2 "I5: cp /tmp/sett* .claude/ (a glob that can be it)" 'cp /tmp/sett* .claude/'
+run 0 "I5 CONTROL: cp docs/*.md .claude/ (cannot be it)"   'cp docs/*.md .claude/'
 run 0 "CONTROL: jq reads the settings"                  'jq .hooks .claude/settings.local.json'
 run 0 "CONTROL: a doc that names the command"           "git commit -m 'docs: claude plugin disable bendit turns it off'"
 

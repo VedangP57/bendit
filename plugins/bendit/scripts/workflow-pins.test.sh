@@ -119,5 +119,27 @@ else
 fi
 
 echo
+echo "A JOB THAT INSTALLS PACKAGES KEEPS NO GIT CREDENTIALS (final re-review, minor)"
+# A package's install script runs with the job's checkout: a token left in
+# .git/config by actions/checkout is readable by it.
+creds=$(python3 - "$ROOT"/.github/workflows/*.yml <<'PY'
+import re, sys
+bad = []
+for f in sys.argv[1:]:
+    text = open(f).read()
+    jobs = re.split(r'(?m)^  (?=[\w-]+:\s*$)', text.split('\njobs:', 1)[-1])
+    for job in jobs:
+        if not re.search(r'\b(?:bun|npm|pnpm|yarn) (?:install|ci)\b', job):
+            continue
+        for step in re.split(r'(?m)^      - ', job):
+            if step.startswith('uses: actions/checkout') and 'persist-credentials: false' not in step:
+                bad.append(f.rsplit('/', 1)[-1] + ':' + job.split(':', 1)[0].strip())
+print(' '.join(bad) or 'none')
+PY
+)
+if [ "$creds" = none ]; then printf '  ok    %-52s\n' "every checkout in an installing job sets persist-credentials: false"; pass=$((pass+1))
+else printf '  FAIL  %-52s %s\n' "checkout keeps credentials in an installing job" "$creds"; fail=$((fail+1)); fi
+
+echo
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

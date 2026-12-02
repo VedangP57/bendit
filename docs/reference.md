@@ -506,7 +506,11 @@ It refuses:
   (`.claude/settings.json`, `.claude/settings.local.json`, in any project, the
   home or `$CLAUDE_CONFIG_DIR`), unless the command only reads: cat, less, more, head, tail, ls, stat, wc, file, grep,
   rg, ag, jq, test, diff, cmp, git check-ignore/status/log/show/diff/ls-files,
-  and no redirection into the state. An option that writes a file is judged
+  and no redirection into the state; a settings file may also be a pure
+  source (`git add` or `git commit` with no `-c`, `cp` from it to a target
+  that is not a settings file), while `cp`, `mv` or `install` of a file that
+  can be named `settings.json` or `settings.local.json` into a `.claude`
+  folder (`-t .claude`, `.claude/`) is a write. An option that writes a file is judged
   first, on these and on commands that only show text: `--output`,
   `--output-file`, `--output-directory`, `--log-file`, `--out`, `--outfile`,
   `--target-directory`, `git format-patch -o`, `git archive -o`, `git bundle

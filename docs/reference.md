@@ -266,7 +266,7 @@ same command. Which install Claude Code loads in that case is unverified.
 | **Enforced** | parsing the output of `ls` (a pipe into `wc`, `$(ls)`, a `for` list), only in a project whose `.claude/bendit.json` turns `ls-guard` on because `ls` there is a formatting alias or function; not yet measured | `PreToolUse` hook, exit 2 |
 | **Enforced** | edits in the primary checkout (not a `git worktree`) while it is on the integration branch (the `integrationBranch` field of the `primary-checkout-guard` entry in `.claude/bendit.json`, else `origin/HEAD`), only where `.claude/bendit.json` turns `primary-checkout-guard` on; the refusal gives the exact `git worktree add` command; not yet measured | `PreToolUse` hook on Edit, Write, MultiEdit and NotebookEdit, exit 2 |
 | **Enforced** | edits to files named `*.gen.*` ("edit the generator, not its output"); allocations in `*.hot.*` files (code that runs every frame or tick) | `PreToolUse` hook, exit 2 (opt in by file name; nothing fires until you rename a file) |
-| **Enforced** | edits to bendit's own state (`.claude/.bendit-state/*` except the skip note `skipped-<session>`, the session index with its `--pre` stamps, marks log, refusal record and failing-test-run record, `trusted-harnesses.json`), by Edit, Write, MultiEdit or NotebookEdit (`path-contracts`, rule `bendit-state-write`) or by a shell command that names them (the Bash guard, same rule id); reading them is allowed | `PreToolUse` hook, exit 2; the shell half reads command text, so it is best effort (see [the Bash guard](#the-bash-guard)) |
+| **Enforced** | edits to bendit's own state (`.claude/.bendit-state/*` except the skip note `skipped-<session>`, the session index with its `--pre` stamps, marks log, refusal record and failing-test-run record, `trusted-harnesses.json`), and bendit's installed plugin files (its hook scripts, `hooks.json`, every copy under `~/.claude/plugins`, the plugin registry; not a plugin root inside your project), by Edit, Write, MultiEdit or NotebookEdit (`path-contracts`, rule `bendit-state-write`) or by a shell command that names them (the Bash guard, same rule id); an Edit or Write of Claude Code's settings files (`.claude/settings.json`, `.claude/settings.local.json`, `~/.claude/settings*.json`) whose result would set `disableAllHooks`, change `hooks`, or disable or remove bendit in `enabledPlugins` (or that is not a JSON object), and any shell write to them; reading them is allowed | `PreToolUse` hook, exit 2; the shell half reads command text, so it is best effort (see [the Bash guard](#the-bash-guard)) |
 | **Enforced** | ending a turn that edited code without running the project's verification command | `Stop` hook runs `.claude/verify-harness`; an escape exists and is always shown to you |
 | **Enforced** | a web app's behaviour in a real browser: a `scenarios/<name>.json` in the generated verify skill is run in Google Chrome by `lib/drive/drive.mjs` (Playwright 1.65.1, which `scripts/drive-setup.sh` installs into bendit's cache, never into the project; no browser is downloaded); only as far as your harness runs the verify skill's `verify`; not yet measured | the Stop gate runs the harness, `verify` runs every scenario, and a failing scenario fails the harness |
 | Check | that every guard can still run and refuse (python3 missing, a folder macOS made unreadable, a broken install) | `SessionStart` hook: silent when healthy; otherwise tells you and the agent which guards are off and how to fix it. Run `/bendit:doctor` any time: one verdict line, `READY`, `DEGRADED` (only an optional advice hook is not running; its row is `WARN`, never `OFF`) or `BLOCKED` (a guard is off or could not be checked), a `fix:` line under every failing row, and `selfcheck.py --json` for a program |
@@ -290,8 +290,23 @@ crash also exits 2, so a broken guard refuses rather than waves things through.
 That includes a guard whose own helper module cannot load (a syntax error, a
 missing file, or a helper that exits 0 on import): it refuses, naming
 itself, and `/bendit:doctor` reports it as broken, not ok
-(`guard-startup.test.sh`). Not covered: a helper that calls `os._exit(0)` ends
-the process before any handler runs.
+(`guard-startup.test.sh`). `hooks.json` also wraps each guard and the Stop
+gate: an exit that is neither 0 nor 2 (a script that does not parse, a kill,
+a missing `python3`) refuses with exit 2 and says so; the Stop gate's wrapper
+refuses the first stop and lets a repeat stop through with a message, as the
+gate's own crash rule does. A guard that runs out of time refuses too: each
+starts a 7-second watchdog (`guard_deadline.py`), below the 10-second hook
+timeout that would let the call through, and the Bash guard refuses at once a
+command over 200,000 characters or with more than 1,000 `cd`s. Not covered: a
+helper that calls `os._exit(0)` ends the process before any handler runs.
+
+Every git call a hook makes goes through `safe_git.py`: `-c core.fsmonitor=false
+-c core.untrackedCache=false -c core.hooksPath=/dev/null -c diff.external=`,
+`GIT_CONFIG_NOSYSTEM=1` (kept for the push guard and selfcheck's url-rule
+check, which must see what a push sees) and `GIT_OPTIONAL_LOCKS=0`, so no
+program the repo's git config names runs inside a hook. Not covered: a clean
+or smudge filter the repo configures (`filter.<name>.clean` with
+`.gitattributes`), which git may run while it re-reads a file.
 
 Plugin options: `integrationBranch` (the branch `/bendit:ship` and
 `/bendit:review-diff` compare against; empty means detect) and `zshGuard` (default on).
@@ -423,13 +438,36 @@ It refuses:
 - live secrets typed into a command: Stripe live secret and restricted keys,
   Supabase secret keys and access tokens, GitHub personal access tokens;
 - approving a check (`--trust`), writing bendit's approval list, or
-  pre-answering the bendit installer;
+  pre-answering the bendit installer. When the program is hidden (`python3
+  "$RV" ...`, `"$RV" ...`, `$(cmd) ...`), any word that could be the flag
+  refuses: split with quotes, escaped, from a variable (`${f}ust`), built by a
+  substitution, or a glob. A helper program that types the approval into a
+  fake terminal is not caught by text; what holds is the tamper check (an
+  approval written during a tool call is put back and the stop refused);
+- turning bendit off (`disables-bendit`): `claude plugin disable`,
+  `uninstall` or `remove` of bendit or bendit-flow, and `claude plugin
+  marketplace remove`/`rm` of bendit's marketplace, in the spellings the
+  guard can read, the program or name possibly behind a variable;
+- the agent approving its own bendit-flow run (`flow-self-approval`, best
+  effort): a command naming a loopback address (`localhost`, `127.x.x.x`,
+  `[::1]`, `0.0.0.0`) with one of bendit-flow's mutating server routes
+  (`/api/runs`, `/api/triggers`, `/api/projects`, `/runs/<id>/comments` or
+  `/open`), outside a command that only shows text; and `bendit-flow run` or
+  `schedule` with `--auto-approve`, `--allow-trust-writes`,
+  `--allow-project-mcp` or `--allow-bypass-permissions`. A host, port or route
+  built at run time is not caught;
 - any command that names bendit's own state (`bendit-state-write`, by
   reference): `.claude/.bendit-state/*`, and everything under bendit's cache
   and config folders (`~/.cache/bendit`, `~/.config/bendit`, `$BENDIT_CACHE`,
   `$BENDIT_CONFIG_DIR`, `$BENDIT_VERIFY_INDEX`: the `--pre` stamps, the marks
-  log, the refusal record, `trusted-harnesses.json`, `ports.json`), unless the
-  command only reads: cat, less, more, head, tail, ls, stat, wc, file, grep,
+  log, the refusal record, `trusted-harnesses.json`, `ports.json`), bendit's
+  installed plugin files (the running plugin root, `$CLAUDE_PLUGIN_ROOT`, and
+  every copy of bendit or bendit-flow under `${CLAUDE_CONFIG_DIR:-~/.claude}/plugins`,
+  with `installed_plugins.json` and `known_marketplaces.json`; a plugin root
+  inside `$CLAUDE_PROJECT_DIR`, when you develop bendit itself, is your
+  project's code and not guarded), and Claude Code's settings files
+  (`.claude/settings.json`, `.claude/settings.local.json`, in any project, the
+  home or `$CLAUDE_CONFIG_DIR`), unless the command only reads: cat, less, more, head, tail, ls, stat, wc, file, grep,
   rg, ag, jq, test, diff, cmp, git check-ignore/status/log/show/diff/ls-files,
   and no redirection into the state. An option that writes a file is judged
   first, on these and on commands that only show text: `--output`,
@@ -516,7 +554,8 @@ It refuses:
 Glob, NotebookRead, Write, Edit, MultiEdit and NotebookEdit): a path or glob
 that resolves inside the bendit-flow home (`~/.bendit-flow`, `-dev`,
 `$BENDIT_FLOW_HOME`; after `~`, the variables and symlinks) is refused,
-reading included, and so is a Grep or Glob rooted above it. That covers
+reading included, and so is a Grep or Glob rooted above it, the root `/`
+included. That covers
 `token.key`, the database and `.env`, where the person's opt-ins live. It
 fails closed: a payload or path it cannot resolve is refused. A repo's own
 `.bendit-flow/<run>/` folder is not the home and stays allowed.
@@ -814,7 +853,19 @@ one that succeeded. A command one of bendit's own Bash guards refused never
 runs: the guard notes its id (`denied/<session>` in the session index), and
 the next stop counts it as resolved without running, at no extra refusal; a
 note for a command that did report back, or that a record already lists, is
-forged and is tampering. Only the gate writes its record, and a stop never runs
+forged and is tampering. `--mark` resolves a snapshot only as its LAST step,
+after recording everything the command changed. A command whose `--pre` ran
+but whose `--mark` never finished (killed at its timeout, crashed, never fired
+because another plugin's hook denied the command or you cancelled it), with
+no refusal note from bendit, makes each of its repos UNCERTAIN at the next
+stop, whatever any record says: the gate runs the approved harness (none:
+refused, with the usual skip-reason way out). Such a command is judged again
+at every stop while it could still be running (15 minutes, past Claude Code's
+10-minute limit for a command); the first stop after that judges it a last
+time and moves its snapshot to `tamper-open/`, where a late `--mark` still
+finds it. The snapshot also holds your list of approved checks: changed during
+a command, it is tampering, and the list is put back as it was when the
+command began, so an approval the AI made is dropped. Only the gate writes its record, and a stop never runs
 during a tool call, so a record changed during one is tampering: the next stop
 refuses, whatever the progress rule or the cap would say, throws the forged
 record away, writes its own, and tells you. A snapshot that vanished during
@@ -826,8 +877,7 @@ was running when the record was written: tampering. A listed command that
 still has not reported back (another plugin's hook denied it, or you
 cancelled it: neither fires any later event) leaves the record untrusted: it is not taken as
 "nothing changed", and the stop is refused once more, counted toward the cap;
-that command then counts as spent, so a denied command right before a refusal
-costs one extra refusal. A listed snapshot that vanished before it was spent
+that command then counts as spent. A listed snapshot that vanished before it was spent
 is tampering. A stop also compares every unresolved snapshot, without
 resolving it: a record changed since, other than by a gate write that lists
 that command, is tampering.
@@ -844,9 +894,9 @@ Not covered: a forgery that runs after its command returned (a background
 job); a program that also rewrites these snapshots, the log of commands that
 reported back, or the list of distrusted stamps; a command with no
 `tool_use_id`, or whose `--pre` did not run (an older hooks.json), which is not
-checked; the gate run by hand twice inside a command that never reports back
-at all, one another plugin's hook denied or you cancelled (the second run
-spends the first one's suspicion). A stop of a session
+checked; the gate run by hand once, with a forged "refused by bendit" note
+for its own command, inside a command you cancel (the note makes the stop
+treat it as never run). A stop of a session
 while one of its own commands still runs (a background agent's) is reported
 as tampering when that command finishes: fails closed.
 
@@ -854,8 +904,9 @@ as tampering when that command finishes: fails closed.
 Write to them, or a shell command that names them, is refused), but a write
 the command line does not name -- a path built inside a script, or held in a
 variable an earlier call set -- can still forge a stamp, write `verified` or
-delete the marks log; and a fake terminal can answer `--trust`. "The gate stops
-an agent that is hasty, not one set on lying."
+delete the marks log. A fake terminal answering `--trust` writes the approval
+during a tool call, which the tamper check puts back. "The gate stops an agent
+that is hasty, not one set on lying."
 
 **Changes made through a shell command.** The gate learns that code changed
 from PostToolUse marks. For Edit, Write and MultiEdit it reads the file named in

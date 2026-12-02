@@ -383,20 +383,29 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   and tells you. A record written while a command had not yet reported back is
   not trusted as "nothing changed": that stop is refused once more. A
   `verified` stamp written during any command, `/bendit:verify` included, is
-  never proof: the gate runs the approved harness itself instead. A command
-  that fails reports back through Claude Code's failure hook, and one bendit's
-  own guards refused is noted as never run, so neither costs anything. It does
-  not catch a forgery that runs after its command has returned (a background
-  job), a command with no `tool_use_id`, the gate run by hand twice inside a
-  command that never reports back at all (one another plugin's hook denied, or
-  one you cancelled; such a command otherwise costs one extra refusal), or a
-  program that also rewrites bendit's snapshots.
+  never proof: the gate runs the approved harness itself instead. So is your
+  list of approved checks: changed while a command runs, it is put back and
+  the stop is refused. A command that fails reports back through Claude
+  Code's failure hook, and one bendit's own guards refused is noted as never
+  run, so neither costs anything. A command that never reports back (killed,
+  cancelled, or denied by another plugin's hook) makes the next stop run your
+  check, or refuse without one; while it could still be running (15 minutes)
+  each stop checks again. bendit's own hook files and `hooks.json` are
+  guarded like its state, and a guard or Stop gate that crashes refuses
+  rather than letting the call or the stop through. The tamper check does not
+  catch a forgery that runs after its command has returned (a background
+  job), a command with no `tool_use_id`, the gate run by hand once with a
+  forged "refused by bendit" note inside a command you cancel, or a program
+  that also rewrites bendit's snapshots. If you develop bendit itself with
+  its plugin folder inside your project, that folder is your project's code
+  and is not guarded.
 - **The shell guard is a best effort against an agent that is deliberately
   trying to get around it.** It reads the text of a command and judges it
   from the pieces it can know. An agent set on dodging it can often find a
-  spelling it does not catch (for example, a wildcard path that follows a
-  part only the command's own output knows). Do not rely on it to stop a
-  hostile agent.
+  spelling it does not catch (for example, a path or program assembled at
+  run time inside a script file). Do not rely on it to stop a hostile agent.
+  A guard that runs out of time refuses the call: past 7 seconds, or for a
+  command over 200,000 characters or with more than 1,000 `cd`s.
 - **It reads shell commands, not intentions.** A command hidden behind a
   variable, inside a script file (`bash clean.sh`), over `ssh`, in
   `psql -f drop.sql`, or in a perl or ruby one-liner gets through.
@@ -407,6 +416,13 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   from a value only a command's output or an earlier call knows
   (`a=$(printf bendit); security find-generic-password -s "$a-flow-token-key"`)
   cannot be decided from the command, and gets through.
+- **bendit-flow's local server, from the agent's shell.** When bendit-flow's
+  server has no sign-in, anything on your computer can call it. bendit
+  refuses the agent's commands that approve a stage or start or change a run
+  through it, and `bendit-flow run` with an opt-in flag, but only in the
+  spellings it can read (a host, port or route built at run time gets
+  through). The server itself takes an opt-in only from your own command
+  line or with `ALLOW_API_OPT_INS=true` in `~/.bendit-flow/.env`.
 - **A bendit-flow store path held whole in a variable.** If an earlier
   command put the full path of bendit-flow's database or token key into a
   variable (`p=...`) and a later call reads `"$p"`, the guard cannot see where
@@ -437,7 +453,19 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
 - **There is a visible escape hatch.** The agent can skip the end-of-turn check
   by writing a one-line reason. You are always shown that reason.
 - **Your check runs with your permissions.** Once you approve it, the Stop gate
-  runs `.claude/verify-harness` unsandboxed. Change it, and it needs approval again.
+  runs `.claude/verify-harness` unsandboxed. Change it, and it needs approval
+  again. Only you approve, in your own terminal: an approval written while
+  one of the AI's commands runs is thrown away and the stop refused, and the
+  approval command is refused in the spellings the guard can read.
+- **Turning bendit off is yours to do.** `claude plugin disable`, `uninstall`
+  or `remove` of bendit, removing its marketplace, any shell write to Claude
+  Code's settings files, and an edit of them that would set
+  `disableAllHooks`, change `hooks` or disable bendit are refused. With
+  `allowManagedHooksOnly` in Claude Code's managed settings, plugin hooks do
+  not run at all, and the doctor does not say so.
+- **Some repo git settings still run a program.** bendit's hooks run git with
+  fsmonitor, git hooks and external diff programs switched off; a clean or
+  smudge filter the repo configures can still run during `git status`.
 - **The exit code is the verdict.** A harness may print a JSON findings line
   (`{"pass": false, "findings": [...]}`) for the agent to read instead of the
   output tail, but what that line says never passes or fails a turn.

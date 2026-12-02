@@ -55,9 +55,9 @@ own data.
   written during a command is never proof (see Changed). Not covered: a
   forgery that runs after its command returned (a background job), a program
   that also rewrites the snapshots, a command with no `tool_use_id` or whose
-  start snapshot did not run, and the gate run by hand twice inside a command
-  that never reports back at all (denied by another plugin's hook, or
-  cancelled by you). Best effort for the shell: not caught are a script file that
+  start snapshot did not run, and the gate run by hand once, with a forged
+  "refused by bendit" note, inside a command you cancel. A command that never
+  reports back at all is judged as having changed code (see Security). Best effort for the shell: not caught are a script file that
   imports the gate's code, a copy made with `cat`, and a path a program assembles from pieces at run time, or that a script file the command runs builds; a path held in a variable set by an earlier call; a list of paths fed through a `while read` loop; and deleting a folder far above a repo's state.
 - **A second refusal on progress, and an unverified-turn count.** When a Stop
   hook already refused this turn (bendit's own gate, or bendit-flow's
@@ -167,11 +167,61 @@ own data.
   writes one) or a skip reason, not for `/bendit:verify`, which still gathers
   evidence. A stamp written outside any tool call, by you in a
   terminal, counts as before.
-- **bendit's own check gets 600 seconds** instead of the shorter default.
+- **This repository's own harness file carries a `# timeout: 600` line.** It
+  is read by another gate the maintainer uses, not by bendit: bendit's Stop
+  gate skips `#` lines and gives any harness 300 seconds, inside its 360-second
+  Stop hook.
 - **Every CI action is pinned** to an exact commit, and installs of tools in the
   bendit-flow workflows name an exact version.
 
 ### Security
+In plain words, what the final security review of bendit found and this release
+closes (each with a test that failed first):
+- **A command that never reports back no longer ends a turn in silence.**
+  bendit's own `git status` ran a program the repo's git config named
+  (`core.fsmonitor`), which the agent can set; that program could kill the
+  hook, and the command's edits went unrecorded. Every hook git call now runs
+  with fsmonitor, git hooks and external diff programs switched off. And
+  whatever any record says, a shell command whose start was seen but whose
+  end never was (killed, crashed, cancelled, or denied by another plugin's
+  hook) makes the next stop run your approved check, or refuse when there is
+  none. It is judged again at each stop while it could still be running
+  (15 minutes), which can cost extra check runs.
+- **bendit's own files are guarded.** Edits, writes, moves and deletes of the
+  installed plugin (its hook scripts and `hooks.json`, under
+  `$CLAUDE_PLUGIN_ROOT` or `~/.claude/plugins`) and of Claude Code's plugin
+  registry are refused; reading them and running bendit's own scripts are
+  not. Each guard and the Stop gate now run behind a wrapper: a guard that
+  crashes, does not parse or is killed refuses the call, and a Stop gate that
+  cannot run refuses the stop once and tells you on the next.
+- **Only you can approve a check.** A change to your list of approved checks
+  made while one of the AI's commands runs is treated as tampering: the stop
+  is refused and the list is put back as it was. The approval flag is refused
+  in more spellings (split with quotes, from a variable, built by a command)
+  when the program it is passed to is hidden.
+- **Switching bendit off is your call.** `claude plugin disable`,
+  `uninstall` or `remove` of bendit, and removing its marketplace, are
+  refused; so is an edit of `.claude/settings.json`,
+  `.claude/settings.local.json` or `~/.claude/settings*.json` that would set
+  `disableAllHooks`, change `hooks` or disable bendit, and any shell write to
+  those files.
+- **Arithmetic and default values hide no command.** A command inside
+  `$(( ))`, `(( ))` or `${x:-...}` (and `:=`, `:+`, `:?`) is now judged like
+  any other; before, every Bash rule missed it.
+- **A guard that runs out of time refuses.** A guard Claude Code stops at its
+  timeout lets the call through, and a long command could cause that. Each
+  bendit guard now refuses after 7 seconds, and refuses at once a command over
+  200,000 characters or with more than 1,000 `cd`s; bendit-flow's guards do
+  the same under a 25-second alarm.
+- **The agent cannot approve its own bendit-flow run** (best effort). A shell
+  command that sends a request to bendit-flow's local server to approve a
+  stage or start or change a run is refused, and so is `bendit-flow run` or
+  `schedule` with `--auto-approve`, `--allow-trust-writes`,
+  `--allow-project-mcp` or `--allow-bypass-permissions`. bendit-flow's server,
+  when it has no sign-in, takes those opt-ins only from your own command line
+  (it carries a key from your bendit-flow folder) or when your
+  `~/.bendit-flow/.env` says `ALLOW_API_OPT_INS=true`.
+
 In plain words, what a review of bendit-flow found and this release closes:
 - **Every safety hook of bendit-flow now fails closed.** If a hook cannot
   decide, or cannot find the run or the database it needs, it refuses. A
@@ -190,8 +240,11 @@ In plain words, what a review of bendit-flow found and this release closes:
   dashboard shows it. The diagram library is pinned with an integrity hash.
 - **No silent auto-approve.** A stage waits for a person unless the run was
   started with `--auto-approve`. Writing to `~/.claude.json` (trust) and
-  trusting a project's MCP servers each need their own opt-in that only you
-  can give, not Slack and not the agent; the doctor warns when one is on.
+  trusting a project's MCP servers each need their own opt-in, which the
+  repo's files and Slack cannot give; the agent is refused it as above (best
+  effort; see Known limits). The doctor warns when one is on.
+- **The dashboard's agent-written pages may load one pinned script only.**
+  Their content policy names the exact Mermaid file, not the whole CDN.
 - **Supply chain.** The workflows' actions are pinned to commits and the tools
   they install to exact versions; a test fails on an unpinned one.
 - **The installer no longer uses `gh` or a GitHub login.** It downloads the
@@ -207,7 +260,7 @@ In plain words, what a review of bendit-flow found and this release closes:
   row that names no requirement or has an unknown verdict, and a failed
   check that names no requirement. All five are fixed (below). On an
   extended fixture set the gate now refuses every wrong PASS or PARTIAL
-  claim and accepts every honest output; all three runs are published. By design it does not check
+  claim and accepts every honest output; all four runs are published. By design it does not check
   a FAIL or BLOCKED claim. This tests the gate's code, not how often a model
   claims a wrong verdict.
 - **A bendit-flow smoke is built, not yet run.**
@@ -225,17 +278,43 @@ In plain words, what a review of bendit-flow found and this release closes:
   (before, a missing key made the check pass with nothing checked). It also
   refuses a coverage row with no `req` or an unknown verdict, and only-INVALID
   rows; and any failed check or FAILURE scenario now makes the derived verdict
-  FAIL, whatever requirement it names.
+  FAIL, whatever requirement it names. A check that never ran or a warn, or a
+  NOT VERIFIED scenario, anywhere in the report, makes it at least PARTIAL, and
+  a scenario verdict or check result outside the known words is refused.
+- **A Grep or Glob rooted at `/` is refused** when bendit-flow's folder is
+  below it, like one rooted at `~`.
 
 ### Known limits
 - **bendit-flow's QA gate reads the first registered proof report** and does
   not check that it is the file the stage's output names; a stale or
   different report could carry the check.
 - **The shell guard is best effort against an agent that is trying to dodge
-  it.** Known: a short wildcard path after a part only the command's own
-  output knows, such as `cat "$(echo ~)"/.b*/t*`, can still read a bendit-flow
-  store file in both guards. On macOS the key itself is in the keychain, not
-  in a file; on Linux with no keychain the file route matters.
+  it.** It reads the text of a command. A short wildcard after a part only the
+  command's output knows (`cat "$(echo ~)"/.b*/t*`) is now refused, but a
+  path, program or request assembled at run time (inside a script file, or
+  from pieces in a variable) is not caught. On macOS bendit-flow's key itself
+  is in the keychain, not in a file; on Linux with no keychain the file route
+  matters.
+- **Repo git settings that still run a program.** bendit's hooks switch off
+  git's fsmonitor, hooks and external diff programs, but not a clean or smudge
+  filter a repo configures (`filter.<name>.clean` with `.gitattributes`),
+  which git can run during `git status`.
+- **Developing bendit itself.** A bendit plugin folder inside the session's
+  project (`claude --plugin-dir` pointing into the repo you work on) is that
+  project's code, so its files are not guarded as bendit's own.
+- **A plugin file changed after install is not detected** at session start;
+  the guards refuse changes the agent tries to make, but a changed file is
+  not compared with the release.
+- **Managed settings.** With `allowManagedHooksOnly` set in Claude Code's
+  managed settings, plugin hooks (bendit's included) do not run, and neither
+  bendit's nor bendit-flow's doctor says so.
+- **The release checksum file is not signed.** It comes from the same release
+  it vouches for, so it proves the download arrived intact, not who made it.
+- **bendit-flow's local server and command line.** The agent can still start
+  bendit-flow itself, or reach the local server with a host, port or route
+  the guard cannot read from the command; the server refuses opt-ins without
+  your key, but a stage approval through the dashboard's own route relies on
+  the shell guard.
 - **A bendit-flow store path held whole in a variable** set by an earlier
   command is not caught.
 - `security dump-keychain -d` with no mention of bendit-flow is not refused.
@@ -256,8 +335,8 @@ In plain words, what a review of bendit-flow found and this release closes:
   Past the third, or with nothing new since the last, a stop is let through
   unverified (said to you, and counted by the session brief). A bendit-flow
   run can be one long turn, so it can reach that limit. A shell command another
-  plugin's hook denied, or that you cancelled, right before a refusal costs one
-  extra refusal (one of bendit's own guards refused costs none). A Stop of a
+  plugin's hook denied, or that you cancelled, makes the next stop run your
+  check (one of bendit's own guards refused costs nothing). A Stop of a
   session while one of its own commands is still running (a background
   agent's) is reported as tampering when that command finishes: fails closed.
 - `bendit-flow update` for Codex only is refused offline or with

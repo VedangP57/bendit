@@ -71,7 +71,9 @@ That guard reads command TEXT, so these ways to lie remain:
     TAMPER CHECK); one a background job writes after the call has returned is
     (the person is shown the stamp and its time);
   - approving a harness by answering --trust through a fake terminal
-    (`script`); the Bash guard refuses `--trust` itself.
+    (`script`) from a background job that writes after its call returned;
+    written during a call, the approval is put back (THE TAMPER CHECK), and
+    the Bash guard refuses `--trust` in the spellings it can read.
 
 CHANNELS. A refusal is exit 2 with the reason on stderr: that is the documented
 block (`decision: "block"`, the reason handed back to the model). Anything said
@@ -1392,9 +1394,10 @@ def _run_harness(cmd: str, root: Path, budget: float, started=None):
 # What this does NOT cover: the harness approved may itself run repo code
 # (`pnpm test` runs package.json's scripts), so approving it is approving that
 # too. And an agent determined to forge an approval can write the list by hand
-# or fake a TTY (`script`); bendit's Bash guard refuses `--trust`, and the list
-# lives outside every repo, but this defends the accidental and the cloned,
-# not a deliberate adversary with your shell.
+# or fake a TTY (`script`); bendit's Bash guard refuses `--trust`, the list lives
+# outside every repo, and a list changed during a tool call is put back (THE
+# TAMPER CHECK) -- but this defends the accidental and the cloned, not a
+# deliberate adversary with your shell (a background job after its call).
 TRUST_FILE = 'trusted-harnesses.json'
 
 
@@ -2104,10 +2107,10 @@ def _record_unusable(sid: str):
 # background job, `(sleep 5; ...) &`); a program that also rewrites these
 # snapshots, the done log or untrusted-stamps; a call with no tool_use_id (or
 # from an older hooks.json with no --pre), which is not checked; the gate run
-# by hand TWICE inside one call that never reports back at all -- a call
-# another plugin's hook denied, or one the person cancelled (Esc), fires no
-# later event -- (the second run spends the first's suspicion). Such a call
-# otherwise costs one extra refusal. A Stop of this session while one of its calls
+# by hand ONCE, with a forged denied note for its own call, inside a call the
+# person cancels (Esc fires no later event; the note makes the stop treat the
+# call as never run). Any other call that never reports back is judged
+# UNCERTAIN (THE CALL THAT NEVER FINISHED). A Stop of this session while one of its calls
 # is still running (a background agent's call) is reported as tampering when
 # that call reports back: fails closed.
 

@@ -1782,8 +1782,10 @@ p=$(printf '{"session_id":"bd2","tool_use_id":"u-bd2","tool_name":"Bash","tool_i
 chk "block-ls-parsing refuses and notes the id" \
     "$(python3 "$SD/block-ls-parsing.py" <<<"$p" >/dev/null 2>&1; echo $?)::$(grep -c '^u-bd2$' "$BENDIT_VERIFY_INDEX/denied/bd2" 2>/dev/null || echo 0)" "2::1"
 p=$(printf '{"session_id":"bd3","tool_use_id":"u-bd3","tool_name":"Bash","tool_input":{"command":"v=\\"a b\\"; for x in $v; do echo $x; done"},"cwd":"%s"}' "$PG")
+# The zsh guard acts only when $SHELL names zsh (it reads the name, not a binary);
+# set it here so the case does not depend on the runner's shell (Linux CI: bash).
 chk "block-zsh-wordsplit refuses and notes the id" \
-    "$(python3 "$SD/block-zsh-wordsplit.py" <<<"$p" >/dev/null 2>&1; echo $?)::$(grep -c '^u-bd3$' "$BENDIT_VERIFY_INDEX/denied/bd3" 2>/dev/null || echo 0)" "2::1"
+    "$(SHELL=/bin/zsh python3 "$SD/block-zsh-wordsplit.py" <<<"$p" >/dev/null 2>&1; echo $?)::$(grep -c '^u-bd3$' "$BENDIT_VERIFY_INDEX/denied/bd3" 2>/dev/null || echo 0)" "2::1"
 # A FORGED refusal note: the call writes one for ITSELF (the guard run by hand)
 # and runs the gate by hand; the call then reports back -> tampering.
 marks bd4 "$PG/src/bd4-1.ts"

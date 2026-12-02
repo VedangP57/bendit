@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { type CheckoutConfig, type ConfigInput, ConfigSchema } from "@bendit-flow/sdk";
 import { devPluginDir, VERSION } from "@bendit-flow/sdk/internal";
 import { claudeSettings } from "./agents/claude-hooks.ts";
+import { withCleanEnv } from "./agents/common.ts";
 import {
   benditFlowSkillsDir,
   findPluginSkills,
@@ -42,8 +43,11 @@ describe("orchestrateArgv", () => {
       const argv = orchestrateArgv();
       const stop = claudeSettings(argv).hooks.Stop.flatMap((group) => group.hooks);
       expect(argv).toEqual(["/b", "--no-env-file", "/c/index.ts", "orchestrate"]);
+      // Each part shell-quoted, after the loader variables are dropped (withCleanEnv).
       expect(stop.map((hook) => hook.command)).toContain(
-        "'/b' '--no-env-file' '/c/index.ts' 'orchestrate' 'hook' 'stop' '--agent' 'claude' '--handler' 'continue-workflow'",
+        withCleanEnv(
+          "'/b' '--no-env-file' '/c/index.ts' 'orchestrate' 'hook' 'stop' '--agent' 'claude' '--handler' 'continue-workflow'",
+        ),
       );
     } finally {
       process.env.BENDIT_FLOW_SELF = saved;

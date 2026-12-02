@@ -1391,18 +1391,43 @@ pwant fl1 true  "flow: past the cap -> let through, said and counted" 0
 chk "... the cap is said" "$(said "$EXPECT_STDOUT" | grep -c 'refused 3 times this turn')" 1
 chk "... and counted" "$(lt_count fl1)" 2
 
-# The record cannot be written (its folder is a file): refusing again could
-# loop for ever, so an active stop is let through -- said, never silent.
-mkdir -p "$BENDIT_VERIFY_INDEX"; : > "$BENDIT_VERIFY_INDEX/refusals.away"
+# A record the gate cannot use is TAMPERING, never a let-through (review fix
+# round 1): `mkdir refusals/<sid>` used to make every later active stop "could
+# not record" and pass, for the whole session. Now the gate refuses and tells
+# the person how to remove it.
 mv "$BENDIT_VERIFY_INDEX/refusals" "$BENDIT_VERIFY_INDEX/refusals.dir" 2>/dev/null
 : > "$BENDIT_VERIFY_INDEX/refusals"
 marks rw1 "$PG/src/r1.ts"
-pwant rw1 false "record unwritable: the first stop still refuses" 2
+pwant rw1 false "record unwritable (its folder is a file): the first stop refuses" 2
 marks rw1 "$PG/src/r2.ts"
-pwant rw1 true  "record unwritable: an active stop is let through, not looped" 0
-chk "... and says why" "$(said "$EXPECT_STDOUT" | grep -c 'could not record')" 1
-rm -f "$BENDIT_VERIFY_INDEX/refusals" "$BENDIT_VERIFY_INDEX/refusals.away"
+pwant rw1 true  "record unwritable: an active stop with new marks REFUSES, said as tampering" 2
+chk "... and tells the person to remove it" "$(grep -c 'rm -rf' <<<"$EXPECT_STDERR")" 1
+pwant rw1 true  "record unwritable: an active stop with NOTHING new refuses too" 2
+rm -f "$BENDIT_VERIFY_INDEX/refusals"
 mv "$BENDIT_VERIFY_INDEX/refusals.dir" "$BENDIT_VERIFY_INDEX/refusals" 2>/dev/null
+mkdir -p "$BENDIT_VERIFY_INDEX/refusals/md1"
+marks md1 "$PG/src/m1.ts"
+pwant md1 false "record is a folder (mkdir'd): the first stop refuses, as tampering" 2
+chk "... naming the folder to remove" "$(grep -c 'rm -rf .*refusals/md1' <<<"$EXPECT_STDERR")" 1
+marks md1 "$PG/src/m2.ts"
+pwant md1 true  "record is a folder: a repeat stop with new marks refuses" 2
+marks md1 "$PG/src/m3.ts"
+pwant md1 true  "record is a folder: past what the cap would allow, still refuses" 2
+pwant md1 true  "record is a folder: nothing new, still refuses (never let through)" 2
+chk "... and none of it was recorded as a let-through" "$(lt_count md1)" 0
+rmdir "$BENDIT_VERIFY_INDEX/refusals/md1"
+pwant md1 false "once the person removes it, a new turn works as before" 2
+# A crash on a repeat stop is let through (a broken gate must not trap the
+# session) -- and COUNTED like any other unverified turn.
+crashpg() { printf '{"session_id":"cr1","cwd":"%s","stop_hook_active":true}' "$PG" | python3 -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec); spec.loader.exec_module(gate)
+def boom(*_a, **_k): raise RuntimeError("synthetic")
+gate._judge = boom
+sys.exit(gate.run([]))' "$H" >/dev/null 2>&1; echo $?; }
+chk "a crash on a repeat stop: let through" "$(crashpg)" 0
+chk "... and counted as an unverified turn" "$(lt_count cr1)" 1
 rm -rf "$PG"
 
 expect_verify || fail=$((fail+1))

@@ -68,7 +68,9 @@ RULES = ['gen-file-edit', 'hot-file-allocation', 'bendit-state-write']
 # .claude/.bendit-state/; the session index, the --pre stamps (bash-start/), the
 # marks log (marks/) and the refusal record (refusals/) in
 # ${BENDIT_VERIFY_INDEX:-${XDG_CACHE_HOME:-~/.cache}/bendit/verify-sessions};
-# and the person's trusted-harnesses.json. An Edit or Write there rewrites the
+# the person's trusted-harnesses.json; and the rest of bendit's per-user state
+# under ${XDG_CACHE_HOME:-~/.cache}/bendit and ${XDG_CONFIG_HOME:-~/.config}/bendit
+# ($BENDIT_CACHE, $BENDIT_CONFIG_DIR). An Edit or Write there rewrites the
 # evidence the gate judges the agent by, so it is refused. The paths are
 # compared as written, normalised and through symlinks, ignoring case (APFS).
 # skipped-<sid>, directly in .claude/.bendit-state/, is the one write allowed:
@@ -88,13 +90,17 @@ STATE_REASON = (
 
 
 def _index_dirs() -> list:
-    """Every folder the session index may live in, casefolded."""
+    """Every folder of bendit's per-user state, casefolded: the session index,
+    and bendit's cache and config folders (ports, approvals, the installer's
+    copy of bendit itself)."""
     home = os.path.expanduser('~')
+    cache = os.environ.get('XDG_CACHE_HOME') or os.path.join(home, '.cache')
+    config = os.environ.get('XDG_CONFIG_HOME') or os.path.join(home, '.config')
     dirs = []
-    for d in (os.environ.get('BENDIT_VERIFY_INDEX', ''),
-              os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.join(home, '.cache'),
-                           'bendit', INDEX_DIR),
-              os.path.join(home, '.cache', 'bendit', INDEX_DIR)):
+    for d in (os.environ.get('BENDIT_VERIFY_INDEX', ''), os.environ.get('BENDIT_CONFIG_DIR', ''),
+              os.environ.get('BENDIT_CACHE', ''),
+              os.path.join(cache, 'bendit'), os.path.join(config, 'bendit'),
+              os.path.join(home, '.cache', 'bendit'), os.path.join(home, '.config', 'bendit')):
         if d:
             d = os.path.expanduser(d)
             for x in (os.path.normpath(os.path.abspath(d)), os.path.realpath(d)):
@@ -129,6 +135,8 @@ def state_path(path: str, cwd) -> bool:
             return True
         for i in range(1, len(comps)):
             if comps[i] == INDEX_DIR and comps[i - 1] == 'bendit':
+                return True
+            if comps[i] == 'bendit' and comps[i - 1] in ('.cache', '.config'):
                 return True
         if any(low == d or low.startswith(d.rstrip('/') + '/') for d in index):
             return True

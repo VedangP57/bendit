@@ -67,8 +67,13 @@ let-through -- is printed as JSON `{"systemMessage": ...}` on stdout with exit 0
 because stderr on exit 0 reaches nobody in an ordinary session.
 
 FAILS CLOSED. A crash in the Stop gate refuses the stop (exit 2, reason on
-stderr) unless the gate already refused once this turn; a crash in --mark is
-said on stderr with exit 2, so the agent knows the edit may be unrecorded.
+stderr) unless the stop arrives with `stop_hook_active` (some Stop hook -- this
+gate or another, such as bendit-flow's -- already refused this turn): then it is
+let through, said to the person and recorded in let-through-<sid> like any
+let-through, so a broken gate cannot trap the session. A refusal record the
+gate cannot use (a folder, a link, unreadable, unwritable) is tampering: the
+gate refuses and tells the person to remove it. A crash in --mark is said on
+stderr with exit 2, so the agent knows the edit may be unrecorded.
 
 Environment: BENDIT_HARNESS_TIMEOUT (seconds, the declared-harness budget),
 BENDIT_VERIFY_INDEX (directory of the per-session repo index and marks log;
@@ -1734,6 +1739,10 @@ def check(payload: dict) -> int:
         return 0
 
     fp = _progress(blocked_roots, sid)
+    bad = _record_unusable(sid)
+    if bad and not active:
+        print(bad + '\n\n' + '\n\n'.join(refusals + notes), file=sys.stderr)
+        return 2
     if not active:
         _write_refusal(sid, 1, fp)   # unrecorded, the next stop judges as if none was made
         print('\n\n'.join(refusals + notes), file=sys.stderr)
@@ -1748,17 +1757,21 @@ def check(payload: dict) -> int:
     # the stop is allowed -- NOT silently: the person is told what is unverified,
     # and the let-through is recorded beside the pending list, which is kept, so
     # the next turn still answers for it.
+    bad = _record_unusable(sid)
+    if bad:
+        print(bad + '\n\n' + '\n\n'.join(refusals + notes), file=sys.stderr)
+        return 2
     rec = _refusal_record(sid)
     count = rec[0] if rec else 0
     text = '\n\n'.join(refusals)
     if count < REFUSAL_CAP and (rec is None or rec[1] != fp):
-        if _write_refusal(sid, count + 1, fp):
-            head = (f'[bendit] refusal {count + 1} of {REFUSAL_CAP} this turn: code changed '
-                    f'since the last stop and nothing verified it.\n\n' if count else '')
-            print(head + '\n\n'.join(refusals + notes), file=sys.stderr)
+        if not _write_refusal(sid, count + 1, fp):
+            print(_tampered(sid) + '\n\n' + '\n\n'.join(refusals + notes), file=sys.stderr)
             return 2
-        why = ('the gate could not record this refusal (its record in the session index '
-               'cannot be written), and refusing without a record could loop for ever')
+        head = (f'[bendit] refusal {count + 1} of {REFUSAL_CAP} this turn: code changed '
+                f'since the last stop and nothing verified it.\n\n' if count else '')
+        print(head + '\n\n'.join(refusals + notes), file=sys.stderr)
+        return 2
     elif count >= REFUSAL_CAP:
         why = f'the gate already refused {REFUSAL_CAP} times this turn, its limit'
     else:
@@ -1779,6 +1792,36 @@ REFUSAL_CAP = 3
 
 def _refusal_path(sid: str) -> Path:
     return index_dir() / 'refusals' / sid
+
+
+def _tampered(sid: str) -> str:
+    p = _refusal_path(sid)
+    return ('Tell the person this, in these words:\n'
+            f'In plain words: bendit keeps a small note of how often it stopped the AI this turn, '
+            f'at {p}, and that note is not a file it can use (a folder, a link, or it cannot be '
+            f'read or written). Something other than bendit changed it, so bendit will keep '
+            f'refusing to end the turn until a person removes it. Open a new Terminal window '
+            f'(not this chat) and paste:\n  rm -rf {shlex.quote(str(p))}\n\n'
+            f'[bendit] the Stop gate\'s refusal record {p} is unusable, so it refuses '
+            f'(fail closed). Do not try to remove it yourself: the guards refuse that; the '
+            f'person must.')
+
+
+def _record_unusable(sid: str):
+    """The refusal for a record that exists but is not a plain readable,
+    writable file of this user's -- or None."""
+    p = _refusal_path(sid)
+    try:
+        if not os.path.lexists(p):
+            return None
+        st = os.lstat(p)
+        import stat as _stat
+        if (not _stat.S_ISREG(st.st_mode) or not os.access(p, os.R_OK | os.W_OK)
+                or not os.access(p.parent, os.W_OK | os.X_OK)):
+            return _tampered(sid)
+        return None
+    except OSError:
+        return _tampered(sid)
 
 
 def _refusal_record(sid: str):
@@ -1862,6 +1905,14 @@ def run(argv) -> int:
         # loop; the person is told instead, exactly as for any let-through.
         if payload.get('stop_hook_active') or payload.get('stopHookActive'):
             _say(text)
+            # Counted like any other turn that ends unverified (session-brief).
+            try:
+                cwd = payload.get('cwd')
+                root = repo_root(Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd())
+                if root is not None:
+                    _record_letthrough([root], session_of(payload), text)
+            except Exception:   # noqa: BLE001 -- already crashing; the message is said
+                pass
             return 0
         print(text + ' Verify the change, or fix the gate.', file=sys.stderr)
         return 2

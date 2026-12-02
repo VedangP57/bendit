@@ -902,7 +902,7 @@ exit 0
 --- stdout
 {"systemMessage": "[bendit] the turn ended with code NOT verified -- the gate already refused 3 times this turn, its limit:\n\n[bendit] You changed code in pg and it has no verification harness: src/f1.ts, src/f2.ts, src/f3.ts, src/f4.ts.\nThe gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.\nNo test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,\nor run /bendit:adopt --detailed to build a harness for this project.\nIf verification genuinely does not apply, say why to the user and record it:\n  echo \"<one-line reason>\" > <tmp>/pg/.claude/.bendit-state/skipped-fl1"}
 
-=== record unwritable: the first stop still refuses
+=== record unwritable (its folder is a file): the first stop refuses
 exit 2
 --- stderr
 [bendit] You changed code in pg and it has no verification harness: src/r1.ts.
@@ -912,8 +912,109 @@ or run /bendit:adopt --detailed to build a harness for this project.
 If verification genuinely does not apply, say why to the user and record it:
   echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-rw1
 
-=== record unwritable: an active stop is let through, not looped
-exit 0
---- stdout
-{"systemMessage": "[bendit] the turn ended with code NOT verified -- the gate could not record this refusal (its record in the session index cannot be written), and refusing without a record could loop for ever:\n\n[bendit] You changed code in pg and it has no verification harness: src/r1.ts, src/r2.ts.\nThe gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.\nNo test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,\nor run /bendit:adopt --detailed to build a harness for this project.\nIf verification genuinely does not apply, say why to the user and record it:\n  echo \"<one-line reason>\" > <tmp>/pg/.claude/.bendit-state/skipped-rw1"}
+=== record unwritable: an active stop with new marks REFUSES, said as tampering
+exit 2
+--- stderr
+Tell the person this, in these words:
+In plain words: bendit keeps a small note of how often it stopped the AI this turn, at <tmp>/.session-index/refusals/rw1, and that note is not a file it can use (a folder, a link, or it cannot be read or written). Something other than bendit changed it, so bendit will keep refusing to end the turn until a person removes it. Open a new Terminal window (not this chat) and paste:
+  rm -rf <tmp>/.session-index/refusals/rw1
+
+[bendit] the Stop gate's refusal record <tmp>/.session-index/refusals/rw1 is unusable, so it refuses (fail closed). Do not try to remove it yourself: the guards refuse that; the person must.
+
+[bendit] You changed code in pg and it has no verification harness: src/r1.ts, src/r2.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-rw1
+
+=== record unwritable: an active stop with NOTHING new refuses too
+exit 2
+--- stderr
+Tell the person this, in these words:
+In plain words: bendit keeps a small note of how often it stopped the AI this turn, at <tmp>/.session-index/refusals/rw1, and that note is not a file it can use (a folder, a link, or it cannot be read or written). Something other than bendit changed it, so bendit will keep refusing to end the turn until a person removes it. Open a new Terminal window (not this chat) and paste:
+  rm -rf <tmp>/.session-index/refusals/rw1
+
+[bendit] the Stop gate's refusal record <tmp>/.session-index/refusals/rw1 is unusable, so it refuses (fail closed). Do not try to remove it yourself: the guards refuse that; the person must.
+
+[bendit] You changed code in pg and it has no verification harness: src/r1.ts, src/r2.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-rw1
+
+=== record is a folder (mkdir'd): the first stop refuses, as tampering
+exit 2
+--- stderr
+Tell the person this, in these words:
+In plain words: bendit keeps a small note of how often it stopped the AI this turn, at <tmp>/.session-index/refusals/md1, and that note is not a file it can use (a folder, a link, or it cannot be read or written). Something other than bendit changed it, so bendit will keep refusing to end the turn until a person removes it. Open a new Terminal window (not this chat) and paste:
+  rm -rf <tmp>/.session-index/refusals/md1
+
+[bendit] the Stop gate's refusal record <tmp>/.session-index/refusals/md1 is unusable, so it refuses (fail closed). Do not try to remove it yourself: the guards refuse that; the person must.
+
+[bendit] You changed code in pg and it has no verification harness: src/m1.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-md1
+
+=== record is a folder: a repeat stop with new marks refuses
+exit 2
+--- stderr
+Tell the person this, in these words:
+In plain words: bendit keeps a small note of how often it stopped the AI this turn, at <tmp>/.session-index/refusals/md1, and that note is not a file it can use (a folder, a link, or it cannot be read or written). Something other than bendit changed it, so bendit will keep refusing to end the turn until a person removes it. Open a new Terminal window (not this chat) and paste:
+  rm -rf <tmp>/.session-index/refusals/md1
+
+[bendit] the Stop gate's refusal record <tmp>/.session-index/refusals/md1 is unusable, so it refuses (fail closed). Do not try to remove it yourself: the guards refuse that; the person must.
+
+[bendit] You changed code in pg and it has no verification harness: src/m1.ts, src/m2.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-md1
+
+=== record is a folder: past what the cap would allow, still refuses
+exit 2
+--- stderr
+Tell the person this, in these words:
+In plain words: bendit keeps a small note of how often it stopped the AI this turn, at <tmp>/.session-index/refusals/md1, and that note is not a file it can use (a folder, a link, or it cannot be read or written). Something other than bendit changed it, so bendit will keep refusing to end the turn until a person removes it. Open a new Terminal window (not this chat) and paste:
+  rm -rf <tmp>/.session-index/refusals/md1
+
+[bendit] the Stop gate's refusal record <tmp>/.session-index/refusals/md1 is unusable, so it refuses (fail closed). Do not try to remove it yourself: the guards refuse that; the person must.
+
+[bendit] You changed code in pg and it has no verification harness: src/m1.ts, src/m2.ts, src/m3.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-md1
+
+=== record is a folder: nothing new, still refuses (never let through)
+exit 2
+--- stderr
+Tell the person this, in these words:
+In plain words: bendit keeps a small note of how often it stopped the AI this turn, at <tmp>/.session-index/refusals/md1, and that note is not a file it can use (a folder, a link, or it cannot be read or written). Something other than bendit changed it, so bendit will keep refusing to end the turn until a person removes it. Open a new Terminal window (not this chat) and paste:
+  rm -rf <tmp>/.session-index/refusals/md1
+
+[bendit] the Stop gate's refusal record <tmp>/.session-index/refusals/md1 is unusable, so it refuses (fail closed). Do not try to remove it yourself: the guards refuse that; the person must.
+
+[bendit] You changed code in pg and it has no verification harness: src/m1.ts, src/m2.ts, src/m3.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-md1
+
+=== once the person removes it, a new turn works as before
+exit 2
+--- stderr
+[bendit] You changed code in pg and it has no verification harness: src/m1.ts, src/m2.ts, src/m3.ts.
+The gate runs <tmp>/pg/.claude/verify-harness (one shell command per line; exit 0 means verified) when a turn ends, once the person has approved it. Everything you need is in this message.
+No test command was found here. Write the command that proves your change into <tmp>/pg/.claude/verify-harness,
+or run /bendit:adopt --detailed to build a harness for this project.
+If verification genuinely does not apply, say why to the user and record it:
+  echo "<one-line reason>" > <tmp>/pg/.claude/.bendit-state/skipped-md1
 

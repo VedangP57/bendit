@@ -424,14 +424,19 @@ It refuses:
   Supabase secret keys and access tokens, GitHub personal access tokens;
 - approving a check (`--trust`), writing bendit's approval list, or
   pre-answering the bendit installer;
-- writing, moving, linking, `chmod`-ing or deleting bendit's own state
-  (`bendit-state-write`): `.claude/.bendit-state/*` and the session index
-  (`~/.cache/bendit/verify-sessions`, `$BENDIT_VERIFY_INDEX`: the `--pre`
-  stamps, the marks log, the refusal record), by a redirection, `tee`, `cp`
-  into it, `sed -i`, an interpreter one-liner, `find -delete`, `xargs`, or any
-  write run after a `cd` into it. Reading is allowed, and so is writing the
-  skip note `skipped-<session>`, the gate's own escape. Not caught: a path
-  built inside a script or held in a variable set by an earlier call;
+- any command that names bendit's own state (`bendit-state-write`, by
+  reference): `.claude/.bendit-state/*`, and everything under bendit's cache
+  and config folders (`~/.cache/bendit`, `~/.config/bendit`, `$BENDIT_CACHE`,
+  `$BENDIT_CONFIG_DIR`, `$BENDIT_VERIFY_INDEX`: the `--pre` stamps, the marks
+  log, the refusal record, `trusted-harnesses.json`, `ports.json`), unless the
+  command only reads: cat, less, more, head, tail, ls, stat, wc, file, grep,
+  rg, ag, jq, test, diff, cmp, git check-ignore/status/log/show/diff/ls-files,
+  with no output option or redirection into the state. `mkdir`, `cp`, `tar`
+  and an interpreter whose code names it are refused; a redirection into it
+  refuses on any command. Words are judged after quotes, escapes, variables
+  set in the same command, braces, `~` and case are resolved. Allowed: the
+  skip note `skipped-<session>`, the gate's own escape, and running bendit's
+  own scripts from the installer's copy. Not caught: a path a program assembles from pieces at run time, or that a script file the command runs builds; a path held in a variable set by an earlier call; a list of paths fed through a `while read` loop; and deleting a folder far above a repo's state;
 - any command that names bendit-flow's store (`flow-db-access`):
   `bendit-flow.db` (and its `-wal`, `-shm`, `-journal`), the bendit-flow home
   (`~/.bendit-flow`, `$HOME/.bendit-flow`, a user home's `.bendit-flow`,
@@ -570,7 +575,9 @@ you see "verification skipped: …". A stop that arrives after a Stop hook
 already refused this turn (`stop_hook_active`, set by this gate or by another,
 such as bendit-flow's continue-workflow) is refused again only when something
 was marked since this gate's last refusal (or it has not refused yet), at most
-3 times a turn; its count lives in the session index (`refusals/<session>`).
+3 times a turn; its count lives in the session index (`refusals/<session>`). A
+record the gate cannot use (a folder, a link, unreadable or unwritable) is
+treated as tampering: the gate refuses and asks you to remove it.
 Otherwise it is allowed, shown to you, and recorded in
 `.claude/.bendit-state/let-through-<session>`, which the session brief counts
 ("N turns ended with code NOT verified in the last 7 days"). Any stop that rests on evidence a file could fake is said to

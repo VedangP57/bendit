@@ -29,11 +29,14 @@ own data.
   bendit-flow's own guard (best effort; see Known limits).
 - **bendit guards its own state.** An Edit, Write, MultiEdit or NotebookEdit
   to `.claude/.bendit-state/*`, the session index (the `--pre` stamps, the marks
-  log, the Stop gate's refusal record) or `trusted-harnesses.json` is refused,
-  and so is a shell command that writes, moves or deletes them (new rule
-  `bendit-state-write`). Reading stays allowed, and so does the skip note the
-  Stop gate asks for. Best effort for the shell: a path built inside a script
-  or held in a variable from an earlier call is not caught.
+  log, the Stop gate's refusal record), `trusted-harnesses.json` or anything else
+  under bendit's cache and config folders is refused. So is any shell command
+  that names them (new rule `bendit-state-write`) unless it only reads them:
+  cat, less, head, tail, ls, stat, wc, file, grep, rg, ag, jq, test, diff,
+  cmp and read-only git. The skip note the Stop gate asks for stays writable,
+  and bendit's own code can still be run from the installer's copy. If the
+  Stop gate's refusal record is not a file it can use, the gate refuses and
+  asks you to remove it. Best effort for the shell: not caught are a path a program assembles from pieces at run time, or that a script file the command runs builds; a path held in a variable set by an earlier call; a list of paths fed through a `while read` loop; and deleting a folder far above a repo's state.
 - **A second refusal on progress, and an unverified-turn count.** When a Stop
   hook already refused this turn (bendit's own gate, or bendit-flow's
   continue-workflow), bendit's Stop gate refuses again if code changed since its

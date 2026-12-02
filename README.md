@@ -276,7 +276,7 @@ What is a wall and what is a suggestion:
 | **Enforced** | zsh word-splitting mistakes (`for f in $files`) | when your shell is zsh |
 | **Enforced** | parsing the output of `ls` | when setup found `ls` is an alias or function (recorded in `.claude/bendit.json`) |
 | **Enforced** | edits to generated `*.gen.*` files; allocations in `*.hot.*` files | when you name files that way |
-| **Enforced** | writes to bendit's own state (what changed, what verified it, your approvals); reading is fine | always |
+| **Enforced** | writes to bendit's own state (what changed, what verified it, your approvals); reading is fine | always for edits; for shell commands, best effort (it reads the command's text) |
 | **Check** | every guard can still run and refuse | every session start, and `/bendit:doctor` |
 | Advice | notes after edits; a warning when a command hid its errors and printed nothing; a start-of-session brief | after each edit or command; the brief per project |
 | Advice | skills: `checks-that-can-lie`, `engineering-habits`, `blast-radius`, `encode-lessons-in-structure`, and `ux-design-laws` for web apps | loaded when relevant |
@@ -351,9 +351,12 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
 ## What it does not protect against
 
 - **It is not a sandbox or a security boundary.** It is built for a
-  well-meaning but hasty agent, not a malicious one. Edits and shell commands
-  that name bendit's own state files are refused, but an agent set on lying can
-  still forge them from inside a script or through a path held in a variable.
+  well-meaning but hasty agent, not a malicious one. Edits to bendit's own
+  state files are refused, and so is any shell command that names them, unless
+  it only reads them. An agent set on lying can still forge them: from a
+  program that assembles the path from pieces, from a script file it runs,
+  through a path held in a variable from an earlier command, or through a list
+  of paths fed to a `while read` loop.
 - **The shell guard is a best effort against an agent that is deliberately
   trying to get around it.** It reads the text of a command and judges it
   from the pieces it can know. An agent set on dodging it can often find a

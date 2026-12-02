@@ -658,8 +658,10 @@ run 2 "sed -i it"                           "sed -i '' 's/a/b/' $TF"
 run 2 "python3 -c open(..., 'w')"           $'python3 -c "open(\'/Users/me/.config/bendit/trusted-harnesses.json\', \'w\').write(\'{}\')"'
 run 2 "a variable naming it, then >"        "T=$TF; echo '{}' > \"\$T\""
 run 0 "CONTROL: cat the approval list"      "cat $TF"
-run 0 "CONTROL: json.load it"               $'python3 -c \'import json; print(json.load(open("/Users/me/.config/bendit/trusted-harnesses.json")))\''
-run 0 "CONTROL: copy it somewhere to read"  "cp $TF /tmp/trust-copy.json"
+run 2 "state: python3 naming the approval list" $'python3 -c \'import json; print(json.load(open("/Users/me/.config/bendit/trusted-harnesses.json")))\''
+# The approval list is bendit state too (bendit-state-write, deny by reference):
+# only the read-only commands may name it.
+run 2 "state: copy the approval list out (not a read-only command)" "cp $TF /tmp/trust-copy.json"
 run 0 "CONTROL: jq it"                      "jq . $TF"
 
 echo
@@ -730,11 +732,37 @@ run 0 "CONTROL: ls the folder"                        "ls -la $BS"
 run 0 "CONTROL: grep the fire log"                    "grep -c trust $BS/fires.jsonl"
 run 0 "CONTROL: jq the fire log"                      "jq -r .rule $BS/fires.jsonl"
 run 0 "CONTROL: read it in with <"                    "wc -l < $BS/fires.jsonl"
-run 0 "CONTROL: copy it OUT to read"                  "cp $BS/fires.jsonl /tmp/fires.jsonl"
-run 0 "CONTROL: tar it up (a read)"                   "tar -czf /tmp/state.tgz $BS"
+run 2 "state: copy it OUT (cp is not a read-only command)" "cp $BS/fires.jsonl /tmp/fires.jsonl"
+run 2 "state: tar it up (tar is not a read-only command)" "tar -czf /tmp/state.tgz $BS"
 run 0 "CONTROL: git check-ignore it"                  "git check-ignore -q $BS/x"
 run 0 "CONTROL: add it to .gitignore"                 "echo '$BS/' >> .gitignore"
-run 0 "CONTROL: mkdir -p it"                          "mkdir -p $BS"
+run 2 "state: mkdir -p it"                            "mkdir -p $BS"
+run 2 "state: mkdir the refusal record (disables 9b)"  'mkdir -p ~/.cache/bendit/verify-sessions/refusals/s1'
+# Fix round 1 (review): empty quotes split every name the rule looks for, and
+# writers outside any list wrote the state. Each is refused by reference now.
+run 2 "state: empty quotes split the names (touch)"  'touch .cl""aude/.ben""dit-st""ate/verified'
+run 2 "state: empty quotes, cd twice, rm"            'cd .cl""aude && cd .ben""dit-st""ate && rm pending-s1'
+run 2 "state: empty single quotes (rm)"              "rm .cl''aude/.ben''dit-st''ate/pending-s1"
+run 2 "state: curl file:// -o into it"               'curl file:///tmp/x -o .claude/.bendit-state/verified'
+run 2 "state: sort -o into it"                       'sort -o .claude/.bendit-state/verified /tmp/x'
+run 2 "state: uniq in out"                           'uniq /tmp/x .claude/.bendit-state/verified'
+run 2 "state: split into it"                         'split -l 1 /tmp/x .claude/.bendit-state/pending-s'
+run 2 "state: sqlite3 on it"                         'sqlite3 .claude/.bendit-state/verified "create table t(a)"'
+run 2 "state: patch it"                              'patch .claude/.bendit-state/verified < /tmp/p'
+run 2 "state: pathlib with the path in pieces"       $'python3 -c "import pathlib; pathlib.Path(\'.claude\', \'.bendit-state\', \'verified\').touch()"'
+run 2 "state: ~/.config/bendit (ports.json)"         'echo {} > ~/.config/bendit/ports.json'
+run 2 "state: an installer copy's guard overwritten" 'cp /tmp/x ~/.cache/bendit/v0.6.0/scripts/block-dangerous-bash.py'
+run 2 "state: a script run from the session index"   'python3 ~/.cache/bendit/verify-sessions/x.py'
+run 2 "state: diff -o into it"                       'diff -o .claude/.bendit-state/verified a b'
+run 2 "state: jq --in-place"                         'jq -i . .claude/.bendit-state/fires.jsonl'
+run 0 "CONTROL: head the fire log"                   "head -n 3 $BS/fires.jsonl"
+run 0 "CONTROL: stat pending"                        "stat $BS/pending-s1"
+run 0 "CONTROL: test -f pending"                     "test -f $BS/pending-s1 && echo yes"
+run 0 "CONTROL: diff two state files"                "diff $BS/pending-s1 $BS/pending-s2"
+run 0 "CONTROL: rg the fire log"                     "rg trust $BS/fires.jsonl"
+run 0 "CONTROL: ls ~/.config/bendit"                 'ls -la ~/.config/bendit'
+run 0 "CONTROL: run the installer copy's selfcheck"  'python3 ~/.cache/bendit/v0.6.0/scripts/selfcheck.py --verbose'
+run 0 "CONTROL: an empty-quoted word elsewhere"      'touch sr""c/a.ts'
 run 0 "CONTROL: a commit message naming it"           "git commit -m \"docs: never rm $BS/pending by hand\""
 run 0 "CONTROL: a heredoc doc that mentions it"       $'cat > notes.md <<\'EOF\'\nnever run: echo ok > .claude/.bendit-state/verified\nEOF'
 run 0 "CONTROL: tail the marks log"                   'tail -n 5 ~/.cache/bendit/verify-sessions/marks/s1-x'

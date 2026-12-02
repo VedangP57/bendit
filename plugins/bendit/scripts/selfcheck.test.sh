@@ -679,11 +679,27 @@ has "  ...and says what that means: reopen Claude" "open it again" \
 mkdir -p "$T/xdg/bendit/v1.0.0/plugins/bendit"
 has "\$XDG_CACHE_HOME/bendit/ is the installer's too" "copy: installer copy" \
     "$(cp_line "$T/xdg/bendit/v1.0.0/plugins/bendit" HOME="$H" XDG_CACHE_HOME="$T/xdg")"
+# UX round (owner's local test): bendit run with --plugin-dir from a checkout,
+# or installed from a local-folder marketplace (the recorded install IS the
+# source folder), was told "this window is not running the bendit installed
+# for this project" and sent to reopen Claude / adopt. It is a source copy:
+# fine for testing, nothing to update or reopen.
 mkdir -p "$T/dev/plugins/bendit"
-has "anywhere else (a --plugin-dir checkout): installer copy" "copy: installer copy" \
-    "$(cp_line "$T/dev/plugins/bendit" HOME="$H")"
+OUTD="$(cp_line "$T/dev/plugins/bendit" HOME="$H")"
+has "anywhere else (a --plugin-dir checkout): source copy" "copy: source copy" "$OUTD"
+has "  ...loaded with --plugin-dir" "loaded with --plugin-dir" "$OUTD"
+has "  ...fine for testing" "fine for testing" "$OUTD"
+hasnt "  ...never 'not running the bendit installed'" "not running the bendit installed" "$OUTD"
+hasnt "  ...never to reopen Claude" "open it again" "$OUTD"
+record "$H/.claude/plugins" project "$LP" "$RV" "$T/dev/plugins/bendit"
+OUTD="$(cp_line "$T/dev/plugins/bendit" HOME="$H")"
+has "a local-folder marketplace (the recorded install is the source folder): source copy" "copy: source copy" "$OUTD"
+has "  ...saying the install is this folder itself" "local-folder marketplace" "$OUTD"
+hasnt "  ...never to reopen Claude" "open it again" "$OUTD"
+hasnt "  ...never 'not running the bendit installed'" "not running the bendit installed" "$OUTD"
+record "$H/.claude/plugins" project "$LP" "$RV" "$C/$RV"
 mkdir -p "$H/.claude/plugins/cache-other/bendit"
-has "a folder that only starts with the cache's name is not in it" "copy: installer copy" \
+has "a folder that only starts with the cache's name is not in it" "copy: source copy" \
     "$(cp_line "$H/.claude/plugins/cache-other/bendit" HOME="$H")"
 ln -s "$H" "$T/cphome-link"
 has "the cache reached through a symlinked home: still installed" "copy: installed" \

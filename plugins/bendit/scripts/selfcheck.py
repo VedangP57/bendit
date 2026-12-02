@@ -49,13 +49,15 @@ older than 30 days are removed. No id, or no marker: never "live"; a marker
 folder that cannot be written is named ("can't write <folder>"). A second line,
 `live test: run|skip`, says whether `git push --force bendit-probe HEAD` is
 harmless here: only while no git remote, file or folder is named bendit-probe.
-Between those two, `copy: installed|installer copy|other copy (...)` says
-whether the bendit running is the one Claude Code recorded for THIS project at
-project scope (installPath the same folder, same version) -- the only copy a
-reopened window is known to run -- or the installer's download (under
-${BENDIT_CACHE:-${XDG_CACHE_HOME:-~/.cache}/bendit}/, loaded with --plugin-dir
-as bendit@inline) or any folder outside Claude's plugin cache (`installer
-copy`), or some other copy in that cache (`other copy`). In a git worktree the
+Between those two, `copy: installed|installer copy|source copy|other copy
+(...)` says whether the bendit running is the one Claude Code recorded for THIS
+project at project scope (installPath the same folder, same version) -- the
+only copy a reopened window is known to run -- or the installer's download
+(under ${BENDIT_CACHE:-${XDG_CACHE_HOME:-~/.cache}/bendit}/, loaded with
+--plugin-dir as bendit@inline: `installer copy`), any other folder outside
+Claude's plugin cache (a checkout run with --plugin-dir, or a local-folder
+marketplace whose install is that folder: `source copy`, fine for testing),
+or some other copy in that cache (`other copy`). In a git worktree the
 main checkout's project install is the one Claude Code loads; the worktree's own
 differing record is printed as a `note:` line under it.
 
@@ -658,9 +660,12 @@ def copy_line():
     bendit and the running root is the recorded user-scope install at the
     running version: Claude Code loads that one here too. A project-scope
     install always wins, so with one recorded the user install never counts.
+    `source copy`: any other folder outside Claude's plugin cache -- a checkout
+    run with `claude --plugin-dir`, or a local-folder marketplace whose
+    recorded install is that folder itself. Fine for testing; never "reopen".
     Anything else keeps "reopen Claude": `installer copy` (the installer's
     download, which `bendit` starts with `claude --plugin-dir`, loading as
-    bendit@inline, or any folder outside Claude's plugin cache) or `other copy`
+    bendit@inline) or `other copy`
     (in Claude's plugin cache, but not what this project loads: a user-scope
     copy where a project install exists, another project's, another version,
     or the record could not be read).
@@ -683,18 +688,32 @@ def copy_line():
         version = 'bendit ' + running
     except Exception as e:  # noqa: BLE001 -- the line still says which copy
         running, version = None, f'bendit, version unreadable ({type(e).__name__})'
-    if _under(root, installer):
-        return f"copy: installer copy ({version}, the installer's download at {root}) -- {reopen}"
-    if not _under(root, installed):
-        return f"copy: installer copy ({version}, loaded from {root}, not from Claude's plugin folder) -- {reopen}"
-    project = _this_project()
-    try:
+    def installs():
         import importlib.util
         spec = importlib.util.spec_from_file_location(
             '_installed_versions', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'installed-versions.py'))
         iv = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(iv)
-        everything = iv.load_all(iv.default_plugins_file())
+        return iv, iv.load_all(iv.default_plugins_file())
+
+    if _under(root, installer):
+        return f"copy: installer copy ({version}, the installer's download at {root}) -- {reopen}"
+    if not _under(root, installed):
+        # A folder outside Claude's plugin cache: `claude --plugin-dir <checkout>`,
+        # or a local-folder marketplace, whose recorded install IS the source
+        # folder (UX round: the owner's test was told to reopen and adopt).
+        how = 'loaded with --plugin-dir'
+        try:
+            iv, everything = installs()
+            if any(e['name'] == 'bendit' and e['install'] and iv.same_path(e['install'], root) for e in everything):
+                how = 'installed from a local-folder marketplace: the recorded install is this folder itself'
+        except Exception:  # noqa: BLE001 -- the record only picks the words
+            pass
+        return (f'copy: source copy ({version}, {root}; {how}) -- a source or dev copy: this folder runs as '
+                'it is now, which is fine for testing; nothing to update, no need to reopen Claude')
+    project = _this_project()
+    try:
+        iv, everything = installs()
         projects = [e for e in everything if e['scope'] == 'project']
         mine = iv.installs_for(projects, project, 'bendit')
         users = [e for e in everything if e['scope'] == 'user' and e['name'] == 'bendit']

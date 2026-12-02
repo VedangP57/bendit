@@ -62,11 +62,16 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/installed-versions.py" --root .
    reopened window runs too, at the running version: the copy Claude Code
    recorded for this project at project scope, or `installed` at user scope
    when this project records no project-scope bendit), `installer copy` (the
-   installer's own download, or a folder outside Claude's plugin folder) or
-   `other copy` (another copy in Claude's plugin folder: a user-scope one where
-   this project has its own install, another project's, another version). For
-   the last two, a reopened window runs this project's install instead, which
-   may be another version. When it says `installed` at user scope, add one
+   installer's own download), `source copy` (a checkout run with
+   `claude --plugin-dir`, or a local-folder marketplace whose recorded install
+   is that folder itself) or `other copy` (another copy in Claude's plugin
+   folder: a user-scope one where this project has its own install, another
+   project's, another version). For `installer copy` and `other copy`, a
+   reopened window runs this project's install instead, which may be another
+   version. `source copy` is a source or dev copy, and that is fine for
+   testing: report it as that, never as a WARN, and never tell the person to
+   reopen Claude, update, install or run `/bendit:adopt` because of it; the
+   checkout rows' `no project-scope install recorded` is expected then. When it says `installed` at user scope, add one
    note: `/bendit:adopt` sets bendit up for this project, so every teammate
    gets the same version.
    In a git worktree, Claude Code loads the main checkout's project install,
@@ -191,11 +196,16 @@ is one status block from the list below, then, when anything is still open,
 Never say bendit is active while a guard is OFF. Status blocks, the first that
 applies:
 
-- The live test was refused by bendit, but the `copy:` line says anything other than `installed`
-  (`installer copy`, `other copy`):
+- The live test was refused by bendit, but the `copy:` line says `installer copy` or
+  `other copy`:
 
   > bendit is running in this window, but not the copy installed for this project.
   > Close Claude and open it again in this project, then type /bendit:doctor.
+
+- The live test was refused by bendit, the `copy:` line says `source copy`, and no guard is OFF:
+
+  > bendit is active in this window: it just stopped a test force-push, as it should.
+  > It is running from a source folder (a dev copy), which is fine for testing.
 
 - The live test was refused by bendit, and no guard is OFF:
 

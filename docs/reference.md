@@ -223,7 +223,13 @@ copy of bendit runs in this window:
   (`claude plugin install bendit@bendit` with no `--scope`). A project-scope
   install always wins over a user-scope one.
 - `copy: installer copy`: the installer's own download (started with
-  `claude --plugin-dir`), or a folder outside Claude's plugin folder.
+  `claude --plugin-dir`).
+- `copy: source copy`: any other folder outside Claude's plugin folder: a
+  checkout run with `claude --plugin-dir`, or a local-folder marketplace whose
+  recorded install is that folder itself. A source or dev copy, fine for
+  testing: `/bendit:doctor` does not tell you to reopen Claude, update or run
+  `/bendit:adopt` for it. (`/bendit:adopt` still ends with "reopen Claude",
+  so the window runs the install it sets up.)
 - `copy: other copy`: another copy in Claude's plugin folder (a user-scope one
   where this project has its own install, another project's, another
   version), or the record of installs could not be read.

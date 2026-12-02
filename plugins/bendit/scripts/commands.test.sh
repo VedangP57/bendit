@@ -197,7 +197,12 @@ pin "$DR" 'Exit 2 means the versions could not be read'
 pin "$DR" 'Print each block exactly once: the version and checkout rows live in the table only'
 pin "$DR" 'never paste a tool output back, whole or cut short'
 pin "$DR" '> bendit is running in this window, but not the copy installed for this project.'
-pin "$DR" 'anything other than `installed`'
+pin "$DR" 'the `copy:` line says `installer copy` or'
+# UX round: a --plugin-dir checkout or a local-folder marketplace is a source copy,
+# fine for testing; the doctor never sends it to reopen, update or adopt.
+pin "$DR" '`source copy` is a source or dev copy, and that is fine for'
+pin "$DR" 'reopen Claude, update, install or run `/bendit:adopt` because of it'
+pin "$DR" '> It is running from a source folder (a dev copy), which is fine for testing.'
 pin "$DR" 'Only project-scope installs are compared between checkouts'
 hasnt "$DR" 'claude plugin list'
 pin "$DR" 'This test is not recorded as a refusal'
@@ -250,7 +255,7 @@ PYV
 if [ "$VR" = ok ]; then printf '  ok    every feature in features.FEATURES is named once, as advice or as a guard, in the verdict rule\n'; pass=$((pass+1))
 else printf '  FAIL  the verdict rule does not classify every feature once: %s\n' "$VR"; fail=$((fail+1)); fi
 # Review M1: the report template names every copy: state.
-pin "$REF/quick.md" 'copy: <installed / installer copy / other copy>'
+pin "$REF/quick.md" 'copy: <installed / installer copy / source copy / other copy>'
 # Review M2: the step 6 block itself says --pm is for Node only.
 pin "$REF/quick.md" '# --pm <pm> only for a Node project (leave it out otherwise)'
 

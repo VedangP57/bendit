@@ -179,6 +179,13 @@ own data.
   feature: `ux-design-laws`, `browser-driver`, `session-brief`) or `BLOCKED`
   (a guard this project turned on: `ls-guard`, `primary-checkout-guard`).
   selfcheck's and prove.sh's exit codes are unchanged.
+- **bendit run from a source folder is called that.** With `claude
+  --plugin-dir <checkout>`, or installed from a local-folder marketplace (the
+  install is the source folder itself), `/bendit:doctor` said "this window is
+  not running the bendit installed for this project" and sent you to reopen
+  Claude or run `/bendit:adopt`. Its `copy:` line now says `source copy`: a
+  source or dev copy, fine for testing, nothing to update or reopen. The
+  installer's own download is still `installer copy`.
 - **A refusal shows one line of hook command, not a wall of shell.** Claude
   Code prints the hook's command in front of every refusal, and each bendit
   command was a shell wrapper of about 2,000 characters. The wrapper is now one

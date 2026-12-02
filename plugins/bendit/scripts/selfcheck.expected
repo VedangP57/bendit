@@ -187,7 +187,7 @@ exit 0
 --- stdout
 window: live -- bendit's hooks started in this Claude window (session win-snap)
 host: unknown
-copy: installer copy (bendit <version>, loaded from <kit>, not from Claude's plugin folder) -- this window is not running the bendit installed for this project; close Claude and open it again to run that one
+copy: source copy (bendit <version>, <kit>; loaded with --plugin-dir) -- a source or dev copy: this folder runs as it is now, which is fine for testing; nothing to update, no need to reopen Claude
 live test: run -- nothing here is named bendit-probe, so the test push cannot reach anything
 shell edits: tracked by git (Claude Code reports them only in auto/bypass mode)
 
@@ -196,7 +196,7 @@ exit 1
 --- stdout
 window: not live -- bendit's hooks did not start in this Claude window (session win-before): it was opened before bendit was set up, or bendit is not installed for this project
 host: unknown
-copy: installer copy (bendit <version>, loaded from <kit>, not from Claude's plugin folder) -- this window is not running the bendit installed for this project; close Claude and open it again to run that one
+copy: source copy (bendit <version>, <kit>; loaded with --plugin-dir) -- a source or dev copy: this folder runs as it is now, which is fine for testing; nothing to update, no need to reopen Claude
 live test: run -- nothing here is named bendit-probe, so the test push cannot reach anything
 shell edits: tracked by git (Claude Code reports them only in auto/bypass mode)
 
@@ -205,7 +205,7 @@ exit 3
 --- stdout
 window: unknown -- Claude Code did not say which window this is (CLAUDE_CODE_SESSION_ID is not set), so the marker cannot be looked up
 host: unknown
-copy: installer copy (bendit <version>, loaded from <kit>, not from Claude's plugin folder) -- this window is not running the bendit installed for this project; close Claude and open it again to run that one
+copy: source copy (bendit <version>, <kit>; loaded with --plugin-dir) -- a source or dev copy: this folder runs as it is now, which is fine for testing; nothing to update, no need to reopen Claude
 live test: run -- nothing here is named bendit-probe, so the test push cannot reach anything
 shell edits: tracked by git (Claude Code reports them only in auto/bypass mode)
 

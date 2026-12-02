@@ -41,7 +41,9 @@ mkdirSync(process.env.HOME, { recursive: true });
 const sdk = await import(join(flowRoot, "packages/sdk/src/index.ts"));
 const { memoryStorage } = await import(join(flowRoot, "packages/sdk/src/internal.ts"));
 const { agentAdapters } = await import(join(flowRoot, "packages/core/src/agents/index.ts"));
-const { finishStep, initializeRun, nextStep } = await import(join(flowRoot, "packages/core/src/runs.ts"));
+const { finishStep, initializeRun, nextStep } = await import(
+  join(flowRoot, "packages/core/src/runs.ts")
+);
 
 type Case = {
   id: string;
@@ -104,7 +106,11 @@ const startQaRun = async () => {
   const reply = await nextStep(storage, run, agentAdapters);
   const step = reply.ok && reply.value.kind === "steps" ? reply.value.steps[0] : undefined;
   if (step === undefined) throw new Error(`nextStep: ${JSON.stringify(reply)}`);
-  return { run, nodeRunId: step.nodeRunId as string, runDir: sdk.runDirOf(cwd, "qa-gate") as string };
+  return {
+    run,
+    nodeRunId: step.nodeRunId as string,
+    runDir: sdk.runDirOf(cwd, "qa-gate") as string,
+  };
 };
 
 const relative = (text: string, runDir: string): string =>
@@ -118,25 +124,44 @@ const withGate = async (c: Case) => {
     file,
     `<html><body><script type="application/json" id="report-data">${JSON.stringify(c.report)}</script></body></html>\n`,
   );
-  const artifacts = c.registered ? [{ type: "proof-report", name: "proof-report", path: reportPath }] : [];
+  const artifacts = c.registered
+    ? [{ type: "proof-report", name: "proof-report", path: reportPath }]
+    : [];
   const output = typeof c.output === "string" ? c.output : JSON.stringify(c.output);
-  const done = await finishStep(run.storage, run, nodeRunId, { output, summary: "QA ended." }, artifacts);
+  const done = await finishStep(
+    run.storage,
+    run,
+    nodeRunId,
+    { output, summary: "QA ended." },
+    artifacts,
+  );
   if (done.ok) {
     const status = done.value.status;
     return { accepted: status === "completed", step_status: status, issues: [] };
   }
   const error = done.error;
   if (error.kind !== "validation") {
-    return { accepted: false, step_status: `error:${error.kind}`, issues: [relative(error.message, runDir)] };
+    return {
+      accepted: false,
+      step_status: `error:${error.kind}`,
+      issues: [relative(error.message, runDir)],
+    };
   }
   const issues = (error.issues as Record<string, unknown>[]).map((issue) => {
     const kind = String(issue.kind);
     if (kind === "verifier") {
-      const findings = (issue.findings as { message: string }[]).map((f) => relative(f.message, runDir));
+      const findings = (issue.findings as { message: string }[]).map((f) =>
+        relative(f.message, runDir),
+      );
       return { kind, verifier: issue.verifier, findings };
     }
-    if (kind === "verifier-error") return { kind, verifier: issue.verifier, message: relative(String(issue.message), runDir) };
-    return { kind, ...(issue.path === undefined ? {} : { path: issue.path }), message: relative(String(issue.message), runDir) };
+    if (kind === "verifier-error")
+      return { kind, verifier: issue.verifier, message: relative(String(issue.message), runDir) };
+    return {
+      kind,
+      ...(issue.path === undefined ? {} : { path: issue.path }),
+      message: relative(String(issue.message), runDir),
+    };
   });
   return { accepted: false, step_status: "rejected", issues };
 };
@@ -144,11 +169,15 @@ const withGate = async (c: Case) => {
 // Trusting the claim: the done stands as handed in.
 const withoutGate = (_c: Case) => ({ accepted: true, step_status: "completed", issues: [] });
 
-const flowVersion = JSON.parse(readFileSync(join(flowRoot, ".claude-plugin", "plugin.json"), "utf8")).version;
+const flowVersion = JSON.parse(
+  readFileSync(join(flowRoot, ".claude-plugin", "plugin.json"), "utf8"),
+).version;
 // The commit of the code measured, "-dirty" when plugins/bendit-flow has uncommitted changes.
-const gitOut = (...args: string[]) => execFileSync("git", args, { cwd: flowRoot, encoding: "utf8" }).trim();
+const gitOut = (...args: string[]) =>
+  execFileSync("git", args, { cwd: flowRoot, encoding: "utf8" }).trim();
 const flowCommit =
-  gitOut("rev-parse", "--short", "HEAD") + (gitOut("status", "--porcelain", "--", ".") === "" ? "" : "-dirty");
+  gitOut("rev-parse", "--short", "HEAD") +
+  (gitOut("status", "--porcelain", "--", ".") === "" ? "" : "-dirty");
 try {
   for (const c of doc.cases as Case[]) {
     for (const [arm, outcome] of [

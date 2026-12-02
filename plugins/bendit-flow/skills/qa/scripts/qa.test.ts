@@ -508,10 +508,18 @@ describe("VisualMatchSchema", () => {
   });
 });
 
+// The shape tests are about scenarios, not the verdict: one requirement no check names, NOT
+// VERIFIED, gives a coverage[] that derives PARTIAL, the status they ship by default.
 const shapeReport = (scenarios: unknown[]): string =>
-  `<html><body><script type="application/json" id="report-data">${JSON.stringify({ scenarios })}</script></body></html>`;
+  `<html><body><script type="application/json" id="report-data">${JSON.stringify({
+    scenarios,
+    coverage: [{ req: "R0", scenario: "01", verdict: "NOT VERIFIED" }],
+  })}</script></body></html>`;
 
-const checkShape = (scenarios: unknown[], output: VerifierInput["output"] = { status: "PASS" }) => {
+const checkShape = (
+  scenarios: unknown[],
+  output: VerifierInput["output"] = { status: "PARTIAL" },
+) => {
   const dir = artifactsWith({ report: shapeReport(scenarios) });
   return checkReportShape({
     run: "r",
@@ -928,4 +936,94 @@ describe("checkReportShape", () => {
 
     expect(result).toEqual({ pass: true, findings: [] });
   });
+
+  // The three ways a shipped verdict used to go unchecked; each was accepted before.
+  const shipped = (report: Record<string, unknown>, status = "PASS", registered = true) =>
+    checkReportShape({
+      run: "r",
+      nodeRunId: "nr-1",
+      output: { status },
+      artifacts: registered
+        ? [
+            {
+              type: "proof-report",
+              name: "proof-report",
+              path: reportPath(
+                artifactsWith({
+                  report: `<html><body><script type="application/json" id="report-data">${JSON.stringify(report)}</script></body></html>`,
+                }),
+              ),
+            },
+          ]
+        : [],
+      args: null,
+      nodeInput: null,
+    });
+  const failedR2 = {
+    coverage: [
+      { req: "R1", scenario: "01", verdict: "SUCCESS" },
+      { req: "R2", scenario: "02", verdict: "FAILURE" },
+    ],
+    scenarios: [
+      scenario({ steps: [step({ ...passed, req: ["R1"] })] }),
+      scenario({ n: "02", verdict: "FAILURE", steps: [step({ ...failed, req: ["R2"] })] }),
+    ],
+  };
+  const texts = async (pending: Promise<{ findings: readonly { message: string }[] }>) =>
+    (await pending).findings.map(({ message }) => message);
+
+  test("a report with no top-level verdict is still held to the verdict coverage[] derives", async () => {
+    const found = await texts(shipped(failedR2));
+
+    expect(found).toContain(
+      "the stage returned PASS but coverage[] derives FAIL: return the verdict coverage[] gives",
+    );
+    expect(found.join(" ")).not.toContain("the report's verdict is");
+  });
+
+  test.each(["PASS", "PARTIAL"])(
+    "a %s whose report has no coverage[] rows is rejected",
+    async (status) => {
+      const result = await shipped(
+        { verdict: status, coverage: [], scenarios: [scenario({})] },
+        status,
+      );
+
+      expect(result.pass).toBe(false);
+      expect(result.findings.map(({ message }) => message).join(" ")).toContain(
+        "coverage[] has no rows",
+      );
+    },
+  );
+
+  test("a PASS whose report has no data island at all is rejected", async () => {
+    const dir = artifactsWith({ report: "<html><body>QA passed.</body></html>" });
+    const result = await checkReportShape({
+      run: "r",
+      nodeRunId: "nr-1",
+      output: { status: "PASS" },
+      artifacts: [{ type: "proof-report", name: "proof-report", path: reportPath(dir) }],
+      args: null,
+      nodeInput: null,
+    });
+
+    expect(result.pass).toBe(false);
+  });
+
+  test.each(["PASS", "PARTIAL"])(
+    "a %s that registers no proof-report artifact is rejected",
+    async (status) => {
+      const result = await shipped({ ...failedR2, verdict: "FAIL" }, status, false);
+
+      expect(result.pass).toBe(false);
+      expect(result.findings.map(({ message }) => message).join(" ")).toContain("proof-report");
+    },
+  );
+
+  test.each(["FAIL", "BLOCKED"])(
+    "a %s may register no proof-report, so its bugs or blocker go on",
+    async (status) => {
+      expect(await shipped({}, status, false)).toEqual({ pass: true, findings: [] });
+    },
+  );
 });

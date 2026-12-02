@@ -455,7 +455,7 @@ const rowVerdict = (checks: readonly Record<string, unknown>[]): string => {
 
 const coverageProblems = (data: unknown): readonly string[] => {
   const report = z
-    .looseObject({ coverage: z.unknown(), scenarios: z.unknown() })
+    .looseObject({ coverage: z.unknown().optional(), scenarios: z.unknown().optional() })
     .safeParse(data).data;
   const checks = list(report?.scenarios).flatMap(checksOf);
   const rows = list(report?.coverage);
@@ -490,12 +490,18 @@ const coverageProblems = (data: unknown): readonly string[] => {
   ];
 };
 
+// A key the report leaves out is read as absent, never as a reason to skip the check: a report
+// with no top-level verdict is still held to the verdict coverage[] derives, and a PASS or PARTIAL
+// with no coverage[] rows has nothing to derive it from, so it is refused.
 const verdictProblems = (data: unknown, status: string): readonly string[] => {
   const report = z
-    .looseObject({ coverage: z.unknown(), verdict: z.unknown() })
+    .looseObject({ coverage: z.unknown().optional(), verdict: z.unknown().optional() })
     .safeParse(data).data;
   const coverage = list(report?.coverage);
-  if (coverage.length === 0) return [];
+  if (coverage.length === 0)
+    return [
+      `the stage returned ${status} but coverage[] has no rows, so nothing derives a verdict: give every requirement its coverage row and return the verdict they give`,
+    ];
   const derived = derivedVerdict(coverage);
   const written = text(report?.verdict);
   return [
@@ -517,9 +523,20 @@ export const checkReportShape = async (input: VerifierInput): Promise<VerifierRe
     (artifact): artifact is FileArtifact => artifact.type === "proof-report" && "path" in artifact,
   );
   const shipped = z.looseObject({ status: z.enum(["PASS", "PARTIAL"]) }).safeParse(input.output);
-  if (report === undefined || !shipped.success) return { pass: true, findings: [] };
+  if (!shipped.success) return { pass: true, findings: [] };
+  // A PASS or PARTIAL ships on its report, so a done that registers none has nothing to check.
+  if (report === undefined) {
+    const message = `the stage returned ${shipped.data.status} but registered no proof-report artifact: pass the proof report to done as { type: proof-report, name: proof-report, path }`;
+    return { pass: false, findings: [{ message }] };
+  }
   const data = parseReportData((await readOptional(report.path)) ?? "");
-  const scenarios = list(z.looseObject({ scenarios: z.unknown() }).safeParse(data).data?.scenarios);
+  if (data === null) {
+    const message = `the proof report has no readable report-data island, so nothing shows the ${shipped.data.status}: write the report from the template`;
+    return { pass: false, findings: [{ message, path: report.path }] };
+  }
+  const scenarios = list(
+    z.looseObject({ scenarios: z.unknown().optional() }).safeParse(data).data?.scenarios,
+  );
   const findings: Finding[] = scenarios.flatMap((scenario, i) =>
     shapeProblems(scenario).map((problem) => ({
       message: `scenario ${String(scenario["n"] ?? i + 1)} ${problem}`,

@@ -11,12 +11,12 @@
     "bun": ">=1.4.3"
   },
   "scripts": {
-    "typecheck": "bun run --filter '@bendit-flow/*' typecheck && tsc -p skills/create-workspace && tsc -p skills/ticket-fetcher && tsc -p skills/baseline && tsc -p skills/qa && tsc -p skills/retro && tsc -p skills/fix && tsc -p skills/code-review && tsc -p skills/review-regression-tests && tsc -p skills/learn && tsc -p skills/skill-author && tsc -p skills/skill-audit && tsc -p skills/planning && tsc -p skills/pr-triage && tsc -p skills/pr-reply && tsc -p skills/run-tests && tsc -p skills/test-duplicates && tsc -p skills/audit-sort && tsc -p skills/audit-publish",
+    "typecheck": "bun run --filter '@bendit-flow/*' typecheck && tsc -p skills/create-workspace && tsc -p skills/ticket-fetcher && tsc -p skills/baseline && tsc -p skills/qa && tsc -p skills/retro && tsc -p skills/fix && tsc -p skills/code-review && tsc -p skills/review-regression-tests && tsc -p skills/learn && tsc -p skills/skill-author && tsc -p skills/skill-audit && tsc -p skills/planning && tsc -p skills/pr-triage && tsc -p skills/pr-reply && tsc -p skills/run-tests && tsc -p skills/test-duplicates && tsc -p skills/audit-sort && tsc -p skills/audit-publish && tsc -p ../bendit/evals/bench",
     "test": "scripts/test-env.sh bun test --parallel --timeout 20000 ./packages ./skills ./hooks",
-    "lint": "biome check",
+    "lint": "biome check && cd ../bendit/evals/bench && biome check",
     "check": "bun scripts/check.ts",
     "sdk-types": "bun scripts/sdk-types.ts",
-    "lint:fix": "biome check --write",
+    "lint:fix": "biome check --write && cd ../bendit/evals/bench && biome check --write",
     "cli": "bun --no-env-file packages/cli/src/index.ts",
     "release:version": "bun scripts/version.ts",
     "release:version:node": "node scripts/version.ts",

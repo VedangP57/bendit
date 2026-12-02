@@ -622,7 +622,8 @@ them in *The Return*: that list is what a person releases by hand if no later ro
 **The JSON block** is the stage's output, checked against `qa.output.v1`. Finish the stage by passing it to the
 `done` command with `--output -`, adding
 `--artifact '{"type":"proof-report","name":"proof-report","path":"artifacts/verification/proof-report.html"}'`
-on a round that wrote the report.
+on a round that wrote the report. A PASS or PARTIAL is refused without that artifact, without `coverage[]` rows,
+or when its status is not the verdict `coverage[]` derives.
 
 ```json
 {

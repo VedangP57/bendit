@@ -40,8 +40,14 @@ for (const event of Array.isArray(events) ? events : []) {
   else problems.push(`events.json seq ${seq}: ${built.error}`);
 }
 
-const cut = Bun.spawnSync(["python3", "-I", "-B", join(here, "grade_smoke.py"), "cut-workflow",
-  join(flowRoot, "workflows/quick.yaml")]);
+const cut = Bun.spawnSync([
+  "python3",
+  "-I",
+  "-B",
+  join(here, "grade_smoke.py"),
+  "cut-workflow",
+  join(flowRoot, "workflows/quick.yaml"),
+]);
 let compiled = "not compiled";
 if (cut.exitCode !== 0) problems.push(`cut-workflow failed: ${cut.stderr.toString()}`);
 else {
@@ -54,7 +60,9 @@ else {
     if (ids !== "ticket-fetcher create-workspace implement review-loop commit")
       problems.push(`the cut workflow compiles to other nodes: ${ids}`);
   } catch (error) {
-    problems.push(`the cut workflow does not compile: ${error instanceof Error ? error.message : String(error)}`);
+    problems.push(
+      `the cut workflow does not compile: ${error instanceof Error ? error.message : String(error)}`,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

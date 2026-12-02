@@ -179,6 +179,11 @@ own data.
   feature: `ux-design-laws`, `browser-driver`, `session-brief`) or `BLOCKED`
   (a guard this project turned on: `ls-guard`, `primary-checkout-guard`).
   selfcheck's and prove.sh's exit codes are unchanged.
+- **bendit-flow says when bendit is too old.** With a bendit older than 0.6.0
+  (no `selfcheck.py --json`), the doctor's `bendit` row said only that bendit's
+  self-check "gave no verdict". It now fails with `bendit <version> is older
+  than bendit-flow needs (0.6.0 or newer); update bendit: claude plugin update
+  bendit@bendit`, and a run still refuses to start.
 - **bendit run from a source folder is called that.** With `claude
   --plugin-dir <checkout>`, or installed from a local-folder marketplace (the
   install is the source folder itself), `/bendit:doctor` said "this window is

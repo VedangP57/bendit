@@ -540,6 +540,52 @@ describe("benditCheck", () => {
     expect(row.fix.join(" ")).toContain("bendit@bendit");
   });
 
+  // The owner's local test: bendit 0.5.x has no selfcheck --json, and the row said only "its
+  // self-check gave no verdict". It now says plainly that bendit is too old and how to update it.
+  test.each<[string, string]>([
+    ["0.5.4", "an older minor"],
+    ["0.1.9", "a far older one"],
+  ])(
+    "FAIL naming the update when bendit %s is older than bendit-flow needs (%s)",
+    async (found) => {
+      const { row, report, calls } = await rowFor({
+        [LIST]: { stdout: JSON.stringify([bendit({ version: found })]) },
+        [SELFCHECK]: { code: 0, stdout: "selfcheck: all 12 hooks answered their probe\n" },
+      });
+
+      expect(row).toMatchObject({ name: "bendit", status: "fail" });
+      expect(verdict(report)).toBe("BLOCKED bendit");
+      expect(row.detail).toBe(
+        `bendit ${found} is older than bendit-flow needs (0.6.0 or newer); update bendit: claude plugin update bendit@bendit`,
+      );
+      expect(calls.join("\n")).not.toContain("selfcheck.py");
+    },
+  );
+
+  test.each<[string]>([["0.6.0"], ["0.6.1"], ["0.10.0"], ["1.0.0"]])(
+    "CONTROL: bendit %s is new enough, and its READY self-check passes",
+    async (found) => {
+      const { row } = await rowFor({
+        [LIST]: { stdout: JSON.stringify([bendit({ version: found })]) },
+        [SELFCHECK]: READY,
+      });
+
+      expect(row).toMatchObject({ name: "bendit", status: "ok" });
+      expect(row.detail).not.toContain("older than");
+    },
+  );
+
+  test("CONTROL: a new-enough bendit whose self-check prints no verdict still fails as before", async () => {
+    const { row } = await rowFor({
+      [LIST]: { stdout: JSON.stringify([bendit()]) },
+      [SELFCHECK]: { code: 0, stdout: "selfcheck: all 12 hooks answered their probe\n" },
+    });
+
+    expect(row.status).toBe("fail");
+    expect(row.detail).toContain("its self-check gave no verdict");
+    expect(row.detail).not.toContain("older than");
+  });
+
   test("a failing self-check names the hook that is off", async () => {
     const { row } = await rowFor({
       [LIST]: { stdout: JSON.stringify([bendit()]) },

@@ -120,6 +120,26 @@ const findBendit = (listJson: string, root: string) => {
   );
 };
 
+// The oldest bendit bendit-flow can run with: its self-check prints a verdict per hook
+// (selfcheck.py --json) from 0.6.0 on, and bendit and bendit-flow ship together from there.
+const MIN_BENDIT = "0.6.0";
+const UPDATE_BENDIT = "claude plugin update bendit@bendit";
+
+// major.minor.patch of a version (a pre-release suffix ignored), or undefined when unreadable.
+const versionParts = (version: string): readonly [number, number, number] | undefined => {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined;
+};
+
+// Is VERSION older than MIN? An unreadable version is not called older: the self-check decides.
+const olderThan = (version: string, min: string): boolean => {
+  const a = versionParts(version);
+  const b = versionParts(min);
+  if (a === undefined || b === undefined) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return (a[i] ?? 0) < (b[i] ?? 0);
+  return false;
+};
+
 // bendit's self-check as JSON (selfcheck.py --json): a verdict, and one row per hook with its
 // tier (a required guard, or optional advice) and result. READY: every hook answered; DEGRADED:
 // only optional advice hooks did not; BLOCKED: a guard is off or could not be checked.
@@ -228,6 +248,12 @@ export const benditCheck = (
     if (found === undefined) {
       return fail(
         "bendit is not installed and on for this repository, so runs would have no guards",
+      );
+    }
+    if (olderThan(found.version, MIN_BENDIT)) {
+      return fail(
+        `bendit ${found.version} is older than bendit-flow needs (${MIN_BENDIT} or newer); ` +
+          `update bendit: ${UPDATE_BENDIT}`,
       );
     }
     const problem = launchProblem(await launchLayers(root, env, launch));

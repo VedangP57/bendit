@@ -301,7 +301,10 @@ def _settings_after(path: str, ti: dict, cwd):
 # their own variables too -- PERL5OPT=-MEvil ended the perl wall-clock wrapper
 # before it ran Python. SHELL and TMPDIR change what the guards assume.
 _ENV_EXACT = frozenset({'PATH', 'HOME', 'BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS', 'SHELL', 'TMPDIR'})
-_ENV_PREFIX = ('PYTHON', 'BENDIT_', 'PERL', 'LD_', 'DYLD_', 'GIT_', 'XDG_', 'CLAUDE_')
+# Closing check: bendit-flow's hooks are a compiled Bun binary, which obeys
+# BUN_OPTIONS (`--preload evil.ts`); NODE_* and npm's config are the family.
+_ENV_PREFIX = ('PYTHON', 'BENDIT_', 'PERL', 'LD_', 'DYLD_', 'GIT_', 'XDG_', 'CLAUDE_',
+               'BUN_', 'NODE_', 'NPM_CONFIG_')
 
 
 def _guarded_env(key) -> bool:
@@ -331,7 +334,7 @@ def settings_problem(path: str, ti: dict, cwd):
         if _guarded_env(k) and (k not in env_was or env_was[k] != v):
             return (f'set `env.{k}`, which changes what bendit\'s hooks run or read (PATH, HOME, '
                     f'TMPDIR, SHELL, BASH_ENV, ENV, SHELLOPTS, and PYTHON*, PERL*, LD_*, DYLD_*, GIT_*, '
-                    f'XDG_*, CLAUDE_*, BENDIT_*)')
+                    f'XDG_*, CLAUDE_*, BENDIT_*, BUN_*, NODE_*, NPM_CONFIG_*)')
     for name in set(was) | set(now):
         if str(name).casefold().startswith('bendit'):
             if was.get(name) is not False and now.get(name, None) in (False, None) and name in was:

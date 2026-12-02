@@ -25,7 +25,7 @@ import {
 import { questionGuard, recordGuard, recordResumed, runPreToolUse } from "../hooks/pre-tool-use.ts";
 import { sessionStartHandlers } from "../hooks/session-start.ts";
 import { continueWorkflow, offerLearn, runStop } from "../hooks/stop.ts";
-import { parseQuestionCall, refuseOnCrash, shellQuote } from "./common.ts";
+import { parseQuestionCall, refuseOnCrash, shellQuote, withCleanEnv } from "./common.ts";
 
 const HOOK_TIMEOUT_S = 30;
 const SHELL_TOOLS = ["Bash", "shell", "exec_command", "local_shell"] as const;
@@ -283,9 +283,11 @@ type Handler = Readonly<{ name: string; advisory?: true }>;
 
 // A safety PreToolUse handler's command refuses the call even when it cannot run.
 const hookToml = (orchestrateArgv: readonly string[], event: string, handler: Handler): string => {
-  const cmd = [...orchestrateArgv, "hook", event, "--agent", "codex", "--handler", handler.name]
-    .map(shellQuote)
-    .join(" ");
+  const cmd = withCleanEnv(
+    [...orchestrateArgv, "hook", event, "--agent", "codex", "--handler", handler.name]
+      .map(shellQuote)
+      .join(" "),
+  );
   const guarded =
     event === HOOK_COMMANDS.PreToolUse && handler.advisory !== true
       ? refuseOnCrash(cmd, handler.name)

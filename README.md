@@ -484,7 +484,7 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
   that changes what bendit's hooks run with
   (`PATH`, `HOME`, `TMPDIR`, `SHELL`, `BASH_ENV`, `ENV`, `SHELLOPTS`,
   `BASHOPTS`, and any `PYTHON*`, `PERL*`, `LD_*`, `DYLD_*`, `GIT_*`, `XDG_*`,
-  `CLAUDE_*` or `BENDIT_*` key) are refused. Every hook runs
+  `CLAUDE_*`, `BENDIT_*`, `BUN_*`, `NODE_*` or `NPM_CONFIG_*` key) are refused. Every hook runs
   `python3 -I -S`, which ignores `PYTHON*` variables and site packages, under
   a perl wall clock that ignores `PERL5OPT`, `PERL5LIB`, `PERLLIB` and
   `PERL5DB`, and never reads compiled code (`.pyc`) for bendit's own modules. With

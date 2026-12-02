@@ -249,6 +249,12 @@ chk "R-6 CONTROL: Write removes the guarded key"     "$(sw "$SS/repo/.claude/set
 for k in PERL5OPT PERL5LIB PERLLIB PERL5DB LD_PRELOAD LD_LIBRARY_PATH DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH GIT_CONFIG_GLOBAL GIT_EXEC_PATH BASH_ENV ENV SHELLOPTS CLAUDE_CODE_SHELL_PREFIX XDG_DATA_HOME; do
   chk "N-1: Write sets env.$k"   "$(sw "$SS/repo/.claude/settings.local.json" "{\"env\": {\"$k\": \"/tmp/x\"}}" | sx2)" "2"
 done
+# Closing check (final re-review 2): bendit-flow's hooks are a compiled Bun
+# binary, which obeys BUN_OPTIONS (`--preload evil.ts`); NODE_* and npm's
+# config are the same family. Case and a trailing space do not hide a key.
+for k in BUN_OPTIONS bun_options Bun_Config_Preload BUN_CONFIG_REGISTRY NODE_OPTIONS node_options "NODE_OPTIONS " NODE_PATH NPM_CONFIG_SCRIPT_SHELL npm_config_script_shell; do
+  chk "closing: Write sets env.$k"   "$(sw "$SS/repo/.claude/settings.local.json" "{\"env\": {\"$k\": \"/tmp/x\"}}" | sx2)" "2"
+done
 chk "R-6 CONTROL: Write env with an app's own key" "$(sw "$SS/repo/.claude/settings.local.json" '{"env": {"MY_APP_URL": "http://x"}}' | sx2)" "0"
 rm -rf "$SS"
 

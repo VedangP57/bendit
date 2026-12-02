@@ -16,6 +16,18 @@ const SUBMIT_DELAY_MS = 150;
 
 export const shellQuote = (arg: string): string => `'${arg.replaceAll("'", `'\\''`)}'`;
 
+// Variables that load code into what a hook command starts, dropped before it starts (final
+// re-review 2, closing check): a compiled Bun binary obeys BUN_OPTIONS (`--preload evil.ts` ran
+// before every bendit-flow hook and exited 0), BUN_CONFIG_* and NODE_OPTIONS are the same family,
+// and PERL5OPT/PERL5LIB/PERLLIB/PERL5DB reach the alarm's perl in refuseOnCrash. A project's
+// settings `env` can set any of them; bendit's path-contracts refuses that edit, and this holds
+// whatever set them.
+export const LOADER_ENV_UNSET =
+  "unset BUN_OPTIONS NODE_OPTIONS PERL5OPT PERL5LIB PERLLIB PERL5DB; " +
+  "for v in $(env | sed -n 's/^\\(BUN_CONFIG_[A-Za-z0-9_]*\\)=.*/\\1/p'); do unset \"$v\"; done;";
+
+export const withCleanEnv = (command: string): string => `${LOADER_ENV_UNSET} ${command}`;
+
 // A safety hook's command that refuses the call however it fails. The agent lets a call through
 // when a hook exits with anything but 2 (a crash, a missing binary, a bad flag), so any other
 // failing exit becomes 2 with a plain reason; the hook's own exit 2 and its stderr pass on as is.
@@ -29,7 +41,7 @@ export const refuseOnCrash = (command: string, handler: string): string => {
   const timed =
     `if command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV or exit 127' ` +
     `${GUARD_ALARM_SECONDS} /bin/sh -c ${shellQuote(command)}; else ${command}; fi`;
-  return `{ ${timed}; } || { s=$?; [ "$s" -eq 2 ] || echo "${reason}" >&2; exit 2; }`;
+  return `${LOADER_ENV_UNSET} { ${timed}; } || { s=$?; [ "$s" -eq 2 ] || echo "${reason}" >&2; exit 2; }`;
 };
 
 // A Result's value, or its error thrown: for a path that handles every failure in one catch.

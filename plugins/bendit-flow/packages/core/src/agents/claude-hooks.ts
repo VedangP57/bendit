@@ -42,6 +42,7 @@ import {
   QuestionInputSchema,
   refuseOnCrash,
   shellQuote,
+  withCleanEnv,
 } from "./common.ts";
 
 const HOOK_TIMEOUT_S = 30;
@@ -428,9 +429,11 @@ const claudeHooks = () =>
 
 const hookEntry = (orchestrateArgv: readonly string[], event: string, handler: string) => ({
   type: "command",
-  command: [...orchestrateArgv, "hook", event, "--agent", "claude", "--handler", handler]
-    .map(shellQuote)
-    .join(" "),
+  command: withCleanEnv(
+    [...orchestrateArgv, "hook", event, "--agent", "claude", "--handler", handler]
+      .map(shellQuote)
+      .join(" "),
+  ),
   timeout: HOOK_TIMEOUT_S,
 });
 
@@ -449,7 +452,7 @@ const STATUSLINE_REFRESH_S = 5;
 
 const statusLineEntry = (orchestrateArgv: readonly string[]) => ({
   type: "command",
-  command: [...orchestrateArgv, "statusline"].map(shellQuote).join(" "),
+  command: withCleanEnv([...orchestrateArgv, "statusline"].map(shellQuote).join(" ")),
   refreshInterval: STATUSLINE_REFRESH_S,
 });
 

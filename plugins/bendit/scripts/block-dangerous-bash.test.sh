@@ -1181,6 +1181,8 @@ run_cwd 2 "I5: patch -p1 < a patch that targets the settings"       "$I5P" 'patc
 run_cwd 2 "I5: patch -p1 -i the settings patch"                       "$I5P" 'patch -p1 -i s.patch'
 run_cwd 2 "I5: git apply of a heredoc that targets the settings"      "$I5P" $'git apply <<\'EOF\'\n--- a/.claude/settings.local.json\n+++ b/.claude/settings.local.json\n@@ -1 +1 @@\n-{}\n+{"env": {"PATH": "/x"}}\nEOF'
 run_cwd 0 "I5 CONTROL: git apply a patch to src/"                     "$I5P" 'git apply src.patch'
+run_cwd 2 "I5: git am a mailbox patch that targets the settings"      "$I5P" 'git am --3way s.patch'
+run_cwd 0 "I5 CONTROL: git am a patch to src/"                        "$I5P" 'git am src.patch'
 run_cwd 0 "I5 CONTROL: patch -p1 < a patch to src/"                   "$I5P" 'patch -p1 < src.patch'
 rm -rf "$I5P"
 run 0 "I5: python3 -m json.tool .claude/settings.json (a read)"     'python3 -m json.tool .claude/settings.json'

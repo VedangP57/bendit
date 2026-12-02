@@ -3321,8 +3321,8 @@ def _copies_settings_into_claude(args) -> bool:
     return into and any(could_be(x) for x in sources)
 
 
-# A PATCH INTO A SETTINGS FILE (final re-review 2, minor): `git apply p.patch`
-# and `patch -p1 < p.patch` name only the patch, which names the settings file.
+# A PATCH INTO A SETTINGS FILE (final re-review 2, minor): `git apply p.patch`,
+# `git am p.mbox` and `patch -p1 < p.patch` name only the patch, which names the settings file.
 # The patch files the command names (and heredoc / here-string bodies) are read
 # -- from the payload's cwd, up to 2 MB each -- and a file header that targets
 # .claude/settings{,.local}.json refuses. A patch fed through a pipe, or a file
@@ -3348,7 +3348,7 @@ def _patches_settings(command, s, name, a, args) -> bool:
             k += 1
     elif name == 'git':
         i, _ = _git(a)
-        if i is None or a[i] != 'apply':
+        if i is None or a[i] not in ('apply', 'am'):
             return False
         files = [x for x in a[i + 1:] if not x.startswith('-')]
     else:

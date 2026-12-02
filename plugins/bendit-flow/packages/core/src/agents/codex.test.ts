@@ -13,7 +13,7 @@ import { join } from "node:path";
 import type { ITerminal, ITerminalHost, TerminalSpec } from "@bendit-flow/sdk";
 import * as z from "zod";
 import { codexArgs, codexProvider, codexRunArgs, redactCodexRunArgs } from "./codex.ts";
-import { refuseOnCrash } from "./common.ts";
+import { refuseOnCrash, withCleanEnv } from "./common.ts";
 
 const ARGV = ["/b", "/o.ts"];
 
@@ -31,8 +31,11 @@ describe("codexArgs", () => {
     ]);
     for (const override of overrides) expect(override).toContain("--agent");
     expect(overrides.join("\n")).toContain("'codex'");
+    const linkSession = withCleanEnv(
+      "'/b' '/o.ts' 'hook' 'session-start' '--agent' 'codex' '--handler' 'link-session'",
+    );
     expect(overrides[0]).toBe(
-      `hooks.SessionStart=[{hooks = [{type = "command", command = "'/b' '/o.ts' 'hook' 'session-start' '--agent' 'codex' '--handler' 'link-session'", timeout = 30}]}]`,
+      `hooks.SessionStart=[{hooks = [{type = "command", command = ${JSON.stringify(linkSession)}, timeout = 30}]}]`,
     );
     expect(overrides[2]).toContain(`matcher = "Bash|shell|exec_command|local_shell|apply_patch"`);
     expect(overrides[2]).toContain("'record-guard'");
@@ -50,7 +53,7 @@ describe("codexArgs", () => {
     const args = codexArgs({ orchestrateArgv: ARGV, prompt: "go" });
     const preToolUse = args.find((arg) => arg.startsWith("hooks.PreToolUse=")) ?? "";
     const command = (handler: string) =>
-      `'/b' '/o.ts' 'hook' 'pre-tool-use' '--agent' 'codex' '--handler' '${handler}'`;
+      withCleanEnv(`'/b' '/o.ts' 'hook' 'pre-tool-use' '--agent' 'codex' '--handler' '${handler}'`);
 
     for (const handler of ["record-guard", "question-guard"]) {
       expect(preToolUse).toContain(

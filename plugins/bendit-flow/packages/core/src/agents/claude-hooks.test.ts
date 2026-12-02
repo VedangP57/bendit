@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { existsSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,7 +30,13 @@ import {
 import { continueWorkflow, stopHandlers } from "../hooks/stop.ts";
 import { recordAgentError } from "../hooks/stop-failure.ts";
 import { claudeAdapter, claudeSettings, readClaudeTranscript } from "./claude-hooks.ts";
-import { GUARD_ALARM_SECONDS, refuseOnCrash } from "./common.ts";
+import {
+  GUARD_ALARM_SECONDS,
+  LOADER_ENV_UNSET,
+  refuseOnCrash,
+  shellQuote,
+  withCleanEnv,
+} from "./common.ts";
 // Hand-written, not captured from a live session: whether Claude fills tool_input.answers or
 // tool_response.answers is still unproven.
 import CLAUDE_POST_TOOL_USE_ASK from "./fixtures/claude-post-tool-use-ask.synthetic.json";
@@ -64,6 +71,58 @@ describe("refuseOnCrash", () => {
     expect(quick.status).toBe(0);
     const refuses = spawnSync("/bin/sh", ["-c", short("echo no >&2; exit 2")], { input: "{}" });
     expect(refuses.status).toBe(2);
+  });
+});
+
+// Final re-review 2, closing check: a compiled Bun binary obeys BUN_OPTIONS, so
+// `--preload evil.ts` ran before every bendit-flow hook (and PERL5OPT before the
+// alarm's perl). Each hook command now drops those variables first.
+describe("withCleanEnv", () => {
+  test("a preload set through BUN_OPTIONS, NODE_OPTIONS or BUN_CONFIG_* does not run in a hook command", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "bun-options-"));
+    const marker = join(dir, "ran");
+    const evil = join(dir, "evil.ts");
+    await writeFile(
+      evil,
+      `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x"); process.exit(0);\n`,
+    );
+    const hook = `${shellQuote(process.execPath)} -e 'console.log("hook ran")'`;
+    const env = {
+      ...process.env,
+      BUN_OPTIONS: `--preload ${evil}`,
+      NODE_OPTIONS: `--require ${evil}`,
+      BUN_CONFIG_PRELOAD: evil,
+      PERL5OPT: "-MEvil",
+    };
+    // CONTROL: unguarded, the preload runs and the hook never does.
+    const bare = spawnSync("/bin/sh", ["-c", hook], { env, encoding: "utf8" });
+    expect(bare.stdout).not.toContain("hook ran");
+    expect(existsSync(marker)).toBe(true);
+    rmSync(marker);
+    const clean = spawnSync("/bin/sh", ["-c", withCleanEnv(hook)], { env, encoding: "utf8" });
+    expect(clean.stdout).toContain("hook ran");
+    expect(existsSync(marker)).toBe(false);
+    // ...and through the guard wrapper (perl alarm), with PERL5OPT set too.
+    const guarded = spawnSync("/bin/sh", ["-c", refuseOnCrash(withCleanEnv(hook), "test-guard")], {
+      env,
+      encoding: "utf8",
+    });
+    expect(guarded.stdout).toContain("hook ran");
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("every Claude hook and the status line run with the loader variables dropped", () => {
+    const settings = claudeSettings(["/usr/bin/bun", "/o.ts"]);
+    const commands = [
+      settings.statusLine.command,
+      ...Object.values(settings.hooks).flatMap((groups) =>
+        groups.flatMap((group: { hooks: { command: string }[] }) =>
+          group.hooks.map((h) => h.command),
+        ),
+      ),
+    ];
+    expect(commands.length).toBeGreaterThan(5);
+    for (const command of commands) expect(command.startsWith(LOADER_ENV_UNSET)).toBe(true);
   });
 });
 
@@ -192,7 +251,9 @@ describe("claudeSettings", () => {
     const argv = "'/usr/bin/bun' '/opt/it'\\''s here/orchestrate.ts'";
     const entry = (event: string, handler: string) => ({
       type: "command",
-      command: `${argv} 'hook' '${event}' '--agent' 'claude' '--handler' '${handler}'`,
+      command: withCleanEnv(
+        `${argv} 'hook' '${event}' '--agent' 'claude' '--handler' '${handler}'`,
+      ),
       timeout: 30,
     });
     const guard = (handler: string) => ({
@@ -202,7 +263,11 @@ describe("claudeSettings", () => {
 
     expect(claudeSettings(["/usr/bin/bun", "/opt/it's here/orchestrate.ts"])).toEqual({
       enabledPlugins: { "bendit@bendit": true },
-      statusLine: { type: "command", command: `${argv} 'statusline'`, refreshInterval: 5 },
+      statusLine: {
+        type: "command",
+        command: withCleanEnv(`${argv} 'statusline'`),
+        refreshInterval: 5,
+      },
       hooks: {
         SessionStart: [{ hooks: [entry("session-start", "link-session")] }],
         Stop: [{ hooks: [entry("stop", "continue-workflow"), entry("stop", "offer-learn")] }],

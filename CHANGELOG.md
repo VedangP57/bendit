@@ -219,11 +219,13 @@ closes (each with a test that failed first):
   refused; so is an edit of `.claude/settings.json`,
   `.claude/settings.local.json` or `~/.claude/settings*.json` that would set
   `disableAllHooks`, change `hooks`, disable bendit or set an `env` key
-  that reaches bendit's hooks (`PATH`, `HOME`, `TMPDIR`, `SHELL`, `BASH_ENV`, `ENV`, `SHELLOPTS`,
-  `BASHOPTS`, and any `PYTHON*`, `PERL*`, `LD_*`, `DYLD_*`, `GIT_*`, `XDG_*`,
-  `CLAUDE_*` or `BENDIT_*` key), and any shell write to those files
-  (a patch that targets them included; `git add`, `cp` from them and
-  `python3 -m json.tool` of them are reads). Every hook runs `python3 -I -S`
+  that reaches bendit's or bendit-flow's hooks (`PATH`, `HOME`, `TMPDIR`,
+  `SHELL`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, and any `PYTHON*`,
+  `PERL*`, `LD_*`, `DYLD_*`, `GIT_*`, `XDG_*`, `CLAUDE_*`, `BENDIT_*`,
+  `BUN_*`, `NODE_*` or `NPM_CONFIG_*` key), and any shell write to those
+  files (a patch that targets them included, by `git apply`, `git am` or
+  `patch`; `git add`, `cp` from them and `python3 -m json.tool` of them are
+  reads). Every hook runs `python3 -I -S`
   (no `PYTHONPATH`, user or site packages) under a perl wall clock that
   ignores perl's own startup variables, and `BENDIT_HARNESS_TIMEOUT` above
   300 counts as 300.
@@ -252,6 +254,10 @@ closes (each with a test that failed first):
   `~/.bendit-flow/.env` says `ALLOW_API_OPT_INS=true`.
 
 In plain words, what a review of bendit-flow found and this release closes:
+- **bendit-flow's hooks ignore code-loading variables.** Each hook command
+  drops `BUN_OPTIONS`, `BUN_CONFIG_*`, `NODE_OPTIONS` and perl's startup
+  variables before it starts: its compiled Bun binary ran a `--preload` file
+  named in `BUN_OPTIONS` before its own code.
 - **Every safety hook of bendit-flow now fails closed.** If a hook cannot
   decide, or cannot find the run or the database it needs, it refuses. A
   failed link between a run and its record is no longer silent. bendit-flow

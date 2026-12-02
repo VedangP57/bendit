@@ -280,7 +280,7 @@ same command. Which install Claude Code loads in that case is unverified.
 | Advice | skill `ux-design-laws`, in the add-on `bendit-web`: 20 UX laws (Hick, Fitts, Jakob, Miller, Doherty and more) applied to any interface the agent builds or reviews; not yet measured | only in a project where `/bendit:adopt` installed `bendit-web` with `--scope project` (a web app); the agent may ignore it |
 | Advice | a controlled vocabulary for agent prose (`scripts/controlled-vocabulary.py`, `/bendit:vocabulary`): flags inflated wording, requirements phrased as advice, and completion claims that name no observation; its `slop` category flags phrasing that reads as machine-written (puffery, promotional words, vague attribution, chatbot phrases, em dashes), adapted from the unslop list in poteto's noodle; no hook is wired; not yet measured | `/bendit:vocabulary` or `--check FILE` in your own CI; it reports and never blocks. `slop` findings never fail `--check` and `--fix` never edits them |
 | Advice | the refusal log, `.claude/.bendit-state/fires.jsonl`, and `/bendit:guard-report` (see [What fires](#what-fires-the-refusal-log)) | each guard appends a line after it refuses; the report only reads |
-| Advice | `/bendit:suggest-guards`: repeated corrections in this project's past sessions (and, with `--git`, its fix and revert commits), each with a proposed layer (see [Grow your own guard](#grow-your-own-guard)); not yet measured | read-only; it writes nothing unless you pick rows to build |
+| Advice | `/bendit:suggest-guards`: repeated corrections in this project's past sessions (and, with `--git`, its fix and revert commits), each with a proposed layer (see [Grow your own guard](#grow-your-own-guard)); a proposal whose quoted evidence is not in the source it names is refused; not yet measured | reads the transcripts; appends each proposal and your answer to `proposals.jsonl`, and changes nothing else unless you pick rows to build |
 | Advice | commands: `/bendit:ship`, `/bendit:review-diff` (each finding sorted into Act on, Consider, Noted or Dismissed, then a lead judgment that accepts or rejects each with a reason and names every check that ran), `/bendit:verify`, `/bendit:doctor`, `/bendit:vocabulary`, `/bendit:guard-report`, `/bendit:suggest-guards` | checklists the agent runs when asked |
 
 Every hook runs as `python3 <plugin>/scripts/<name>.py` with a 10-second timeout
@@ -868,9 +868,30 @@ row), marked `source: git`, with one redacted subject as the example. Git
 rows rank by 3 per revert, 2 per fix and 1 per follow-up, scaled by how much
 of the file's history is fixes; docs-only rows come last, session rows always
 come first, and text mode prints the top 8 git rows (`--json` has all). Only
-commits under the project folder count (`git log -- .`). The script writes
-nothing. What it prints, already redacted, is read by the agent like any other
-command output.
+commits under the project folder count (`git log -- .`). Listing and
+clustering write nothing. What it prints, already redacted, is read by the
+agent like any other command output.
+
+**The proposal log, and evidence that must exist.** Before the command shows
+its table, each proposal goes through `suggest-guards.py --propose '<json>'`:
+its source (`session` or `git`), pattern, layer, a one-line proposal, and the
+evidence it rests on, as quotes. A session quote names the reply's id and must
+be found, redacted and with whitespace and case folded, in that reply's words
+or in the command it corrected; a git quote must be part of a commit subject in
+the same last 2,000 commits (of the file it names, when it names one). A
+quote shorter than 8 characters counts only if it is the whole text. A quote
+that is not there (a paraphrase, another reply's words, an id from another
+project, a commit that never happened) refuses the proposal, exit 2. Held or
+refused, every proposal is appended to `.claude/.bendit-state/proposals.jsonl`
+beside the fire log (time, id `p-<10 hex>`, source, layer, pattern, proposal,
+evidence, `proposed` or `refused` and why); `--outcome 'p-<id>=accepted'` (or
+`declined`) later records what you decided, once per held proposal. The log
+is bendit state: the Edit/Write guard and the Bash guard refuse writes to it,
+only the script appends, and like the fire log it is never written where the
+project has no `.claude/` folder. The JSON goes in one single-quoted argument
+(an apostrophe written `\u0027`), because the Bash guard reads a heredoc into
+`python3` as program text. Not measured: how many proposals this refuses in
+real use.
 
 ## What fires: the refusal log
 
@@ -1030,7 +1051,7 @@ Per-user state never lives in the plugin folder.
 
 | Where | What |
 |---|---|
-| `.claude/.bendit-state/` in your project | which files changed, verified stamps, skip notes, the refusal log `fires.jsonl` (git-ignored; agents may read it, and write only the skip note) |
+| `.claude/.bendit-state/` in your project | which files changed, verified stamps, skip notes, the refusal log `fires.jsonl`, the suggest-guards proposal log `proposals.jsonl` (git-ignored; agents may read it, and write only the skip note) |
 | `~/.cache/bendit/v<version>/` | the copy the installer fetched |
 | `~/.cache/bendit/drive/<version>/` | Playwright, if you accepted it |
 | `~/.cache/bendit/verify-sessions/`, `live-sessions/` | per-session index (with the `--pre` stamps, the marks log and the Stop gate's refusal record; agents may not write it), and markers that let `/bendit:doctor` say whether bendit is live in this window (live markers removed after 30 days; stale verify entries after 7) |

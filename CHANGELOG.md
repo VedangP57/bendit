@@ -73,6 +73,16 @@ own data.
   line of at most 64 KiB, at most 20 findings of 300 characters). A line that
   does not parse falls back to the tail. Not measured: whether agents fix
   failures faster this way.
+- **A suggest-guards proposal log, and evidence that must exist.**
+  `/bendit:suggest-guards` now passes each proposal through
+  `suggest-guards.py --propose`: every quote it cites (the person's words or
+  the command they corrected, under the reply's id, or a commit subject) must
+  be found in the source it names, or the proposal is refused (exit 2).
+  Every proposal, held or refused, and later your answer (`--outcome
+  p-<id>=accepted|declined`), is appended to
+  `.claude/.bendit-state/proposals.jsonl` beside the fire log, which bendit's
+  guards keep agents from writing. Not measured: how often it refuses in real
+  use.
 - **Doctor tiers.** `/bendit:doctor`'s self-check ends with one verdict line:
   READY, DEGRADED (only an optional advice hook is not running) or BLOCKED (a
   guard is off or could not be checked). Advice hooks are marked `optional`

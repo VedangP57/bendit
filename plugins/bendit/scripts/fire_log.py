@@ -242,11 +242,13 @@ def _ignored(state: int) -> bool:
     return True
 
 
-def _write(project_root: str, line: bytes) -> None:
-    """Append `line`, never through a symlink and only into folders and a file
-    this user owns. Each step is opened relative to the last (dir_fd), so a
-    folder swapped for a link between a check and the write is not followed.
-    Any failure raises, and record() swallows it."""
+def _write(project_root: str, line: bytes, name: str = LOG_NAME) -> bool:
+    """Append `line` to <project>/.claude/.bendit-state/<name>, never through a
+    symlink and only into folders and a file this user owns. Each step is
+    opened relative to the last (dir_fd), so a folder swapped for a link
+    between a check and the write is not followed. True once written; False
+    when there is no usable place for it. Any failure raises, and record()
+    swallows it."""
     nofollow = os.O_NOFOLLOW            # no O_NOFOLLOW, no logging (AttributeError)
     dirflags = os.O_RDONLY | os.O_DIRECTORY | nofollow
     fds = []
@@ -254,10 +256,10 @@ def _write(project_root: str, line: bytes) -> None:
         try:
             claude = os.open(os.path.join(project_root, '.claude'), dirflags)
         except FileNotFoundError:
-            return   # never create .claude/ where there is none
+            return False   # never create .claude/ where there is none
         fds.append(claude)
         if not _mine(claude, stat.S_ISDIR):
-            return
+            return False
         try:
             os.mkdir('.bendit-state', 0o755, dir_fd=claude)
         except FileExistsError:
@@ -265,17 +267,30 @@ def _write(project_root: str, line: bytes) -> None:
         state = os.open('.bendit-state', dirflags, dir_fd=claude)
         fds.append(state)
         if not _mine(state, stat.S_ISDIR) or not _ignored(state):
-            return
+            return False
         # O_NONBLOCK: a FIFO with no reader fails at once instead of blocking.
-        log = os.open(LOG_NAME, os.O_WRONLY | os.O_APPEND | os.O_CREAT | nofollow
+        log = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | nofollow
                       | getattr(os, 'O_NONBLOCK', 0), 0o600, dir_fd=state)
         fds.append(log)
         if not _mine(log, stat.S_ISREG):
-            return
+            return False
         os.write(log, line)   # one write of one short line: appends stay whole
+        return True
     finally:
         for fd in fds:
             os.close(fd)
+
+
+def append(project_root: str, name: str, line: bytes) -> bool:
+    """Append one line to another log beside fires.jsonl (suggest-guards'
+    proposals.jsonl), by the same rules: never through a link, never creating
+    .claude/, owner-only. True once written; never raises."""
+    if not project_root or os.sep in name or name in ('', '.', '..'):
+        return False
+    try:
+        return bool(_write(str(project_root), line, name))
+    except Exception:
+        return False
 
 
 PROBE_TARGET = 'bendit-probe'

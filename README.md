@@ -264,7 +264,10 @@ If something is still open, it ends with "What to do next:" and numbered steps i
   that fires a known-bad test at each guard. It is silent when all is well.
 - **Your own rules, the second time.** `/bendit:suggest-guards` finds the
   corrections you keep repeating in this project's past sessions, and
-  `/bendit:new-guard` scaffolds a guard with its tests for one.
+  `/bendit:new-guard` scaffolds a guard with its tests for one. A proposal
+  whose quoted evidence cannot be found in the session or commit it names is
+  refused, and every proposal and your answer are logged beside the fire log
+  (not yet measured in real use).
   `/bendit:guard-report` shows which rules refused something lately, and which never do.
 
 What is a wall and what is a suggestion:

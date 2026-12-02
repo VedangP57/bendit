@@ -502,11 +502,11 @@ echo; echo "UX-1: EACH hooks.json COMMAND IS ONE SHORT LINE; hooks/run-hook.sh I
 # checks its sha256 against the prefix written in the command, and runs what
 # it read: Claude Code reads hooks.json at session start, so a run-hook.sh
 # changed later in the session (it holds every other check) is refused, not run.
-chk "UX-1: every hooks.json command is one line of at most 360 characters (was ~2,000)" \
+chk "UX-1: every hooks.json command is one line of at most 360 characters, the Stop line 640 (was ~2,000)" \
     "$("$PY" -c 'import json, sys
 d = json.load(open(sys.argv[1]))
 cmds = [h["command"] for e in d["hooks"].values() for g in e for h in g["hooks"]]
-bad = [c[:80] for c in cmds if "\n" in c or len(c) > 360]
+bad = [c[:80] for c in cmds if "\n" in c or len(c) > (640 if " stop 350 " in c else 360)]
 print(len(cmds), bad or "all short")' "$KIT/hooks/hooks.json")" "17 all short"
 want=$("$PY" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read().rstrip(b"\n")).hexdigest()[:16])' "$KIT/hooks/run-hook.sh")
 chk "UX-1: every command runs run-hook.sh only at its current hash ($want; after editing run-hook.sh put this in hooks.json)" \
@@ -553,6 +553,14 @@ chk "UX-1: a new session after the change -> still refused" "$(guard5 'echo hi' 
 install5; start5 u5c; chmod 000 "$IR5/hooks/run-hook.sh"
 chk "UX-1: runner unreadable -> refused" "$(guard5 'echo hi' u5c)" 2
 has "  ...with cat's own reason" "Permission denied" "$(cat "$T/u5.err")"
+# The Stop loader's own fallback (final-rereview-2 "UX round check"): a repeat
+# stop is let through, but the PERSON is told it is NOT verified, as in wave 2.
+chk "UX-1: runner unreadable -> the first Stop is refused" "$(stop5 u5c false)" 2
+has "  ...saying the runner could not be read" "hooks/run-hook.sh changed or unreadable" "$(cat "$T/u5.err")"
+chk "UX-1: runner unreadable -> a repeat stop is let through (no trap)" "$(stop5 u5c true)" 0
+has "  ...telling the PERSON it is NOT verified (systemMessage)" '"systemMessage": "[bendit] hooks/run-hook.sh changed or unreadable, so whether this turn'"'"'s code was verified is UNKNOWN: it is NOT verified.' "$(cat "$T/u5.out")"
+"$PY" -c 'import json,sys; json.loads(open(sys.argv[1]).read())' "$T/u5.out" 2>/dev/null
+chk "  ...as valid JSON" "$?" 0
 chmod 644 "$IR5/hooks/run-hook.sh"
 # selfcheck reads a changed runner as every guard OFF, never as guards that refuse.
 install5; printf 'exit 0\n' >> "$IR5/hooks/run-hook.sh"

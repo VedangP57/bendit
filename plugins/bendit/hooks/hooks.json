@@ -126,7 +126,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit stop 350 require-verification.py;; *) grep -q 'active\": *true' && exit 0; echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit stop 350 require-verification.py;; *) grep -q 'active\": *true' && { echo '{\"systemMessage\": \"[bendit] hooks/run-hook.sh changed or unreadable, so whether this turn'\"'\"'s code was verified is UNKNOWN: it is NOT verified. To fix: reinstall bendit (claude plugin install bendit@bendit), then start a new session, and run /bendit:doctor.\"}'; exit 0; }; echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
             "timeout": 360
           }
         ]

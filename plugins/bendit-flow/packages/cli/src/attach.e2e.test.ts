@@ -157,3 +157,61 @@ describe("bendit-flow attach", () => {
     40_000,
   );
 });
+
+// The owner ran `bendit-flow-dev attach --run-id` in a real terminal and it returned. A terminal
+// is a tmux pane here, on a socket of the test's own: the CLI runs in it, and the run's session,
+// on the test's run socket, must show it as an attached client.
+describe("bendit-flow attach in a terminal", () => {
+  const outer = ["-L", `attach-outer-${process.pid}`];
+  afterEach(() => {
+    spawnSync("tmux", [...outer, "kill-server"]);
+    spawnSync("tmux", [...TMUX, "kill-server"]);
+  });
+
+  const clientsOf = (session: string): string =>
+    spawnSync("tmux", [...TMUX, "list-clients", "-t", `=${session}`], { encoding: "utf8" }).stdout;
+
+  test("attach --run-id attaches the terminal to the run's session, and attach without a terminal says it needs one", async () => {
+    const cwd = makeRepo();
+    const home = mkdtempSync(join(tmpdir(), "bendit-flow-attach-home-"));
+    await seedRuns(home, [run("r-1a2b3c4d", "fix-login", cwd, "claude-fix-login-3c4d")]);
+    runFolder(cwd, "fix-login");
+    startSession("claude-fix-login-3c4d");
+
+    const command = ["env", `BENDIT_FLOW_HOME=${home}`, "BENDIT_FLOW_TMUX_SOCKET=attach-test"];
+    execFileSync("tmux", [
+      ...outer,
+      "new-session",
+      "-d",
+      "-x",
+      "100",
+      "-y",
+      "30",
+      "-c",
+      cwd,
+      "--",
+      ...command,
+      process.execPath,
+      CLI,
+      "attach",
+      "--run-id",
+      "r-1a2b3c4d",
+    ]);
+    let clients = "";
+    for (let tries = 0; tries < 100 && clients === ""; tries += 1) {
+      await Bun.sleep(100);
+      clients = clientsOf("claude-fix-login-3c4d");
+    }
+    expect(clients).toContain("claude-fix-login-3c4d");
+
+    // No terminal (a script, a pipe): a plain refusal that says why, not tmux's own error.
+    const piped = spawnSync("bun", [CLI, "attach", "--run-id", "r-1a2b3c4d"], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, BENDIT_FLOW_HOME: home, BENDIT_FLOW_TMUX_SOCKET: "attach-test" },
+    });
+    expect(piped.status).toBe(1);
+    expect(piped.stderr).toContain("attach needs a terminal");
+    expect(piped.stderr).toContain("--print");
+  }, 40_000);
+});

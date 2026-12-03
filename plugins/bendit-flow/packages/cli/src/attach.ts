@@ -65,11 +65,19 @@ export const attachCommand = () =>
         console.log(argv.join(" "));
         return;
       }
+      // tmux needs a terminal to draw in; without one it only says "not a terminal".
+      if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
+        return fail(
+          `attach needs a terminal: run it in one, or print the tmux command with --print (${argv.join(" ")})`,
+        );
+      }
       const [command, ...args] = argv;
       const exitCode = await spawnInteractive(command as string, args, {
         cwd: process.cwd(),
         env: { TMUX: undefined },
       });
       commandLog("attach").info({ runId: run.id, exitCode }, "detached from the session");
+      // tmux prints its own reason; this names the run and the command that was tried.
+      if (exitCode !== 0) console.error(`could not attach to run ${run.id}: ${argv.join(" ")}`);
       process.exitCode = exitCode;
     });

@@ -393,6 +393,20 @@ describe("findRunPane", () => {
     expect(errorOf(await findRunPane(fakeHost(fakePane(false)), run, storage))).toBe(line);
   });
 
+  // The owner's real run: sessions killed at Claude's trust screen had never named their run, and
+  // attach told them to "resume r-…", which resume reads as a name and refuses.
+  test("a dead session of a run that never named itself says it ended before the run started, how to start again, and rm by id", async () => {
+    const storage = await storageWith(tempDir(), [
+      [{ ...savedRun("r-1a2b3c4d", null), terminal: "claude-pane" }],
+    ]);
+    const run = await storage.runs.findRun("r-1a2b3c4d");
+    if (run === undefined) throw new Error("no run");
+
+    expect(errorOf(await findRunPane(fakeHost(fakePane(false)), run, storage))).toBe(
+      "Run r-1a2b3c4d's agent session ended before it started the run (it may have stopped at a Claude dialog). Start it again with: bendit-flow run, or remove it with: bendit-flow rm r-1a2b3c4d",
+    );
+  });
+
   test("SC3: a live session returns its own pane", async () => {
     const asked: string[] = [];
     const { run, storage } = await paneRun(tempDir());

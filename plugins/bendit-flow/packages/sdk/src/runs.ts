@@ -206,8 +206,13 @@ export const closingLine = (
 
 // The session is gone: a finished run says how it ended, any other run how to bring it back.
 // A state that does not parse throws; that run is treated as one still going.
+// A run with no name never reached orchestrate init (its session may have stopped at a Claude
+// dialog and been closed): there is nothing to resume, only to start again or remove.
 const goneMessage = async (storage: IStorage, run: WorkflowRun): Promise<string> => {
-  const name = run.name ?? run.id;
+  if (run.name === null) {
+    return `Run ${run.id}'s agent session ended before it started the run (it may have stopped at a Claude dialog). Start it again with: bendit-flow run, or remove it with: bendit-flow rm ${run.id}`;
+  }
+  const name = run.name;
   const state = await storage.runs.readState(run.id).catch(() => null);
   if (state !== null && !isRunLive(state.status)) return closingLine(name, state.status);
   return `Run ${name} has no running session. Resume it with: bendit-flow resume ${name}`;

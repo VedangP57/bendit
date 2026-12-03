@@ -359,6 +359,15 @@ In plain words, what a review of bendit-flow found and this release closes:
   graded.
 
 ### Fixed
+- **`bendit-flow attach` says why it did not attach.** A run whose agent
+  session ended before it named the run (as one closed at Claude's trust
+  screen) said "Resume it with: bendit-flow resume r-…", which resume then
+  refused; it now says the session ended before the run started, and to start
+  again with `bendit-flow run` or remove it with `bendit-flow rm r-…`. Run
+  without a terminal (a script or a pipe), attach now says it needs one and
+  names `--print`, instead of tmux's "open terminal failed"; a tmux attach
+  that fails names the run and the command tried. In a terminal it attaches
+  (tested in a real tmux pane).
 - **bendit-flow's QA gate no longer lets a shipped verdict go unchecked.** A
   PASS or PARTIAL is now refused when it registers no proof report, when its
   report has no `coverage[]` rows, or when its status is not the verdict

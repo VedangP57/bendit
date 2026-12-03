@@ -99,7 +99,7 @@ What you will see, in order:
 3. Your terminal becomes the agent's tmux window. `bendit-flow run` attaches by default; `--no-attach` skips it. You watch Claude read the orchestrate skill, run `bendit-flow orchestrate init`, then `next`, `exec`, `next`, `exec`, and so on.
 4. Claude says the run finished with `completed`.
 
-Detach with `Ctrl-b d`. The session keeps running without you. Reattach any time:
+Detach with `Ctrl-\` (bendit-flow's tmux has no prefix key, so `Ctrl-b d` reaches the agent instead). The session keeps running without you. Reattach any time:
 
 ```bash
 bendit-flow-dev attach --run-id r-1a2b3c4d

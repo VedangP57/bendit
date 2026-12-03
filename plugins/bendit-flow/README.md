@@ -160,7 +160,7 @@ Start in the repository you set up:
 bendit-flow run task --prompt "Add rate limiting to the API"
 ```
 
-`bendit-flow run` starts the bendit-flow server, opens an agent session in tmux, and hands it the task. It prints the run id, an attach command and the run's page URL, opens that page in your browser, and puts your terminal inside the agent's session. Detach with `Ctrl-b d`; pass `--no-attach` to keep your terminal from the start.
+`bendit-flow run` starts the bendit-flow server, opens an agent session in tmux, and hands it the task. It prints the run id, an attach command and the run's page URL, opens that page in your browser, and puts your terminal inside the agent's session. Detach with `Ctrl-\` (bendit-flow's tmux has no prefix key, so every other key reaches the agent); pass `--no-attach` to keep your terminal from the start.
 
 When it finishes you have:
 
@@ -172,7 +172,7 @@ When it finishes you have:
 To watch a run later:
 
 ```bash
-bendit-flow attach RUN_NAME    # the agent's terminal; detach with Ctrl-b d
+bendit-flow attach RUN_NAME    # the agent's terminal; detach with Ctrl-\
 bendit-flow view RUN_NAME      # reopen the run's page in the browser
 ```
 

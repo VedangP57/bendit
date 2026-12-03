@@ -186,7 +186,9 @@ own data.
   outside the working directories. An earlier build passed the folder with
   `--add-dir`, which stopped every session at Claude's "Adding a new
   directory … trust?" screen before its first step; that flag is gone. A
-  release launch allows nothing extra. The doctor's `claude-config`
+  release launch allows nothing extra. A checkout path holding a pattern
+  character (`* ? [ ] { } ( )`) is refused with a message, so the rule never
+  reaches past the folder. The doctor's `claude-config`
   warning names `bendit-flow-dev plugin install --allow-trust-writes` there,
   and that command now answers Claude's first-run dialogs from source (it
   still installs no plugin; without the flag it refuses as before).
@@ -204,7 +206,14 @@ own data.
   and chains work (A → B → C). If that run fails, is cancelled, is removed or
   never starts, the queued run does not start and `ls` and the dashboard say
   why ("not started, after r-…"); while that run has lost its session the
-  queued run waits and says so. Queued runs show as "queued, after r-…";
+  queued run waits and says so. Doubt is not an ending: a session must be
+  seen gone on 3 passes over at least 60 seconds before a run that never
+  named itself counts as ended, and a run with no state, or one that never
+  started or named itself, shows why the queued run waits and gives it up
+  only after a 30-minute grace period. A `queue.json` that does not read is
+  moved aside (`queue.json.bad-<time>`), never overwritten, and the queue
+  starts empty. A run name shaped like a run id (`--name r-1a2b3c4d`) is
+  refused, since resume, attach and rm read that as an id. Queued runs show as "queued, after r-…";
   `bendit-flow rm r-…` takes one out. The README's "Run several tasks" shows
   lanes with `--after`.
 - **bendit-flow shows a session stopped at a Claude dialog under "Needs
@@ -402,6 +411,17 @@ In plain words, what a review of bendit-flow found and this release closes:
   below it, like one rooted at `~`.
 
 ### Known limits
+- **bendit-flow's dialog watch reads every run every 5 seconds.** It reads
+  each stored run's state and asks tmux about every unnamed run with a
+  terminal, one after another, so its cost grows with the run history.
+- **A queued run can be lost in a hard crash.** The queue takes a run out
+  before it starts it, so a server killed between the two (not a normal stop,
+  which waits for the pass) loses that queued run.
+- **The Needs-you banner shows pane text.** Its first line is the first line
+  under Claude's lowest rule, which an agent can influence (a command or diff
+  it wrote, or a status line that prints dialog words). It is shown as text
+  only and bendit-flow never sends a key, so the worst case is a misleading
+  banner.
 - **bendit-flow's QA gate reads the first registered proof report** and does
   not check that it is the file the stage's output names; a stale or
   different report could carry the check.

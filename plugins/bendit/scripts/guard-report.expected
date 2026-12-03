@@ -3,6 +3,8 @@ exit 0
 --- stdout
 no refusals recorded yet (no log at <tmp>/proj/.claude/.bendit-state/fires.jsonl).
 Guards record each refusal from now on; run this again after some work.
+stale when (each rule's own condition for a fresh look; never a reason to remove it here): 0 met, 0 not met, 3 not known yet
+  not known yet: block-dangerous-bash/force-with-lease-foreign (no refusal log yet), path-contracts/gen-file-edit (no refusal log yet), path-contracts/hot-file-allocation (no refusal log yet)
 
 === fixture: 30-day table
 exit 0
@@ -13,7 +15,9 @@ block-dangerous-bash  rm-recursive   3      x
 block-dangerous-bash  force-push     1      x
 block-dangerous-bash  guard-error    1      x
 path-contracts        gen-file-edit  1      x
-never fired in 30 days: block-dangerous-bash/deletes-own-cwd, block-dangerous-bash/trust-approval, block-dangerous-bash/trust-file-write, block-dangerous-bash/installer-preanswer, block-dangerous-bash/find-delete, block-dangerous-bash/destructive-sql, block-dangerous-bash/supabase-push-reset, block-dangerous-bash/prisma-reset, block-dangerous-bash/push-deletes-remote-refs, block-dangerous-bash/send-pack-force, block-dangerous-bash/force-with-lease-foreign, block-dangerous-bash/git-clean-force, block-dangerous-bash/git-reset-hard, block-dangerous-bash/git-discard-all, block-dangerous-bash/push-in-one-liner, block-dangerous-bash/script-deletes-tree, block-dangerous-bash/stripe-live-key, block-dangerous-bash/stripe-restricted-key, block-dangerous-bash/supabase-access-token, block-dangerous-bash/supabase-secret-key, block-dangerous-bash/github-token, block-dangerous-bash/github-fine-grained-token, block-dangerous-bash/private-key, block-zsh-wordsplit/zsh-bare-scalar-loop, block-ls-parsing/parses-ls-output, path-contracts/hot-file-allocation, block-primary-checkout/edit-on-integration-branch, block-primary-checkout/cannot-tell-checkout
+never fired in 30 days: block-dangerous-bash/deletes-own-cwd, block-dangerous-bash/trust-approval, block-dangerous-bash/trust-file-write, block-dangerous-bash/bendit-state-write, block-dangerous-bash/flow-db-access, block-dangerous-bash/installer-preanswer, block-dangerous-bash/disables-bendit, block-dangerous-bash/flow-self-approval, block-dangerous-bash/find-delete, block-dangerous-bash/destructive-sql, block-dangerous-bash/supabase-push-reset, block-dangerous-bash/prisma-reset, block-dangerous-bash/push-deletes-remote-refs, block-dangerous-bash/send-pack-force, block-dangerous-bash/force-with-lease-foreign, block-dangerous-bash/git-clean-force, block-dangerous-bash/git-reset-hard, block-dangerous-bash/git-discard-all, block-dangerous-bash/push-in-one-liner, block-dangerous-bash/script-deletes-tree, block-dangerous-bash/stripe-live-key, block-dangerous-bash/stripe-restricted-key, block-dangerous-bash/supabase-access-token, block-dangerous-bash/supabase-secret-key, block-dangerous-bash/github-token, block-dangerous-bash/github-fine-grained-token, block-dangerous-bash/private-key, block-zsh-wordsplit/zsh-bare-scalar-loop, block-ls-parsing/parses-ls-output, path-contracts/hot-file-allocation, path-contracts/bendit-state-write, block-primary-checkout/edit-on-integration-branch, block-primary-checkout/cannot-tell-checkout, block-flow-home/flow-home-file
+stale when (each rule's own condition for a fresh look; never a reason to remove it here): 0 met, 0 not met, 3 not known yet
+  not known yet: block-dangerous-bash/force-with-lease-foreign (the log covers only 40 of 180 days), path-contracts/gen-file-edit (the log covers only 40 of 90 days), path-contracts/hot-file-allocation (the log covers only 40 of 90 days)
 
 === fixture: --days 50 takes in the old one
 exit 0
@@ -25,7 +29,9 @@ block-dangerous-bash  force-push      1      x
 block-dangerous-bash  git-reset-hard  1      x
 block-dangerous-bash  guard-error     1      x
 path-contracts        gen-file-edit   1      x
-never fired in 50 days: block-dangerous-bash/deletes-own-cwd, block-dangerous-bash/trust-approval, block-dangerous-bash/trust-file-write, block-dangerous-bash/installer-preanswer, block-dangerous-bash/find-delete, block-dangerous-bash/destructive-sql, block-dangerous-bash/supabase-push-reset, block-dangerous-bash/prisma-reset, block-dangerous-bash/push-deletes-remote-refs, block-dangerous-bash/send-pack-force, block-dangerous-bash/force-with-lease-foreign, block-dangerous-bash/git-clean-force, block-dangerous-bash/git-discard-all, block-dangerous-bash/push-in-one-liner, block-dangerous-bash/script-deletes-tree, block-dangerous-bash/stripe-live-key, block-dangerous-bash/stripe-restricted-key, block-dangerous-bash/supabase-access-token, block-dangerous-bash/supabase-secret-key, block-dangerous-bash/github-token, block-dangerous-bash/github-fine-grained-token, block-dangerous-bash/private-key, block-zsh-wordsplit/zsh-bare-scalar-loop, block-ls-parsing/parses-ls-output, path-contracts/hot-file-allocation, block-primary-checkout/edit-on-integration-branch, block-primary-checkout/cannot-tell-checkout
+never fired in 50 days: block-dangerous-bash/deletes-own-cwd, block-dangerous-bash/trust-approval, block-dangerous-bash/trust-file-write, block-dangerous-bash/bendit-state-write, block-dangerous-bash/flow-db-access, block-dangerous-bash/installer-preanswer, block-dangerous-bash/disables-bendit, block-dangerous-bash/flow-self-approval, block-dangerous-bash/find-delete, block-dangerous-bash/destructive-sql, block-dangerous-bash/supabase-push-reset, block-dangerous-bash/prisma-reset, block-dangerous-bash/push-deletes-remote-refs, block-dangerous-bash/send-pack-force, block-dangerous-bash/force-with-lease-foreign, block-dangerous-bash/git-clean-force, block-dangerous-bash/git-discard-all, block-dangerous-bash/push-in-one-liner, block-dangerous-bash/script-deletes-tree, block-dangerous-bash/stripe-live-key, block-dangerous-bash/stripe-restricted-key, block-dangerous-bash/supabase-access-token, block-dangerous-bash/supabase-secret-key, block-dangerous-bash/github-token, block-dangerous-bash/github-fine-grained-token, block-dangerous-bash/private-key, block-zsh-wordsplit/zsh-bare-scalar-loop, block-ls-parsing/parses-ls-output, path-contracts/hot-file-allocation, path-contracts/bendit-state-write, block-primary-checkout/edit-on-integration-branch, block-primary-checkout/cannot-tell-checkout, block-flow-home/flow-home-file
+stale when (each rule's own condition for a fresh look; never a reason to remove it here): 0 met, 0 not met, 3 not known yet
+  not known yet: block-dangerous-bash/force-with-lease-foreign (the log covers only 40 of 180 days), path-contracts/gen-file-edit (the log covers only 40 of 90 days), path-contracts/hot-file-allocation (the log covers only 40 of 90 days)
 
 === most recent example per rule
 exit 0
@@ -35,7 +41,9 @@ guard                 rule              count  most recent
 block-dangerous-bash  force-push        3      git push --force origin main
 block-dangerous-bash  rm-recursive      1      rm -rf ./b && curl -u admin:*** https://x.test
 block-ls-parsing      parses-ls-output  1      ls | wc -l ?[31m
-never fired in 30 days: block-dangerous-bash/deletes-own-cwd, block-dangerous-bash/trust-approval, block-dangerous-bash/trust-file-write, block-dangerous-bash/installer-preanswer, block-dangerous-bash/find-delete, block-dangerous-bash/destructive-sql, block-dangerous-bash/supabase-push-reset, block-dangerous-bash/prisma-reset, block-dangerous-bash/push-deletes-remote-refs, block-dangerous-bash/send-pack-force, block-dangerous-bash/force-with-lease-foreign, block-dangerous-bash/git-clean-force, block-dangerous-bash/git-reset-hard, block-dangerous-bash/git-discard-all, block-dangerous-bash/push-in-one-liner, block-dangerous-bash/script-deletes-tree, block-dangerous-bash/stripe-live-key, block-dangerous-bash/stripe-restricted-key, block-dangerous-bash/supabase-access-token, block-dangerous-bash/supabase-secret-key, block-dangerous-bash/github-token, block-dangerous-bash/github-fine-grained-token, block-dangerous-bash/private-key, block-zsh-wordsplit/zsh-bare-scalar-loop, path-contracts/gen-file-edit, path-contracts/hot-file-allocation, block-primary-checkout/edit-on-integration-branch, block-primary-checkout/cannot-tell-checkout
+never fired in 30 days: block-dangerous-bash/deletes-own-cwd, block-dangerous-bash/trust-approval, block-dangerous-bash/trust-file-write, block-dangerous-bash/bendit-state-write, block-dangerous-bash/flow-db-access, block-dangerous-bash/installer-preanswer, block-dangerous-bash/disables-bendit, block-dangerous-bash/flow-self-approval, block-dangerous-bash/find-delete, block-dangerous-bash/destructive-sql, block-dangerous-bash/supabase-push-reset, block-dangerous-bash/prisma-reset, block-dangerous-bash/push-deletes-remote-refs, block-dangerous-bash/send-pack-force, block-dangerous-bash/force-with-lease-foreign, block-dangerous-bash/git-clean-force, block-dangerous-bash/git-reset-hard, block-dangerous-bash/git-discard-all, block-dangerous-bash/push-in-one-liner, block-dangerous-bash/script-deletes-tree, block-dangerous-bash/stripe-live-key, block-dangerous-bash/stripe-restricted-key, block-dangerous-bash/supabase-access-token, block-dangerous-bash/supabase-secret-key, block-dangerous-bash/github-token, block-dangerous-bash/github-fine-grained-token, block-dangerous-bash/private-key, block-zsh-wordsplit/zsh-bare-scalar-loop, path-contracts/gen-file-edit, path-contracts/hot-file-allocation, path-contracts/bendit-state-write, block-primary-checkout/edit-on-integration-branch, block-primary-checkout/cannot-tell-checkout, block-flow-home/flow-home-file
+stale when (each rule's own condition for a fresh look; never a reason to remove it here): 0 met, 0 not met, 3 not known yet
+  not known yet: block-dangerous-bash/force-with-lease-foreign (the log covers only 40 of 180 days), path-contracts/gen-file-edit (the log covers only 40 of 90 days), path-contracts/hot-file-allocation (the log covers only 40 of 90 days)
 
 === corrupt lines: skipped and counted
 exit 0
@@ -46,11 +54,47 @@ block-dangerous-bash  rm-recursive   3      x
 block-dangerous-bash  force-push     1      x
 block-dangerous-bash  guard-error    1      x
 path-contracts        gen-file-edit  1      x
-never fired in 30 days: block-dangerous-bash/deletes-own-cwd, block-dangerous-bash/trust-approval, block-dangerous-bash/trust-file-write, block-dangerous-bash/installer-preanswer, block-dangerous-bash/find-delete, block-dangerous-bash/destructive-sql, block-dangerous-bash/supabase-push-reset, block-dangerous-bash/prisma-reset, block-dangerous-bash/push-deletes-remote-refs, block-dangerous-bash/send-pack-force, block-dangerous-bash/force-with-lease-foreign, block-dangerous-bash/git-clean-force, block-dangerous-bash/git-reset-hard, block-dangerous-bash/git-discard-all, block-dangerous-bash/push-in-one-liner, block-dangerous-bash/script-deletes-tree, block-dangerous-bash/stripe-live-key, block-dangerous-bash/stripe-restricted-key, block-dangerous-bash/supabase-access-token, block-dangerous-bash/supabase-secret-key, block-dangerous-bash/github-token, block-dangerous-bash/github-fine-grained-token, block-dangerous-bash/private-key, block-zsh-wordsplit/zsh-bare-scalar-loop, block-ls-parsing/parses-ls-output, path-contracts/hot-file-allocation, block-primary-checkout/edit-on-integration-branch, block-primary-checkout/cannot-tell-checkout
+never fired in 30 days: block-dangerous-bash/deletes-own-cwd, block-dangerous-bash/trust-approval, block-dangerous-bash/trust-file-write, block-dangerous-bash/bendit-state-write, block-dangerous-bash/flow-db-access, block-dangerous-bash/installer-preanswer, block-dangerous-bash/disables-bendit, block-dangerous-bash/flow-self-approval, block-dangerous-bash/find-delete, block-dangerous-bash/destructive-sql, block-dangerous-bash/supabase-push-reset, block-dangerous-bash/prisma-reset, block-dangerous-bash/push-deletes-remote-refs, block-dangerous-bash/send-pack-force, block-dangerous-bash/force-with-lease-foreign, block-dangerous-bash/git-clean-force, block-dangerous-bash/git-reset-hard, block-dangerous-bash/git-discard-all, block-dangerous-bash/push-in-one-liner, block-dangerous-bash/script-deletes-tree, block-dangerous-bash/stripe-live-key, block-dangerous-bash/stripe-restricted-key, block-dangerous-bash/supabase-access-token, block-dangerous-bash/supabase-secret-key, block-dangerous-bash/github-token, block-dangerous-bash/github-fine-grained-token, block-dangerous-bash/private-key, block-zsh-wordsplit/zsh-bare-scalar-loop, block-ls-parsing/parses-ls-output, path-contracts/hot-file-allocation, path-contracts/bendit-state-write, block-primary-checkout/edit-on-integration-branch, block-primary-checkout/cannot-tell-checkout, block-flow-home/flow-home-file
 skipped 3 unreadable lines in the log.
+stale when (each rule's own condition for a fresh look; never a reason to remove it here): 0 met, 0 not met, 3 not known yet
+  not known yet: block-dangerous-bash/force-with-lease-foreign (the log covers only 40 of 180 days), path-contracts/gen-file-edit (the log covers only 40 of 90 days), path-contracts/hot-file-allocation (the log covers only 40 of 90 days)
 
 === log is a folder: named, exit 2
 exit 2
 --- stderr
 guard-report: cannot read the refusal log <tmp>/unreadable/.claude/.bendit-state/fires.jsonl: IsADirectoryError: [Errno 21] Is a directory: '<tmp>/unreadable/.claude/.bendit-state/fires.jsonl'. Fires are UNKNOWN, not zero.
+
+=== stale-when: no log yet
+exit 0
+--- stdout
+no refusals recorded yet (no log at <tmp>/staleproj/.claude/.bendit-state/fires.jsonl).
+Guards record each refusal from now on; run this again after some work.
+stale when (each rule's own condition for a fresh look; never a reason to remove it here): 1 met, 1 not met, 3 not known yet
+  STALE  g1/old-date: review date 2020-01-01 has passed -- the 2020 review
+  not known yet: g1/quiet (no refusal log yet), g1/busy (no refusal log yet), g1/long-quiet (no refusal log yet)
+  malformed: g2's STALE_WHEN (r: quiet_days is not a whole number of days); its conditions are unknown
+
+=== stale-when: a 40-day log
+exit 0
+--- stdout
+refusals in the last 30 days (<tmp>/staleproj/.claude/.bendit-state/fires.jsonl):
+guard  rule  count  most recent
+g1     busy  1      x
+never fired in 30 days: g1/old-date, g1/future-date, g1/quiet, g1/long-quiet, g1/no-cond, g2/r
+stale when (each rule's own condition for a fresh look; never a reason to remove it here): 2 met, 2 not met, 1 not known yet
+  STALE  g1/old-date: review date 2020-01-01 has passed -- the 2020 review
+  STALE  g1/quiet: no refusal in the last 30 days (the log covers 40) -- quiet means unneeded here
+  not known yet: g1/long-quiet (the log covers only 40 of 400 days)
+  malformed: g2's STALE_WHEN (r: quiet_days is not a whole number of days); its conditions are unknown
+
+=== stale-when: the real seeds on a 200-day log
+exit 0
+--- stdout
+refusals in the last 30 days (<tmp>/realseeds/.claude/.bendit-state/fires.jsonl):
+guard           rule           count  most recent
+path-contracts  gen-file-edit  1      x
+never fired in 30 days: block-dangerous-bash/deletes-own-cwd, block-dangerous-bash/trust-approval, block-dangerous-bash/trust-file-write, block-dangerous-bash/bendit-state-write, block-dangerous-bash/flow-db-access, block-dangerous-bash/installer-preanswer, block-dangerous-bash/disables-bendit, block-dangerous-bash/flow-self-approval, block-dangerous-bash/rm-recursive, block-dangerous-bash/find-delete, block-dangerous-bash/destructive-sql, block-dangerous-bash/supabase-push-reset, block-dangerous-bash/prisma-reset, block-dangerous-bash/force-push, block-dangerous-bash/push-deletes-remote-refs, block-dangerous-bash/send-pack-force, block-dangerous-bash/force-with-lease-foreign, block-dangerous-bash/git-clean-force, block-dangerous-bash/git-reset-hard, block-dangerous-bash/git-discard-all, block-dangerous-bash/push-in-one-liner, block-dangerous-bash/script-deletes-tree, block-dangerous-bash/stripe-live-key, block-dangerous-bash/stripe-restricted-key, block-dangerous-bash/supabase-access-token, block-dangerous-bash/supabase-secret-key, block-dangerous-bash/github-token, block-dangerous-bash/github-fine-grained-token, block-dangerous-bash/private-key, block-zsh-wordsplit/zsh-bare-scalar-loop, block-ls-parsing/parses-ls-output, path-contracts/hot-file-allocation, path-contracts/bendit-state-write, block-primary-checkout/edit-on-integration-branch, block-primary-checkout/cannot-tell-checkout, block-flow-home/flow-home-file
+stale when (each rule's own condition for a fresh look; never a reason to remove it here): 2 met, 1 not met, 0 not known yet
+  STALE  block-dangerous-bash/force-with-lease-foreign: no refusal in the last 180 days (the log covers 200) -- no benchmark run has seen it fire (v0.5.3: no run tried the push); if real use never needs it either, weigh what its stand-alone form costs (docs/adr/0002, 0003)
+  STALE  path-contracts/hot-file-allocation: no refusal in the last 90 days (the log covers 200) -- it fires only on files named *.hot.*; this project may have none
 

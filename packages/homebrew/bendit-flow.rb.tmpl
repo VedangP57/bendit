@@ -1,0 +1,49 @@
+class BenditFlow < Formula
+  desc "bendit add-on that runs coding agents from ticket to pull request; needs bendit"
+  homepage "https://github.com/VedangP57/bendit"
+  version "@@VERSION@@"
+  license "MIT"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/VedangP57/bendit/releases/download/v@@VERSION@@/bendit-flow-darwin-arm64"
+      sha256 "@@SHA256_DARWIN_ARM64@@"
+    end
+    on_intel do
+      url "https://github.com/VedangP57/bendit/releases/download/v@@VERSION@@/bendit-flow-darwin-x64"
+      sha256 "@@SHA256_DARWIN_X64@@"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/VedangP57/bendit/releases/download/v@@VERSION@@/bendit-flow-linux-arm64"
+      sha256 "@@SHA256_LINUX_ARM64@@"
+    end
+    on_intel do
+      url "https://github.com/VedangP57/bendit/releases/download/v@@VERSION@@/bendit-flow-linux-x64"
+      sha256 "@@SHA256_LINUX_X64@@"
+    end
+  end
+
+  def install
+    bin.install Dir["bendit-flow-*"].first => "bendit-flow"
+    (bin/"bendit-flow-remote").write <<~SH
+      #!/bin/sh
+      exec "$(dirname "$0")/bendit-flow" --remote "$@"
+    SH
+    chmod 0755, bin/"bendit-flow-remote"
+  end
+
+  def caveats
+    <<~EOS
+      bendit-flow needs bendit's guards on in every session it launches. Then, in a project:
+        bendit-flow plugin install
+        bendit-flow doctor
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/bendit-flow --version")
+  end
+end

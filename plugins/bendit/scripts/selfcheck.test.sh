@@ -20,6 +20,7 @@
 #   bash selfcheck.test.sh [--accept]
 set -uo pipefail
 SD="$(cd "$(dirname "$0")" && pwd)"
+. "$SD/speed.sh"   # BENDIT_TEST_SPEED_FACTOR for the speed checks
 KIT="$(cd "$SD/.." && pwd)"
 # PY picks the interpreter under test. Left unset, the suite runs on python3,
 # then AGAIN on /usr/bin/python3 (3.9 on macOS) when it exists. The snapshot is
@@ -141,7 +142,7 @@ chk "every guard answered: exit 0" "$HOOK_RC" 0
 chk "  ...and SILENT on stdout (a check that talks every session gets ignored)" "$HOOK_OUT" ""
 chk "  ...and on stderr" "$HOOK_ERR" ""
 ms=$("$PY" -c "print(int(($t1 - $t0) * 1000))")
-chk "  ...in well under 2s (took ${ms}ms; it runs on every session start)" "$([ "$ms" -lt 2000 ] && echo fast || echo slow)" fast
+chk "  ...in well under 2s (took ${ms}ms; it runs on every session start)" "$(speed_under "$ms" 2000 && echo fast || echo slow)" fast
 capture "healthy kit" "$KIT"
 # Inside a real session CLAUDE_PROJECT_DIR names the USER's project. The ls-guard
 # probe must still read the bendit.json it wrote into its own probe dir, not that
@@ -172,6 +173,59 @@ if [ -z "$PY_GIVEN" ]; then
   chk "--verbose on a healthy kit: exit 0" "$EXPECT_CODE" 0
   has "  ...a row per hook" "block-dangerous-bash" "$EXPECT_STDOUT"
 fi
+
+echo
+echo "DOCTOR TIERS -- READY, DEGRADED, BLOCKED"
+# One verdict line says whether the session is protected: READY (every hook
+# answered), DEGRADED (only an OPTIONAL hook -- advice, never a guard -- failed:
+# its row is WARN, never OFF) or BLOCKED (a guard is OFF or could not be
+# checked). Every failing row has a fix line. --json says the same to a program.
+v="$("$PY" "$KIT/scripts/selfcheck.py" --verbose)"; rc=$?
+has "healthy: the verdict line is READY" "verdict: READY -- every hook answered its probe" "$v"
+chk "  ...exit 0" "$rc" 0
+has "  ...the optional rows are named" "optional (advice; at worst WARN):" "$v"
+j="$("$PY" "$KIT/scripts/selfcheck.py" --json)"; rc=$?
+chk "--json healthy: exit 0" "$rc" 0
+chk "  ...one JSON object with the verdict, every row ok, tiers set" "$(printf '%s' "$j" | "$PY" -c '
+import json, sys
+d = json.load(sys.stdin)
+rows = {r["hook"]: r for r in d["hooks"]}
+print(d["verdict"], d["total"] == len(d["hooks"]) > 0, all(r["result"] == "ok" for r in d["hooks"]),
+      rows["block-dangerous-bash.py"]["tier"], rows["warn-suppressed-stderr.py"]["tier"],
+      rows["post-edit-review.py"]["tier"], rows["session-brief.py --hook"]["tier"],
+      rows["require-verification.py"]["tier"])')" "READY True True required optional optional optional required"
+
+K="$T/kit-optional"; kitcopy "$K"
+printf 'import sys\nsys.exit(1)\n' > "$K/scripts/warn-suppressed-stderr.py"
+v="$("$PY" "$K/scripts/selfcheck.py" --verbose)"; rc=$?
+[ -z "$PY_GIVEN" ] && expect_capture "an OPTIONAL hook broken, --verbose (DEGRADED)" "$PY" "$K/scripts/selfcheck.py" --verbose
+has "optional hook broken: its row is WARN, not OFF" "warn-suppressed-stderr.py      | PostToolUse Bash" "$v"
+has "  ...WARN" "| WARN" "$v"
+hasnt "  ...and nothing is OFF" "| OFF" "$v"
+has "  ...with a fix line" "  fix: " "$v"
+has "  ...the verdict is DEGRADED" "verdict: DEGRADED -- every guard answered; 1 optional hook did not (WARN above)" "$v"
+chk "  ...exit 3 (degraded, not blocked)" "$rc" 3
+j="$("$PY" "$K/scripts/selfcheck.py" --json)"; rc=$?
+chk "  ...--json says DEGRADED, the row WARN with a fix, exit 3" "$(printf '%s' "$j" | "$PY" -c '
+import json, sys
+d = json.load(sys.stdin)
+r = [x for x in d["hooks"] if x["hook"] == "warn-suppressed-stderr.py"][0]
+print(d["verdict"], r["result"], bool(r["fix"]), bool(r["error"]))') $rc" "DEGRADED WARN True True 3"
+hook "$K"
+has "  ...at session start it is said as a WARN" "WARN" "$(field systemMessage)"
+hasnt "  ...never as a guard that is OFF" "OFF" "$(field systemMessage)"
+
+K="$T/kit-blocked"; kitcopy "$K"
+printf 'import sys\nsys.exit(0)\n' > "$K/scripts/block-dangerous-bash.py"
+printf 'import sys\nsys.exit(1)\n' > "$K/scripts/warn-suppressed-stderr.py"
+v="$("$PY" "$K/scripts/selfcheck.py" --verbose)"; rc=$?
+[ -z "$PY_GIVEN" ] && expect_capture "a guard OFF and an optional hook broken, --verbose (BLOCKED)" "$PY" "$K/scripts/selfcheck.py" --verbose
+has "a guard OFF: the verdict is BLOCKED" "verdict: BLOCKED -- 1 guard is OFF or unchecked; also 1 optional hook WARN" "$v"
+chk "  ...exit 1" "$rc" 1
+chk "  ...a fix line for EACH failing row" "$(grep -c '^  fix: ' <<<"$v")" 2
+j="$("$PY" "$K/scripts/selfcheck.py" --json)"; rc=$?
+chk "  ...--json says BLOCKED, exit 1" "$(printf '%s' "$j" | "$PY" -c '
+import json, sys; print(json.load(sys.stdin)["verdict"])') $rc" "BLOCKED 1"
 
 echo
 echo "A GUARD THAT CANNOT BE READ -- the macOS case"
@@ -227,17 +281,38 @@ echo "PYTHON3 MISSING FROM PATH"
 # way it would if Claude Code found python3 but the guards' shell did not.
 # Asserted, not snapshotted: the shell's wording differs (bash `command not
 # found`, dash `not found`).
+# PATH holds the basic commands (cat, sed, sha256sum or shasum, perl...) but no
+# python3: hooks.json's loader reads hooks/run-hook.sh with cat and hashes it
+# first, so an EMPTY PATH is a case of its own (below).
+NOPY="$T/nopy-bin"; mkdir -p "$NOPY"
+for c in cat sed head cut sort mkdir env grep perl shasum sha256sum; do
+  p="$(command -v "$c" 2>/dev/null)" && [ -n "$p" ] && ln -sf "$p" "$NOPY/$c"
+done
 K="$T/kit-nopy"; kitcopy "$K"
-out="$(env PATH=/nonexistent "$PY" "$K/scripts/selfcheck.py" --hook </dev/null)"; rc=$?
+out="$(env PATH="$NOPY" "$PY" "$K/scripts/selfcheck.py" --hook </dev/null)"; rc=$?
 HOOK_OUT="$out"; HOOK_RC=$rc
 loud "python3 missing for the guards"
-has "  ...quoting the shell's error" "not found" "$(field systemMessage)"
+# perl is on this PATH, and perl's exec fails without a word (exit 127): what
+# the person reads is the exit code and the fix, not the shell's `not found`.
+has "  ...quoting the exit code" "exit 127" "$(field systemMessage)"
+hasnt "  ...never 'its own code did not load' for a missing python3" "its own code did not load" "$(field systemMessage)"
 has "  ...pointing at PATH" "PATH" "$(field systemMessage)"
 # And for selfcheck itself: the fallback in hooks.json must still speak.
-session_start | env PATH=/nonexistent CLAUDE_PLUGIN_ROOT="$K" /bin/sh -c "$HOOKCMD" >"$T/o" 2>/dev/null; HOOK_RC=$?
+session_start | env PATH="$NOPY" CLAUDE_PLUGIN_ROOT="$K" /bin/sh -c "$HOOKCMD" >"$T/o" 2>/dev/null; HOOK_RC=$?
 HOOK_OUT="$(cat "$T/o")"
 loud "python3 missing for selfcheck itself (the hooks.json fallback)"
 has "  ...pointing at python3" "python3" "$(field systemMessage)"
+# An EMPTY PATH (no cat either): the loader cannot read hooks/run-hook.sh, so
+# every hook refuses (exit 2), and the session start says so on stderr, which
+# Claude Code shows the person for a SessionStart hook. Before hooks/run-hook.sh,
+# the inline wrapper still printed the JSON fallback here.
+session_start | env PATH=/nonexistent CLAUDE_PLUGIN_ROOT="$K" /bin/sh -c "$HOOKCMD" >"$T/o" 2>"$T/e"; HOOK_RC=$?
+chk "an EMPTY PATH: the session-start hook refuses (exit 2)" "$HOOK_RC" 2
+has "  ...saying the runner could not be read" "hooks/run-hook.sh changed or unreadable" "$(cat "$T/e")"
+has "  ...after the shell's own reason" "not found" "$(cat "$T/e")"
+out="$(env PATH=/nonexistent "$PY" "$K/scripts/selfcheck.py" --hook </dev/null)"
+HOOK_OUT="$out"; HOOK_RC=0
+has "an EMPTY PATH: selfcheck --hook names the PATH fix" "put /usr/bin and /bin" "$(field systemMessage)"
 
 echo
 echo "SELFCHECK ITSELF BROKEN"
@@ -273,7 +348,8 @@ K="$T/kit-unprobed"; kitcopy "$K"
 import json, sys
 p = sys.argv[1]; d = json.load(open(p))
 d['hooks']['PreToolUse'][0]['hooks'].append(
-    {'type': 'command', 'command': 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/new-guard-nobody-probed.py"', 'timeout': 10})
+    {'type': 'command', 'timeout': 10,   # the loader every hook uses, for a script nobody probed
+     'command': d['hooks']['PreToolUse'][0]['hooks'][0]['command'].replace(' block-dangerous-bash.py;;', ' new-guard-nobody-probed.py;;')})
 json.dump(d, open(p, 'w'), indent=2)
 PY
 capture "a hook selfcheck has no probe for" "$K"
@@ -604,11 +680,27 @@ has "  ...and says what that means: reopen Claude" "open it again" \
 mkdir -p "$T/xdg/bendit/v1.0.0/plugins/bendit"
 has "\$XDG_CACHE_HOME/bendit/ is the installer's too" "copy: installer copy" \
     "$(cp_line "$T/xdg/bendit/v1.0.0/plugins/bendit" HOME="$H" XDG_CACHE_HOME="$T/xdg")"
+# UX round (owner's local test): bendit run with --plugin-dir from a checkout,
+# or installed from a local-folder marketplace (the recorded install IS the
+# source folder), was told "this window is not running the bendit installed
+# for this project" and sent to reopen Claude / adopt. It is a source copy:
+# fine for testing, nothing to update or reopen.
 mkdir -p "$T/dev/plugins/bendit"
-has "anywhere else (a --plugin-dir checkout): installer copy" "copy: installer copy" \
-    "$(cp_line "$T/dev/plugins/bendit" HOME="$H")"
+OUTD="$(cp_line "$T/dev/plugins/bendit" HOME="$H")"
+has "anywhere else (a --plugin-dir checkout): source copy" "copy: source copy" "$OUTD"
+has "  ...loaded with --plugin-dir" "loaded with --plugin-dir" "$OUTD"
+has "  ...fine for testing" "fine for testing" "$OUTD"
+hasnt "  ...never 'not running the bendit installed'" "not running the bendit installed" "$OUTD"
+hasnt "  ...never to reopen Claude" "open it again" "$OUTD"
+record "$H/.claude/plugins" project "$LP" "$RV" "$T/dev/plugins/bendit"
+OUTD="$(cp_line "$T/dev/plugins/bendit" HOME="$H")"
+has "a local-folder marketplace (the recorded install is the source folder): source copy" "copy: source copy" "$OUTD"
+has "  ...saying the install is this folder itself" "local-folder marketplace" "$OUTD"
+hasnt "  ...never to reopen Claude" "open it again" "$OUTD"
+hasnt "  ...never 'not running the bendit installed'" "not running the bendit installed" "$OUTD"
+record "$H/.claude/plugins" project "$LP" "$RV" "$C/$RV"
 mkdir -p "$H/.claude/plugins/cache-other/bendit"
-has "a folder that only starts with the cache's name is not in it" "copy: installer copy" \
+has "a folder that only starts with the cache's name is not in it" "copy: source copy" \
     "$(cp_line "$H/.claude/plugins/cache-other/bendit" HOME="$H")"
 ln -s "$H" "$T/cphome-link"
 has "the cache reached through a symlinked home: still installed" "copy: installed" \

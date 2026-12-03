@@ -1,0 +1,26 @@
+{
+  "name": "@bendit-flow/core",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@commander-js/extra-typings": "^15.0.0",
+    "@bendit-flow/sdk": "workspace:*",
+    "commander": "^15.0.0",
+    "croner": "^10.0.1",
+    "highlight.js": "^11.12.0",
+    "markdown-it": "^14.1.0",
+    "pino": "^9",
+    "yaml": "^2.9.1",
+    "zod": "^4"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.1.2"
+  }
+}

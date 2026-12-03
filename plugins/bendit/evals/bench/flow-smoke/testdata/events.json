@@ -1,0 +1,408 @@
+[
+  {
+    "schemaVersion": 1,
+    "seq": 1,
+    "id": "e-001",
+    "ts": "2026-12-02T10:00:01.000Z",
+    "type": "workflow.started",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "payload": {
+      "workflow": "quick-no-pr",
+      "inputs": {
+        "prompt": "Add a function slugify(text) to textutil.py that returns a URL slug: lowercase ASCII letters and digits only, with every run of any other characters replaced by a single hyphen, and no hyphen at the start or the end. For example, slugify(\"  Hello, World!  \") returns \"hello-world\". Add unit tests for it."
+      }
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 2,
+    "id": "e-002",
+    "ts": "2026-12-02T10:00:02.000Z",
+    "type": "workflow.node.started",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "ticket-fetcher",
+    "nodeRunId": "nr-ticket-fetcher",
+    "stage": "ticket-fetcher",
+    "payload": {
+      "nodeType": "agent",
+      "stage": "ticket-fetcher",
+      "agentState": {
+        "agent": "claude",
+        "tier": "deep",
+        "model": "claude-opus-5-5",
+        "sessionId": "s-1",
+        "tokens": null
+      },
+      "mode": "inline"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 3,
+    "id": "e-003",
+    "ts": "2026-12-02T10:00:03.000Z",
+    "type": "workflow.node.completed",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "ticket-fetcher",
+    "nodeRunId": "nr-ticket-fetcher",
+    "stage": "ticket-fetcher",
+    "payload": {
+      "nodeType": "agent",
+      "attempts": 1,
+      "output": {
+        "task": "Add a function slugify(text) to textutil.py that returns a URL slug: lowercase ASCII letters and digits only, with every run of any other characters replaced by a single hyphen, and no hyphen at the start or the end. For example, slugify(\"  Hello, World!  \") returns \"hello-world\". Add unit tests for it."
+      },
+      "summary": "Did the ticket-fetcher step."
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 4,
+    "id": "e-004",
+    "ts": "2026-12-02T10:00:04.000Z",
+    "type": "workflow.node.started",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "create-workspace",
+    "nodeRunId": "nr-create-workspace",
+    "stage": "create-workspace",
+    "payload": {
+      "nodeType": "agent",
+      "stage": "create-workspace",
+      "agentState": {
+        "agent": "claude",
+        "tier": "deep",
+        "model": "claude-opus-5-5",
+        "sessionId": "s-1",
+        "tokens": null
+      },
+      "mode": "inline"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 5,
+    "id": "e-005",
+    "ts": "2026-12-02T10:00:05.000Z",
+    "type": "workflow.node.completed",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "create-workspace",
+    "nodeRunId": "nr-create-workspace",
+    "stage": "create-workspace",
+    "payload": {
+      "nodeType": "agent",
+      "attempts": 1,
+      "output": {
+        "layout": "mono",
+        "branch": "feat/slugify",
+        "workspaceDir": "{{WORKTREE}}",
+        "repos": [
+          {
+            "name": "textutil",
+            "worktreeDir": "{{WORKTREE}}"
+          }
+        ]
+      },
+      "summary": "Did the create-workspace step."
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 6,
+    "id": "e-006",
+    "ts": "2026-12-02T10:00:06.000Z",
+    "type": "workflow.node.started",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "implement",
+    "nodeRunId": "nr-implement",
+    "stage": "implement",
+    "payload": {
+      "nodeType": "agent",
+      "stage": "implement",
+      "agentState": {
+        "agent": "claude",
+        "tier": "deep",
+        "model": "claude-opus-5-5",
+        "sessionId": "s-1",
+        "tokens": null
+      },
+      "mode": "inline"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 7,
+    "id": "e-007",
+    "ts": "2026-12-02T10:00:07.000Z",
+    "type": "workflow.node.completed",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "implement",
+    "nodeRunId": "nr-implement",
+    "stage": "implement",
+    "payload": {
+      "nodeType": "agent",
+      "attempts": 1,
+      "output": "Built slugify test-first in one commit.",
+      "summary": "Did the implement step."
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 8,
+    "id": "e-008",
+    "ts": "2026-12-02T10:00:08.000Z",
+    "type": "workflow.node.started",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "review-loop",
+    "nodeRunId": "nr-review-loop",
+    "payload": {
+      "nodeType": "loop"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 9,
+    "id": "e-009",
+    "ts": "2026-12-02T10:00:09.000Z",
+    "type": "workflow.node.started",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "compact-before-fix",
+    "nodeRunId": "nr-compact-before-fix",
+    "payload": {
+      "nodeType": "context",
+      "parents": [
+        "review-loop"
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 10,
+    "id": "e-010",
+    "ts": "2026-12-02T10:00:10.000Z",
+    "type": "workflow.node.skipped",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "compact-before-fix",
+    "nodeRunId": "nr-compact-before-fix",
+    "payload": {
+      "nodeType": "context",
+      "attempts": 0,
+      "parents": [
+        "review-loop"
+      ],
+      "skip": {
+        "reason": "when-false",
+        "proof": {
+          "expression": "iteration.index > 1",
+          "value": false
+        }
+      }
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 11,
+    "id": "e-011",
+    "ts": "2026-12-02T10:00:11.000Z",
+    "type": "workflow.node.started",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "fix",
+    "nodeRunId": "nr-fix",
+    "stage": "fix",
+    "payload": {
+      "nodeType": "agent",
+      "stage": "fix",
+      "agentState": {
+        "agent": "claude",
+        "tier": "deep",
+        "model": "claude-opus-5-5",
+        "sessionId": "s-1",
+        "tokens": null
+      },
+      "mode": "inline",
+      "parents": [
+        "review-loop"
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 12,
+    "id": "e-012",
+    "ts": "2026-12-02T10:00:12.000Z",
+    "type": "orchestrate.verifier",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "fix",
+    "nodeRunId": "nr-fix",
+    "stage": "fix",
+    "payload": {
+      "verifier": "fix-result",
+      "attempt": 1,
+      "durationMs": 12,
+      "status": "passed",
+      "findings": []
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 13,
+    "id": "e-013",
+    "ts": "2026-12-02T10:00:13.000Z",
+    "type": "workflow.node.completed",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "fix",
+    "nodeRunId": "nr-fix",
+    "stage": "fix",
+    "payload": {
+      "nodeType": "agent",
+      "attempts": 1,
+      "output": "Nothing to fix in round 1.",
+      "summary": "Did the fix step.",
+      "parents": [
+        "review-loop"
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 14,
+    "id": "e-014",
+    "ts": "2026-12-02T10:00:14.000Z",
+    "type": "workflow.node.started",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "code-review",
+    "nodeRunId": "nr-code-review",
+    "stage": "code-review",
+    "payload": {
+      "nodeType": "agent",
+      "stage": "code-review",
+      "agentState": {
+        "agent": "claude",
+        "tier": "deep",
+        "model": "claude-opus-5-5",
+        "sessionId": "s-1",
+        "tokens": null
+      },
+      "mode": "inline",
+      "parents": [
+        "review-loop"
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 15,
+    "id": "e-015",
+    "ts": "2026-12-02T10:00:15.000Z",
+    "type": "workflow.node.completed",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "code-review",
+    "nodeRunId": "nr-code-review",
+    "stage": "code-review",
+    "payload": {
+      "nodeType": "agent",
+      "attempts": 1,
+      "output": {
+        "verdict": "APPROVED",
+        "report": "artifacts/reviews/review-1.md",
+        "reviewed": {
+          "textutil": "0000000000000000000000000000000000000000"
+        },
+        "findings": []
+      },
+      "summary": "Did the code-review step.",
+      "parents": [
+        "review-loop"
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 16,
+    "id": "e-016",
+    "ts": "2026-12-02T10:00:16.000Z",
+    "type": "workflow.node.completed",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "review-loop",
+    "nodeRunId": "nr-review-loop",
+    "payload": {
+      "nodeType": "loop",
+      "attempts": 1,
+      "output": {
+        "verdict": "APPROVED",
+        "report": "artifacts/reviews/review-1.md",
+        "reviewed": {
+          "textutil": "0000000000000000000000000000000000000000"
+        },
+        "findings": []
+      }
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 17,
+    "id": "e-017",
+    "ts": "2026-12-02T10:00:17.000Z",
+    "type": "workflow.node.started",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "commit",
+    "nodeRunId": "nr-commit",
+    "stage": "git-commit",
+    "payload": {
+      "nodeType": "agent",
+      "stage": "git-commit",
+      "agentState": {
+        "agent": "claude",
+        "tier": "deep",
+        "model": "claude-opus-5-5",
+        "sessionId": "s-1",
+        "tokens": null
+      },
+      "mode": "inline"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 18,
+    "id": "e-018",
+    "ts": "2026-12-02T10:00:18.000Z",
+    "type": "workflow.node.completed",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "nodeId": "commit",
+    "nodeRunId": "nr-commit",
+    "stage": "git-commit",
+    "payload": {
+      "nodeType": "agent",
+      "attempts": 1,
+      "output": "Regrouped the branch into one conventional commit.",
+      "summary": "Did the git-commit step."
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "seq": 19,
+    "id": "e-019",
+    "ts": "2026-12-02T10:00:19.000Z",
+    "type": "workflow.completed",
+    "source": "orchestrate",
+    "runId": "r-0000smoke",
+    "payload": {}
+  }
+]

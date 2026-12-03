@@ -1,0 +1,20 @@
+{
+  "name": "bendit-flow-linux-arm64",
+  "version": "@@VERSION@@",
+  "description": "The bendit-flow binary for linux-arm64",
+  "license": "MIT",
+  "homepage": "https://github.com/VedangP57/bendit",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VedangP57/bendit.git"
+  },
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "files": [
+    "bin"
+  ]
+}

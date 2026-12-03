@@ -1,0 +1,20 @@
+{
+  "name": "bendit",
+  "interface": {
+    "displayName": "bendit"
+  },
+  "plugins": [
+    {
+      "name": "bendit-flow",
+      "source": {
+        "source": "local",
+        "path": "./plugins/bendit-flow"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Coding"
+    }
+  ]
+}

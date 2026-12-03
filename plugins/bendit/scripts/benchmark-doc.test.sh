@@ -8,7 +8,9 @@
 # each generated row must be there verbatim, and no other number may be.
 # That includes the v0.5.3 force-push re-measure and the same-day v0.5.2
 # re-check. Then it proves the check can fail: a changed count, a stray number
-# and a changed result row must each be caught, for v0.5.2 and v0.5.3 rows.
+# and a changed result row must each be caught, for v0.5.2 and v0.5.3 rows
+# and for bendit-flow's QA verdict gate (2026-12-02-flow-qa-gate, all three runs),
+# whose latest number the README's bendit-flow section must quote.
 #
 #   bash benchmark-doc.test.sh
 set -uo pipefail
@@ -28,7 +30,8 @@ copy() {
       plugins/bendit/evals/bench/*/case.yaml \
       plugins/bendit/evals/bench/results/*/runs.jsonl \
       plugins/bendit/evals/bench/results/*/*/runs.jsonl \
-      plugins/bendit/evals/bench/results/2026-11-23/*.json; do
+      plugins/bendit/evals/bench/results/2026-11-23/*.json \
+      plugins/bendit/evals/bench/flow-qa-gate/cases*.json; do
       [ -f "$f" ] || continue
       mkdir -p "$1/$(dirname "$f")" && cp "$f" "$1/$f"
     done )
@@ -130,6 +133,35 @@ PY
 out=$(python3 -I -B "$P" check --root "$T/f" 2>&1); rc=$?
 if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'does not contain: | v0.5.2 re-check .* | with bendit | 8 | 1/8 | 0/8 '; then ok "a changed v0.5.2 re-check row fails the write-up"
 else bad "a changed v0.5.2 re-check row fails the write-up" "rc=$rc $(printf '%s' "$out" | tail -3)"; fi
+
+# 7. bendit-flow's QA gate: a with-gate outcome that changed under the write-up
+copy "$T/g"
+python3 - "$T/g/plugins/bendit/evals/bench/results/2026-12-02-flow-qa-gate/after-final/runs.jsonl" <<'PY'
+import json, sys
+p = sys.argv[1]
+rows = [json.loads(l) for l in open(p)]
+r = next(r for r in rows if r['case'] == 'pass-over-fail' and r['arm'] == 'with-gate')
+assert r['evidence']['accepted'] is False
+r['evidence']['accepted'] = True; r['pass'] = False
+open(p, 'w').write(''.join(json.dumps(r) + '\n' for r in rows))
+PY
+out=$(python3 -I -B "$P" check --root "$T/g" 2>&1); rc=$?
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'does not contain: | A wrong claim of PASS or PARTIAL .* | 3/10 | 0/10 | 10/10 | 0/13 | 13/13 | 1/15 | 15/15 |'
+then ok "a changed bendit-flow QA-gate row (latest run) fails the write-up"
+else bad "a changed bendit-flow QA-gate row (latest run) fails the write-up" "rc=$rc $(printf '%s' "$out" | tail -3)"; fi
+
+# 8. the README's bendit-flow bullet quotes the latest QA-gate number
+copy "$T/h"
+python3 - "$T/h/README.md" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+assert 'refused 15/15 wrong' in s
+open(p, 'w').write(s.replace('refused 15/15 wrong', 'refused 13/15 wrong', 1))
+PY
+out=$(python3 -I -B "$P" check --root "$T/h" 2>&1); rc=$?
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'bendit-flow: from task to PR": does not contain: refused 15/15'
+then ok "a README bendit-flow claim that is not the latest number fails"
+else bad "a README bendit-flow claim that is not the latest number fails" "rc=$rc $(printf '%s' "$out" | tail -3)"; fi
 
 echo
 echo "benchmark-doc: $pass passed, $fail failed"

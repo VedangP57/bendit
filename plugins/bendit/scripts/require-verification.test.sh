@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Fixtures for the Stop gate. A Stop hook that misfires wedges a session, and
 # one that never fires is theatre -- both directions are tested here.
+# The cases from "A SECOND REFUSAL, ONLY ON PROGRESS" on are in
+# require-verification-turns.test.sh, split out unchanged so each file stays
+# inside ci.sh's per-suite time limit; the setup is shared
+# (require-verification.helpers.sh), each has its own snapshot.
 set -uo pipefail
 SD="$(cd "$(dirname "$0")" && pwd)"
-H="$SD/require-verification.py"
-T=$(mktemp -d); pass=0; fail=0
+. "$SD/speed.sh"   # BENDIT_TEST_SPEED_FACTOR for the speed checks
 
 # This gate decides whether a turn can END. When it blocks, the reason it prints
 # is the only thing telling the agent what to verify -- and the suite checked the
@@ -12,66 +15,7 @@ T=$(mktemp -d); pass=0; fail=0
 # The snapshot makes every reason a reviewed artifact.
 . "$SD/expect.sh"
 expect_init "$SD/require-verification.expected"
-# Confine git discovery to the fixture repo: an earlier bug walked up to the
-# real cwd and wrote this test's fixtures into the kit's own state.
-export GIT_CEILING_DIRECTORIES="$(dirname "$T")"
-git -C "$T" init -q 2>/dev/null
-D="$T/.claude/.bendit-state"
-# The session index (every repo a session marked) normally lives in ~/.cache.
-# A test must not write the real one.
-export BENDIT_VERIFY_INDEX="$T/.session-index"
-# --pre leaves the window's live marker; a test must not write the real one.
-export BENDIT_LIVE_DIR="$T/.live"
-# Claude Code sets this for every hook it runs. A suite started from inside a
-# session must not inherit the caller's value; the cases that need it set it.
-unset CLAUDE_PROJECT_DIR
-# A second repo, OUTSIDE $T, for the cross-repo and no-repo cases.
-X=$(mktemp -d)
-expect_scrub_dir "$T" '<tmp>'
-expect_scrub_dir "$X" '<other>'
-# The approval command a refusal prints names this script by its own path.
-expect_scrub_dir "$SD" '<scripts>'
-# Approved harnesses live in the PERSON's config dir. A test must never read or
-# write the real one -- an approval left there would let a fixture harness run.
-export BENDIT_CONFIG_DIR="$T/cfg"
-# trust_harness <repo> -- record the repo's CURRENT harness as approved, the way
-# --trust does after a person answers y (the prompt itself is tested below).
-trust_harness() { python3 -c '
-import importlib.util, sys
-s = importlib.util.spec_from_file_location("rv", sys.argv[1]); m = importlib.util.module_from_spec(s)
-s.loader.exec_module(m); m.trust_add(m.Path(sys.argv[2]))' "$H" "$1"; }
-# stamp_verified -- a `verified` stamp at a FIXED time, so the "verified by
-# /bendit:verify at <time>" the person is shown is the same on every run. It is
-# in the future, so remove it before the next case that expects a refusal.
-stamp_verified() { mkdir -p "$D"; touch -t 203001011200 "$D/verified"; }
-
-mark() { printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$1" | python3 "$H" --mark >/dev/null 2>&1; }
-# $1 is the label the snapshot files this stop under; it doubles as the chk label.
-stop() { expect_capture "${1:-stop}" python3 "$H" \
-           <<<"$(printf '{"cwd":"%s","stop_hook_active":%s}' "$T" "${2:-false}")"
-         echo "$EXPECT_CODE"; }
-stops() { expect_capture "$2" python3 "$H" \
-            <<<"$(printf '{"session_id":"%s","cwd":"%s","stop_hook_active":false}' "$1" "$T")"
-          echo "$EXPECT_CODE"; }
-# want <label> <expected-exit> [stop_hook_active] -- one label, used for both
-# the assertion and the snapshot entry.
-want()  { chk "$1" "$(stop "$1" "${3:-false}")" "$2"; }
-# wants <session-id> <label> <expected-exit>
-wants() { chk "$2" "$(stops "$1" "$2")" "$3"; }
-chk()  { if [ "$2" = "$3" ]; then printf '  ok    %s\n' "$1"; pass=$((pass+1));
-         else printf '  FAIL  %s (got %s, wanted %s)\n' "$1" "$2" "$3"; fail=$((fail+1)); fi; }
-# stopc <session> <cwd> <label> -- a stop from any cwd, under any session.
-stopc() { expect_capture "$3" python3 "$H" \
-            <<<"$(printf '{"session_id":"%s","cwd":"%s","stop_hook_active":false}' "$1" "$2")"
-          echo "$EXPECT_CODE"; }
-# What a stop told the PERSON: the systemMessage of the JSON on stdout, or
-# nothing. Exit-0 stderr reaches nobody, so this is the channel that counts.
-said() { python3 -c '
-import json, sys
-try: print(json.loads(sys.stdin.read()).get("systemMessage", ""))
-except Exception: print("")' <<<"$1"; }
-# Run a stop for its STDOUT only (the person-facing channel).
-stdout_of() { python3 "$H" 2>/dev/null <<<"$1"; }
+. "$SD/require-verification.helpers.sh"
 
 rm -rf "$D"
 # These fixtures send no session_id, so the hook files them under
@@ -131,7 +75,6 @@ chk "the skip reason reaches the PERSON as a systemMessage" \
 # --- what counts as code -------------------------------------------------------
 # CODE was the JS/TS family and .sql, so an edit to a Python or shell hook --
 # this very gate -- never triggered it.
-marks() { printf '{"session_id":"%s","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$1" "$2" | python3 "$H" --mark >/dev/null 2>&1; }
 for ext in py sh go mts; do
   rm -f "$D"/pending-* "$D"/skipped-* "$D"/verified
   marks "code-$ext" "$T/src/hook.$ext"
@@ -166,7 +109,6 @@ rm -rf "$X/.claude" "$X/.git"
 echo
 echo "  SESSION SCOPE -- a turn answers only for its own session's edits"
 # An old edit from ANOTHER session must not block this one, nor be blamed on it.
-marks() { printf '{"session_id":"%s","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$1" "$2" | python3 "$H" --mark >/dev/null 2>&1; }
 
 rm -f "$D"/pending* "$D"/skipped* "$D"/verified 2>/dev/null
 marks "sess-A" "$T/src/x.ts"
@@ -330,7 +272,7 @@ t1=$(python3 -c 'import time;print(time.time())')
 chk "all 200 shell-edited files are recorded, not the last 40" \
     "$(grep -c . "$D/pending-nosession" 2>/dev/null || echo 0)" "200"
 chk "and marking 200 files takes well under the 10s hook timeout (<2s)" \
-    "$(python3 -c "import sys;print('fast' if $t1-$t0 < 2 else 'slow: %.1fs' % ($t1-$t0))")" fast
+    "$(d=$(python3 -c "print('%.2f' % ($t1-$t0))"); speed_under "$d" 2 && echo fast || echo "slow: ${d}s")" fast
 rm -rf "$T/src/many"
 rm -rf "$D" "$W/.claude"
 
@@ -456,6 +398,97 @@ fake_ci 'for i in $(seq 1 120); do echo "  ok    passing noise line $i"; done; e
 dstop "no failure markers"
 chk "CONTROL: no failure markers -> blocked as before" "$EXPECT_CODE" 2
 hasnt "CONTROL: ...and no failures: heading is added" "failures:"
+
+# STRUCTURED FINDINGS (9d). A harness MAY print one JSON line
+# {"pass": <bool>, "findings": [...]}; the refusal then shows those findings
+# instead of the raw output tail. The EXIT CODE stays the verdict: the line is
+# read as data (json.loads, nothing evaluated), bounded, and a line that does
+# not parse or has the wrong shape falls back to the tail.
+rm -rf "$D"; mark "$T/src/f1.ts"
+fake_ci 'for i in $(seq 1 80); do echo "  ok    noise line $i"; done
+echo "{\"pass\": false, \"findings\": [{\"file\": \"src/f1.ts\", \"line\": 3, \"message\": \"expected 2, got 3\"}, \"plain finding text\", {\"test\": \"adds\", \"message\": \"timed out\"}]}"
+exit 1'
+dstop "findings: a JSON findings line replaces the tail"
+chk "findings line + exit 1 -> blocked" "$EXPECT_CODE" 2
+has "  ...under a findings heading" "findings (from the harness's JSON line):"
+has "  ...a file:line finding" "src/f1.ts:3: expected 2, got 3"
+has "  ...a plain string finding" "plain finding text"
+has "  ...a test finding" "adds: timed out"
+hasnt "  ...and the raw tail is NOT shown" "noise line 80"
+
+rm -rf "$D"; mark "$T/src/f2.ts"
+fake_ci 'echo "doing work"; echo "{\"pass\": true, \"findings\": [\"all good, says the harness\"]}"; exit 3'
+dstop "findings: pass:true with a non-zero exit is still FAILED"
+chk "pass:true but exit 3 -> STILL blocked (the exit code is the verdict)" "$EXPECT_CODE" 2
+has "  ...and the refusal says the line disagreed with the exit code" "says pass: true, but the harness exited 3"
+
+rm -rf "$D"; mark "$T/src/f3.ts"
+fake_ci 'for i in $(seq 1 5); do echo "  ok    tail line $i"; done
+echo "{\"pass\": false, \"findings\": [\"unterminated"; exit 1'
+dstop "findings: a malformed JSON line falls back to the tail"
+chk "malformed findings line -> blocked" "$EXPECT_CODE" 2
+hasnt "  ...no findings heading" "findings (from"
+has "  ...the tail is shown as before" "tail line 5"
+
+rm -rf "$D"; mark "$T/src/f4.ts"
+fake_ci 'echo "  ok    shape tail"; echo "{\"pass\": \"no\", \"findings\": \"not a list\"}"; exit 1'
+dstop "findings: a line of the wrong shape falls back to the tail"
+hasnt "wrong shape (pass not a bool, findings not a list) -> no findings heading" "findings (from"
+has "  ...the tail is shown" "shape tail"
+
+rm -rf "$D"; mark "$T/src/f5.ts"
+fake_ci 'python3 -c "
+import json
+print(json.dumps({\"pass\": False, \"findings\": [\"finding %d \" % i + \"x\" * 600 for i in range(100)]}))
+"; exit 1'
+dstop "findings: bounded -- 100 long findings"
+chk "100 findings -> at most 20 listed" "$(grep -c '^  - finding ' <<<"$EXPECT_STDERR")" 20
+has "  ...and the rest are counted" "(+80 more findings)"
+chk "  ...each finding cut to 300 characters" \
+    "$(grep '^  - finding 0 ' <<<"$EXPECT_STDERR" | python3 -c 'import sys; l = sys.stdin.read().rstrip("\n"); print("cut" if len(l) <= 304 else "long %d" % len(l))')" cut
+
+rm -rf "$D"; mark "$T/src/f6.ts"
+fake_ci 'python3 -c "
+import json
+print(json.dumps({\"pass\": False, \"findings\": [\"y\" * 70000]}))
+"; echo "  ok    huge tail"; exit 1'
+dstop "findings: a line over 64 KiB is not parsed"
+hasnt "a findings line over 64 KiB -> ignored, no findings heading" "findings (from"
+has "  ...the failure is still reported from the tail" "huge tail"
+
+rm -rf "$D"; mark "$T/src/f7.ts"
+fake_ci 'python3 -c "
+import json
+print(json.dumps({\"pass\": False, \"findings\": [\"\$(touch pwned) \`touch pwned2\` \x1b[31mred\x1b[0m and a bell \x07 here\"]}))
+"; exit 1'
+dstop "findings: data only -- nothing in a finding runs, control characters are dropped"
+chk "a finding that spells a command substitution runs nothing" \
+    "$([ -e "$T/pwned" ] || [ -e "$T/pwned2" ] && echo ran || echo inert)" inert
+chk "  ...and its escape and bell characters are not passed to the agent" \
+    "$(printf '%s' "$EXPECT_STDERR" | LC_ALL=C grep -c "$(printf '\033')\|$(printf '\007')")" 0
+has "  ...the text itself is shown" "red[0m and a bell"
+
+rm -rf "$D"; mark "$T/src/f8.ts"
+fake_ci 'echo "{\"pass\": false, \"findings\": [\"the harness says it failed\"]}"; exit 0'
+stopc nosession "$T" "findings: pass:false with exit 0 is verified (the exit code is the verdict)" >/dev/null
+chk "pass:false but exit 0 -> allowed: the exit code is the verdict" "$EXPECT_CODE" 0
+chk "  ...and the PERSON is told the line disagreed" \
+    "$(said "$EXPECT_STDOUT" | grep -c 'says pass: false, but the harness exited 0')" 1
+
+rm -rf "$D"; mark "$T/src/f9.ts"
+fake_ci 'echo "{\"pass\": false, \"findings\": []}"; echo "  ok    empty findings tail"; exit 1'
+dstop "findings: an empty findings list falls back to the tail"
+hasnt "an empty findings list -> no findings heading" "findings (from"
+has "  ...the tail is shown" "empty findings tail"
+
+rm -rf "$D"; mark "$T/src/f10.ts"
+fake_ci 'echo "{\"pass\": false, \"findings\": [\"buried finding\"]}"; python3 -c "print((\"  ok    noise \" + \"x\" * 60 + \"\\n\") * 2000)"; exit 1'
+dstop "findings: only the last 64 KB of output is searched"
+hasnt "a findings line more than 64 KB before the end -> not searched, no findings heading" "findings (from"
+rm -rf "$D"; mark "$T/src/f11.ts"
+fake_ci 'python3 -c "print((\"  ok    noise \" + \"x\" * 60 + \"\\n\") * 2000)"; echo "{\"pass\": false, \"findings\": [\"late finding\"]}"; exit 1'
+dstop "findings: a findings line at the end of a long output is found"
+has "  ...CONTROL: the same line at the end -> found" "late finding"
 rm -f "$FAKE"
 
 # An empty declaration is a misconfiguration, not a pass. A harness that cannot
@@ -1009,7 +1042,7 @@ chk "the stamp is removed once the PostToolUse read it" \
 # --pre never blocks the command: a PreToolUse exit 2 would DENY the Bash call.
 # A SystemExit while importing selfcheck must not leave --pre non-zero (a fake
 # selfcheck beside a COPY of the gate; the real files are untouched).
-FK=$(mktemp -d); cp "$H" "$FK/require-verification.py"; printf 'import sys\nsys.exit(5)\n' > "$FK/selfcheck.py"
+FK=$(mktemp -d); cp "$H" "$SD/safe_git.py" "$FK/"; printf 'import sys\nsys.exit(5)\n' > "$FK/selfcheck.py"
 fk=$(printf '{"session_id":"fk1","tool_name":"Bash","tool_input":{"command":"true"}}' | python3 "$FK/require-verification.py" --pre 2>&1; echo "exit=$?")
 chk "--pre: a selfcheck that sys.exit(5)s at import -> exit 0, silent" "$fk" "exit=0"
 rm -rf "$FK"
@@ -1019,7 +1052,7 @@ pt0=$(python3 -c 'import time;print(time.time())')
 cpre A6 t6
 pt1=$(python3 -c 'import time;print(time.time())')
 chk "and --pre is fast (<0.5s)" \
-    "$(python3 -c "print('fast' if $pt1-$pt0 < 0.5 else 'slow: %.2fs' % ($pt1-$pt0))")" fast
+    "$(d=$(python3 -c "print('%.2f' % ($pt1-$pt0))"); speed_under "$d" 0.5 && echo fast || echo "slow: ${d}s")" fast
 
 echo
 echo "  THE SHELL WITHOUT A DIFF -- git says what a Bash call wrote"
@@ -1256,15 +1289,15 @@ chk "17 CONTROL: the tree really holds 20,000 files" \
     "$(/usr/bin/find "$SG/r17/node_modules" -type f | wc -l | tr -d ' ')" 20000
 sgtimed sg17 "$SG/r17" u17 "ls"
 chk "17 read-only ls over 20k untracked files: --mark under 2 s (took ${SG_SECS}s)" \
-    "$(python3 -c "print('fast' if $SG_SECS < 2 else 'slow')")" fast
+    "$(speed_under "$SG_SECS" 2 && echo fast || echo slow)" fast
 chk "17 ...and marks nothing" "$(sgpending sg17 "$SG/r17")" none
 sgtimed sg17b "$SG/r17b" u17b "/usr/bin/find node_modules -type f -exec touch {} +"
 chk "17b touching all 20k untracked files: --mark under 2 s (took ${SG_SECS}s)" \
-    "$(python3 -c "print('fast' if $SG_SECS < 2 else 'slow')")" fast
+    "$(speed_under "$SG_SECS" 2 && echo fast || echo slow)" fast
 chk "17b ...and marks nothing (node_modules is never gated)" "$(sgpending sg17b "$SG/r17b")" none
 sgtimed sg17c "$SG/r17c" u17c "/usr/bin/find gen -type f -exec touch {} +"
 chk "17c touching 2,100 code files outside node_modules: --mark under 2 s (took ${SG_SECS}s)" \
-    "$(python3 -c "print('fast' if $SG_SECS < 2 else 'slow')")" fast
+    "$(speed_under "$SG_SECS" 2 && echo fast || echo slow)" fast
 chk "17c ...and the root is recorded as uncertain, not listed file by file" \
     "$(grep -c 'git could not list' "$SG/r17c/.claude/.bendit-state/pending-sg17c" 2>/dev/null || echo 0)" 1
 

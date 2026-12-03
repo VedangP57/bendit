@@ -44,6 +44,12 @@ import re
 import shlex
 import subprocess
 import sys
+# Never read compiled code (final re-review 2, N-2): a .pyc in the plugin's
+# __pycache__ or any cache folder is not covered by the hash of bendit's own
+# files, so one planted with the source's mtime and size ran in place of it.
+# Every module imported from here on is compiled from its (hashed) source.
+sys.dont_write_bytecode = True
+sys.pycache_prefix = '/dev/null/bendit'
 import time
 
 _STARTED = time.monotonic()
@@ -158,15 +164,16 @@ def has_dot_git(d):
 def git(d, *args, ok_codes=(0,)):
     """(exit code, stdout) of `git -C d args`; GitError when git cannot run or
     exits with a code not in ok_codes."""
-    env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_DROP}
-    env['GIT_OPTIONAL_LOCKS'] = '0'
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import safe_git     # every hook git call is hardened (final security review, C1)
+    env = safe_git.env({k: v for k, v in os.environ.items() if k not in _GIT_ENV_DROP})
     left = GIT_BUDGET - (time.monotonic() - _STARTED)
     late = GitError('git did not answer within this guard\'s %gs budget (the hook is killed at 10 s, '
                     'which would let the edit through); stuck at `git %s`' % (GIT_BUDGET, ' '.join(args)))
     if left <= 0.05:
         raise late
     try:
-        p = subprocess.run(['git', '-C', d] + list(args), capture_output=True, text=True,
+        p = subprocess.run(safe_git.argv('-C', d, *args), capture_output=True, text=True,
                            timeout=left, env=env, stdin=subprocess.DEVNULL)
     except FileNotFoundError:
         raise GitError('git is not installed (or not on PATH)')
@@ -411,6 +418,11 @@ def _record_fire(payload, rule, preview):
 
 
 if __name__ == '__main__':
+    # Hooks run `python3 -I` (final re-review, R-6): the script's own folder is
+    # not on sys.path by itself, so the helpers beside it are found from here.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import guard_deadline   # refuse, never time out (final security review, I2)
+    guard_deadline.start('block-primary-checkout')
     try:
         _code = run()
     except BaseException:   # last resort: the net itself failed

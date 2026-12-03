@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Fail the build when the skill listing's per-session cost grows unnoticed.
+"""Fail the build when one plugin's share of the skill listing grows unnoticed.
 
-Every skill's and every command's `description` is loaded into EVERY session,
-in every repo, on every turn -- it is what the model reads to decide whether to
-invoke it -- and each entry carries its listing name, `<plugin>:<name>`, too.
+Every listed skill's and command's `description` is loaded into EVERY session
+that has the plugin installed, on every turn -- it is what the model reads to
+decide whether to invoke it -- and each entry carries its listing name,
+`<plugin>:<name>`, too. Entries with `disable-model-invocation: true` are left
+out of the listing, so they are not counted.
+
+The cap is PER PLUGIN: CI runs this once for each plugins/*/, and each run gates
+that plugin alone. A session pays for every plugin it has installed, so the run
+also prints all of this repo's plugins together -- as a note, never a gate,
+since no session is required to install them all.
 
 That is small. The point is not today's number: it is that nothing was watching
 it, and the cost of a skill is paid by every session for ever while the benefit
@@ -31,7 +38,7 @@ import re
 import sys
 from pathlib import Path
 
-TOTAL_CAP = 2800      # raise deliberately, in a commit, with a reason
+TOTAL_CAP = 2800      # per plugin; raise deliberately, in a commit, with a reason
 PER_SKILL_CAP = 600   # one outlier crowds out the rest: past this, cut the description
 
 PLUGIN = Path(__file__).resolve().parent.parent
@@ -68,6 +75,46 @@ def description_of(md: Path) -> str | None:
     return desc or None
 
 
+def in_listing(md: Path) -> bool:
+    """False when the frontmatter says `disable-model-invocation: true`: Claude
+    Code leaves that description out of the listing (the entry stays a slash
+    command), so it costs a session nothing. Any other value is listed."""
+    m = re.match(r'^---\n(.*?)\n---', md.read_text(encoding='utf-8'), re.S)
+    return not (m and re.search(r'^disable-model-invocation:[ \t]*true[ \t]*$', m.group(1), re.M))
+
+
+def listed_total(plugin: Path) -> tuple[int, int]:
+    """(listed characters, entries that could not be read) for one plugin's
+    skills and commands, measured as main() measures them. For the repo note."""
+    prefix = plugin_name(plugin) + ':'
+    mds = sorted(plugin.glob('skills/*/SKILL.md')) + sorted(plugin.glob('commands/*.md'))
+    total = unread = 0
+    for md in mds:
+        name = md.parent.name if md.name == 'SKILL.md' else md.stem
+        desc = description_of(md)
+        if desc is None:
+            unread += 1
+        elif in_listing(md):
+            total += len(prefix + name) + len(desc)
+    return total, unread
+
+
+def repo_note(owner: Path) -> str | None:
+    """Every plugin beside the measured one, added up, when it lives in a
+    plugins/ folder of plugins (each with .claude-plugin/plugin.json)."""
+    if not (owner / '.claude-plugin' / 'plugin.json').is_file():
+        return None
+    plugins = sorted(d for d in owner.parent.iterdir() if (d / '.claude-plugin' / 'plugin.json').is_file())
+    if len(plugins) < 2:
+        return None
+    sums = [listed_total(d) for d in plugins]
+    unread = sum(u for _, u in sums)
+    gap = f'; {unread} entries could not be read' if unread else ''
+    return (f'  note: all {len(plugins)} plugins in this repo together list '
+            f'{sum(t for t, _ in sums)} characters (a session pays only for the plugins it '
+            f'installed; not a gate{gap})')
+
+
 def main(argv: list[str]) -> int:
     root = PLUGIN / 'skills'
     cmds = PLUGIN / 'commands'
@@ -89,11 +136,14 @@ def main(argv: list[str]) -> int:
     if cmds.is_dir():
         entries += [(p.stem, p, False) for p in sorted(cmds.glob('*.md'))]
 
-    rows, unread = [], []
+    rows, unread, unlisted = [], [], []
     for name, md, is_skill in entries:
         desc = description_of(md)
         if desc is None:
             unread.append(md)
+            continue
+        if not in_listing(md):
+            unlisted.append(prefix + name)
             continue
         # What the listing carries: the name, then the description.
         rows.append((prefix + name, len(desc), len(prefix + name) + len(desc), is_skill))
@@ -111,11 +161,17 @@ def main(argv: list[str]) -> int:
         print(f'  {listed:5}  {name}{flag}')
     n_sk = sum(1 for r in rows if r[3])
     print(f'  {total:5}  TOTAL of {n_sk} skills + {len(rows) - n_sk} commands, '
-          f'name + description, loaded every session (cap {TOTAL_CAP})')
+          f'name + description, loaded in every session that installs this plugin '
+          f'(cap {TOTAL_CAP} per plugin)')
+    if unlisted:
+        print(f'  not listed (disable-model-invocation: true), not counted: {", ".join(unlisted)}')
+    note = repo_note(owner)
+    if note:
+        print(note)
 
     bad = False
     if total > TOTAL_CAP:
-        print(f'skill-budget: {total} > {TOTAL_CAP}. Trim a description, or raise '
+        print(f'skill-budget: {prefix[:-1]} lists {total} > {TOTAL_CAP} per plugin. Trim a description, or raise '
               f'TOTAL_CAP on purpose and say why in the commit.', file=sys.stderr)
         bad = True
     for name, n in over:

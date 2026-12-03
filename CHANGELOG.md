@@ -2,6 +2,490 @@
 
 All notable changes. Dates are UTC.
 
+## [0.6.0] - 2026-12-02
+
+Adds bendit-flow, an optional add-on that takes a task to a pull request. bendit
+itself works as before, and gains a rule that keeps agents out of bendit-flow's
+own data.
+
+### Added
+- **bendit-flow, an optional add-on that needs bendit** (`plugins/bendit-flow`,
+  program `bendit-flow`). It walks Claude Code through stages that are, by
+  design, checked by code (design,
+  plan, test-first build, review, QA with filmed proof, pull request), has a
+  dashboard in the browser and can start runs on a schedule. It is not yet
+  measured: no result on how often a run ends in a good pull request, what it
+  costs or how long it takes. See the README section "bendit-flow: from task
+  to PR", and `plugins/bendit-flow/docs/` for its guide and design notes.
+- **Four ways to install it.** `npx bendit` (and the `curl` installer) now asks
+  "Also install bendit-flow? [y/N]"; Enter means No. Or run bendit-flow's own
+  installer, or `brew install vedangp57/tap/bendit-flow`, or
+  `npm i -g bendit-flow` (then `bendit-flow plugin install`). The installer
+  checks the download against the release's checksum file and installs nothing
+  on a mismatch.
+- **A `block-flow-home` hook and a `flow-db-access` rule.** Agents cannot read
+  or write bendit-flow's database or its token key: shell commands, file tools
+  and searches that reach into its folder are refused, in bendit and in
+  bendit-flow's own guard (best effort; see Known limits).
+- **bendit guards its own state.** An Edit, Write, MultiEdit or NotebookEdit
+  to `.claude/.bendit-state/*`, the session index (the `--pre` stamps, the marks
+  log, the Stop gate's refusal record), `trusted-harnesses.json` or anything else
+  under bendit's cache and config folders is refused. So is any shell command
+  that names them (new rule `bendit-state-write`) unless it only reads them:
+  cat, less, head, tail, ls, stat, wc, file, grep, rg, ag, jq, test, diff,
+  cmp and read-only git. The skip note the Stop gate asks for stays writable,
+  and bendit's own code can still be run from the installer's copy. If the
+  Stop gate's refusal record is not a file it can use, the gate refuses and
+  asks you to remove it. The common ways of running one of bendit's hook
+  scripts by hand (the Stop gate with a payload, `--mark`, `--pre`, a guard,
+  `selfcheck.py --hook`) are refused too; `/bendit:doctor`'s read-only modes
+  are not. That text rule is best effort (it misses, among others,
+  `python3 <(cat gate)`, `python3 - < gate`, `/dev/stdin`, `/dev/fd/N`, `cat gate | python3`, `xargs python3`, `find -exec python3 {}`, `runpy.run_path(sys.argv[1])`). What holds is a **tamper check**: the Stop gate's
+  record and the `verified` stamp are snapshotted when each shell command
+  starts and compared when it ends. A record changed during a command makes
+  the next stop refuse, whatever the progress rule or the cap would say,
+  discards the forged record and tells you; so does a command whose start
+  snapshot vanished during it. Each record lists the commands that had not
+  reported back when it was written: if one of them reports back later, the
+  record was written during it (tampering); if one still has not, the record is
+  not trusted as "nothing changed" and the stop is refused once more, counted
+  toward the cap. A failed command reports back too (bendit now also runs on
+  Claude Code's `PostToolUseFailure`), and a command one of bendit's own guards
+  refused is noted as never run, at no extra refusal. A `verified` stamp
+  written during a command is never proof (see Changed). Not covered: a
+  forgery that runs after its command returned (a background job), a program
+  that also rewrites the snapshots, a command with no `tool_use_id` or whose
+  start snapshot did not run, and the gate run by hand once, with a forged
+  "refused by bendit" note, inside a command you cancel. A command that never
+  reports back at all is judged as having changed code (see Security). Best effort for the shell: not caught are a script file that
+  imports the gate's code, a copy made with `cat`, and a path a program assembles from pieces at run time, or that a script file the command runs builds; a path held in a variable set by an earlier call; a list of paths fed through a `while read` loop; and deleting a folder far above a repo's state.
+- **A second refusal on progress, and an unverified-turn count.** When a Stop
+  hook already refused this turn (bendit's own gate, or bendit-flow's
+  continue-workflow), bendit's Stop gate refuses again if code changed since its
+  last refusal, at most 3 times a turn; before, it never refused a repeat stop.
+  Every turn that still ends unverified is recorded, and the session brief
+  says how many there were in the last 7 days.
+- **Structured harness findings (optional).** A `.claude/verify-harness` may
+  print one JSON line, `{"pass": false, "findings": [...]}`; when it fails,
+  the Stop gate shows the agent those findings instead of the raw output
+  tail. The exit code stays the verdict (`pass: true` with a non-zero exit is
+  still a failure), the line is parsed as data only, and it is bounded (one
+  line of at most 64 KiB, at most 20 findings of 300 characters). A line that
+  does not parse falls back to the tail. Not measured: whether agents fix
+  failures faster this way.
+- **A suggest-guards proposal log, and evidence that must exist.**
+  `/bendit:suggest-guards` now passes each proposal through
+  `suggest-guards.py --propose`: every quote it cites (the person's words or
+  the command they corrected, under the reply's id, or a commit subject) must
+  be found in the source it names, or the proposal is refused (exit 2).
+  Every proposal, held or refused, and later your answer (`--outcome
+  p-<id>=accepted|declined`), is appended to
+  `.claude/.bendit-state/proposals.jsonl` beside the fire log (rotated at
+  1 MiB), which bendit's guards keep agents from writing. It checks only that
+  each quote's text is in the source named; a quote of the corrected command
+  alone can hold, so it does not prove the person said anything. Not
+  measured: how often it refuses in real use.
+- **RED evidence.** When a turn's unverified changes hold both production code
+  and a new (not yet committed) test file, the Stop gate accepts a passing
+  harness or a `verified` stamp only if bendit saw each new test fail earlier
+  in the session; otherwise it refuses and says how to record a failing run
+  or a skip reason. A failing run is one run of a recognised test runner on
+  that one file, ending with the runner's own "tests failed" code (1, or 101
+  for cargo) and failure summary in its output, bound to the test's content
+  (an edit voids it), recorded from
+  `PostToolUseFailure` in the session
+  index (`red/<session>`), which the guards refuse to write and the tamper
+  check watches as append-only. Turns with only tests, only code, or no tests
+  are judged as before. Not measured; `PostToolUseFailure` for a failed shell
+  command is taken from Claude Code's docs, not yet seen live.
+- **`/bendit:test-health`.** It runs the approved `.claude/verify-harness`
+  several times (3 by default, at most 10) and reports, as computed by code:
+  flaky tests (failed in one run, passed in another), tests that fail in
+  every run, and slow tests. Before it runs anything, it checks the same
+  approval the Stop gate checks: an unapproved or changed harness is refused
+  and nothing runs. All the runs together stop at a time budget (540 s by
+  default). Per-test results come from an optional `tests` list on the
+  harness's JSON line, else its findings, else its FAIL lines. Anything it
+  cannot measure is reported as "not measured, because …", never as 0. Runs
+  are shuffled only when the harness passes the `BENDIT_SHUFFLE_SEED` it is
+  given to its runner, and the report says whether the harness's command names
+  it. It writes nothing, and it is not a verification. Not measured: whether
+  it finds flakes people then fix. The budget can't be set above 540 s, so the
+  runs end before the Bash tool's 600 s limit. If test-health is killed, it
+  stops the harness it started.
+- **"Stale when" on guard rules, and decision records.** A guard may give a
+  rule a condition for a fresh look (`STALE_WHEN`: a `review_by` date, or
+  `quiet_days`: no refusal in N days of a log at least that old).
+  `/bendit:guard-report` flags each one that holds, says "not known yet" when
+  the log is too short, and names a malformed entry. It never turns a rule
+  off. The seeds are the lease rule (180 days) and the `*.gen.*`/`*.hot.*`
+  rules (90 days). New:
+  - `docs/adr/`, with an INDEX and three records of the lease rule's history:
+    the lease allowed by design (v0.1.0), refused when it would discard
+    someone else's commits (v0.5.3), and the stand-alone form with its one
+    reversal;
+  - `docs/GLOSSARY.md`;
+  - `docs/trace-one-turn.md`, which follows one edit through every hook to
+    the Stop gate.
+- **A post-release install smoke** (`.github/workflows/install-smoke.yml`).
+  When a release is published, it installs bendit from the tag with the curl
+  installer on clean macOS and Linux runners. Run by hand with a tag, it also
+  installs through the npm and PyPI packages. After each install it runs the
+  doctor and requires READY or DEGRADED. It needs no secret and publishes
+  nothing.
+  - The steps are `.github/workflows/install-smoke.sh`.
+    `install-smoke.test.sh` runs that same script offline, against a local
+    clone, with a stand-in `claude` that answers only `--version`. It also
+    runs the script under a pseudo-terminal: run from a terminal, the
+    installer never asks its question there and never starts `claude`.
+  - Homebrew and `claude plugin install` are not smoked. The tap is updated
+    by hand after the release, and the plugin install does not install from
+    a tag.
+  - It has not run on GitHub yet: no release has been published since it was
+    added.
+- **Doctor tiers.** `/bendit:doctor`'s self-check ends with one verdict line:
+  READY, DEGRADED (only an optional advice hook is not running) or BLOCKED (a
+  guard is off or could not be checked). Advice hooks are marked `optional`
+  and their rows are at worst WARN, every failing row has a fix line, and
+  `selfcheck.py --json` gives the same to a program (exit 0, 3 or 1).
+- **bendit-flow is set up to be built and tested on macOS and Linux** in CI
+  (by design: no CI run on GitHub yet), and a release-consistency check fails when a version number is out of step across
+  the files that carry it.
+- **bendit-flow ships for macOS and Linux** (arm64 and x64) as one program per
+  system, with a checksum file, as a draft release that you publish yourself.
+  The Homebrew and npm packages are built from templates; nothing is
+  published for you.
+
+### Changed
+- **A `verified` stamp written during a tool call no longer ends a turn by
+  itself**, `/bendit:verify`'s included: the gate cannot tell verify.sh from a
+  command that only mentions it. At the next stop it runs the repo's approved
+  `.claude/verify-harness` itself (pass: verified; fail: refused), so a stop
+  after `/bendit:verify` runs the harness once more. A repo with no approved
+  harness can no longer end a turn on `/bendit:verify`'s stamp: from the first
+  stop the gate asks for a harness it can run (`/bendit:adopt --detailed`
+  writes one) or a skip reason, not for `/bendit:verify`, which still gathers
+  evidence. A stamp written outside any tool call, by you in a
+  terminal, counts as before.
+- **This repository's own harness file carries a `# timeout: 600` line.** It
+  is read by another gate the maintainer uses, not by bendit: bendit's Stop
+  gate skips `#` lines and gives any harness 300 seconds, inside its 360-second
+  Stop hook.
+- **Every CI action is pinned** to an exact commit, and installs of tools in the
+  bendit-flow workflows name an exact version.
+- **The doctor's verdict agrees with its rows.** It said READY above a
+  feature row that failed (`ux-design-laws` with no bendit-web add-on). A
+  feature that fails its check now makes the verdict row `DEGRADED` (an advice
+  feature: `ux-design-laws`, `browser-driver`, `session-brief`) or `BLOCKED`
+  (a guard this project turned on: `ls-guard`, `primary-checkout-guard`).
+  selfcheck's and prove.sh's exit codes are unchanged.
+- **bendit-flow from source (`bendit-flow-dev`).** Its Claude sessions may
+  read the checkout's plugin folder: the launch's own settings allow
+  `Read(//<plugin folder>/**)` (Claude applies a Read rule to Glob and Grep
+  too) and nothing else, so a stage no longer stops to ask to read the skills
+  outside the working directories. An earlier build passed the folder with
+  `--add-dir`, which stopped every session at Claude's "Adding a new
+  directory … trust?" screen before its first step; that flag is gone. A
+  release launch allows nothing extra. A checkout path holding a pattern
+  character (`* ? [ ] { } ( )`) is refused (a 400 with the message), so the
+  rule never reaches past the folder. The doctor's `claude-config`
+  warning names `bendit-flow-dev plugin install --allow-trust-writes` there,
+  and that command now answers Claude's first-run dialogs from source (it
+  still installs no plugin; without the flag it refuses as before).
+  CONTRIBUTING's setup says `cd bendit/plugins/bendit-flow` after the clone,
+  and that the GitHub CLI is needed only for the PR stage.
+- **bendit-flow says when bendit is too old.** With a bendit older than 0.6.0
+  (no `selfcheck.py --json`), the doctor's `bendit` row said only that bendit's
+  self-check "gave no verdict". It now fails with `bendit <version> is older
+  than bendit-flow needs (0.6.0 or newer); update bendit: claude plugin update
+  bendit@bendit`, and a run still refuses to start.
+- **bendit-flow runs tasks one after another: `bendit-flow run … --after
+  RUN`.** The run is queued (in the server's home, `queue.json`) and the
+  server starts it once the run it names (an id, or a run name in the
+  project, queued or just started) completes. Several runs may wait on one,
+  and chains work (A → B → C). If that run fails, is cancelled, is removed or
+  never starts, the queued run does not start and `ls` and the dashboard say
+  why ("not started, after r-…"); while that run has lost its session the
+  queued run waits and says so. Doubt is not an ending: a session must be
+  seen gone on 3 queue passes in a row over at least 60 seconds (counted
+  once per pass however many runs wait, and cleared by any live answer)
+  before a run that never named itself counts as ended. A run with no
+  state, or one that never started its session, shows why the queued run
+  waits and is given up 30 minutes after that is first seen; one whose
+  live session has not named its run (a Claude dialog waiting on a person)
+  is waited on as long as it takes. A `queue.json` or `started-as.json` that
+  is not JSON of the right shape is moved aside (`<file>.bad-<time>`); one
+  that cannot be read at all is left as it is and queuing is refused until
+  it reads. Neither is ever overwritten. A run name shaped like a run id (`--name r-1a2b3c4d`) is
+  refused, since resume, attach and rm read that as an id. Queued runs show as "queued, after r-…";
+  `bendit-flow rm r-…` takes one out. The README's "Run several tasks" shows
+  lanes with `--after`.
+- **bendit-flow shows a session stopped at a Claude dialog under "Needs
+  you".** The server reads each live run's terminal every few seconds; once
+  one has sat at a Claude dialog (folder trust, "Adding a new directory",
+  "Allow this read …", a permission prompt "Do you want to …", the
+  bypass-permissions notice) for more than 30 seconds, the dashboard counts
+  the run under Needs you with a banner holding the dialog's first line and
+  the attach command, and `bendit-flow ls` lists it under "Needs you:" below
+  the table (`ls --json` carries it as `dialog`). bendit-flow never answers
+  the dialog.
+- **bendit run from a source folder is called that.** With `claude
+  --plugin-dir <checkout>`, or installed from a local-folder marketplace (the
+  install is the source folder itself), `/bendit:doctor` said "this window is
+  not running the bendit installed for this project" and sent you to reopen
+  Claude or run `/bendit:adopt`. Its `copy:` line now says `source copy`: a
+  source or dev copy, fine for testing, nothing to update or reopen. The
+  installer's own download is still `installer copy`.
+- **A refusal shows one line of hook command, not a wall of shell.** Claude
+  Code prints the hook's command in front of every refusal, and each bendit
+  command was a shell wrapper of about 2,000 characters. The wrapper is now one
+  file, `hooks/run-hook.sh`, and each `hooks.json` command is one line of about
+  310 to 350 characters that checks the runner's sha256 against a value
+  written in that line and runs it (`... bendit guard 8 block-dangerous-bash.py`).
+  What the wrapper does is unchanged: the same hash check of bendit's own files
+  (which now covers `run-hook.sh` too), the same perl wall clock, the same exit
+  rules and messages. A runner changed during the session, or one that cannot
+  be read, is refused (exit 2); the line is not shorter because that check has
+  to sit where the session cannot change it. With an empty `PATH` (no `cat`),
+  the session start now says so on stderr instead of in the JSON message.
+
+### Security
+In plain words, what the final security review of bendit found and this release
+closes (each with a test that failed first):
+- **A command that never reports back no longer ends a turn in silence.**
+  bendit's own `git status` ran a program the repo's git config named
+  (`core.fsmonitor`), which the agent can set; that program could kill the
+  hook, and the command's edits went unrecorded. Every hook git call now runs
+  with fsmonitor, git hooks, external diff programs and every configured
+  clean, smudge or process filter switched off (a filter the agent configured
+  approved its own check from inside bendit's `git status`), and a command's
+  record is compared after bendit's last git call for it. And
+  whatever any record says, a shell command whose start was seen but whose
+  end never was (killed, crashed, cancelled, or denied by another plugin's
+  hook) makes the next stop run your approved check, or refuse when there is
+  none, saying a command did not report back rather than that code changed.
+  It is judged again at each stop while it could still be running
+  (15 minutes), which can cost extra check runs. A command the Bash guard
+  judges read-only (`git status`, `ls`, read-only git piped into a reader)
+  costs nothing when it never reports back.
+- **bendit's own files are guarded.** Edits, writes, moves and deletes of the
+  installed plugin (its hook scripts and `hooks.json`, under
+  `$CLAUDE_PLUGIN_ROOT` or `~/.claude/plugins`) and of Claude Code's plugin
+  registry are refused; reading them and running bendit's own scripts are
+  not (best effort: the shell guard reads text). What holds whatever the
+  spelling: at session start bendit records a hash of its hook scripts, their
+  data files and `hooks.json`, and each guard's and the Stop gate's shell
+  wrapper hashes them again before trusting them; a change refuses the call,
+  or the stop (a repeat stop is let through, telling you it is NOT
+  verified); the hook runner that does this is itself checked against a hash
+  in `hooks.json` before each hook runs. Hooks never read compiled code (`.pyc`) for bendit's own modules:
+  each is compiled from its hashed source. A program the agent runs can still
+  rewrite the interpreter bendit runs on, or bendit's own state (out of
+  scope). Each
+  guard and the Stop gate run behind that wrapper: a guard that crashes, does
+  not parse or is killed refuses the call, and a Stop gate that cannot run
+  refuses the stop once and tells you on the next.
+- **Only you can approve a check.** A change to your list of approved checks
+  made while one of the AI's commands runs is treated as tampering: the stop
+  is refused and the list is put back as it was. The approval flag is refused
+  in more spellings (split with quotes, from a variable, built by a command)
+  when the program it is passed to is hidden.
+- **Switching bendit off is your call.** `claude plugin disable`,
+  `uninstall` or `remove` of bendit, and removing its marketplace, are
+  refused; so is an edit of `.claude/settings.json`,
+  `.claude/settings.local.json` or `~/.claude/settings*.json` that would set
+  `disableAllHooks`, change `hooks`, disable bendit or set an `env` key
+  that reaches bendit's or bendit-flow's hooks (`PATH`, `HOME`, `TMPDIR`,
+  `SHELL`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, and any `PYTHON*`,
+  `PERL*`, `LD_*`, `DYLD_*`, `GIT_*`, `XDG_*`, `CLAUDE_*`, `BENDIT_*`,
+  `BUN_*`, `NODE_*` or `NPM_CONFIG_*` key), and any shell write to those
+  files (a patch that targets them included, by `git apply`, `git am` or
+  `patch`; `git add`, `cp` from them and `python3 -m json.tool` of them are
+  reads). Every hook runs `python3 -I -S`
+  (no `PYTHONPATH`, user or site packages) under a perl wall clock that
+  ignores perl's own startup variables, and `BENDIT_HARNESS_TIMEOUT` above
+  300 counts as 300.
+- **Arithmetic and default values hide no command.** A command inside
+  `$(( ))`, `(( ))` or `${x:-...}` (and `:=`, `:+`, `:?`) is now judged like
+  any other, also between single quotes inside a double-quoted `${...}`
+  (`"${x:-'$(...)'}"`, where the shell still runs it); before, every Bash
+  rule missed it.
+- **A guard that runs out of time refuses.** A guard Claude Code stops at its
+  timeout lets the call through, and a long command could cause that. Each
+  bendit hook now runs under a hard alarm in its `hooks.json` wrapper (8
+  seconds for a guard, which then refuses; `perl` does the timing, as in
+  bendit-flow), a padded command no longer slows the Bash guard (40,000
+  spaces took 11 s), and the guard refuses at once a command over
+  200,000 characters or with more than 1,000 `cd`s; bendit-flow's guards do
+  the same under a 25-second alarm.
+- **The agent cannot approve its own bendit-flow run** (best effort). A shell
+  command that sends a request to bendit-flow's local server (the port it
+  recorded; other local apps are not affected) to approve a stage or start
+  or change a run (a POST, PUT, PATCH or DELETE, or a request with a body)
+  is refused, and so is `bendit-flow run` or
+  `schedule` with `--auto-approve`, `--allow-trust-writes`,
+  `--allow-project-mcp` or `--allow-bypass-permissions`. bendit-flow's server,
+  when it has no sign-in, takes those opt-ins only from your own command line
+  (it carries a key from your bendit-flow folder) or when your
+  `~/.bendit-flow/.env` says `ALLOW_API_OPT_INS=true`.
+
+In plain words, what a review of bendit-flow found and this release closes:
+- **bendit-flow's hooks ignore code-loading variables.** Each hook command
+  drops `BUN_OPTIONS`, `BUN_CONFIG_*`, `NODE_OPTIONS` and perl's startup
+  variables before it starts: its compiled Bun binary ran a `--preload` file
+  named in `BUN_OPTIONS` before its own code.
+- **Every safety hook of bendit-flow now fails closed.** If a hook cannot
+  decide, or cannot find the run or the database it needs, it refuses. A
+  failed link between a run and its record is no longer silent. bendit-flow
+  refuses to run without bendit.
+- **Shell commands and file tools that reach bendit-flow's database or token
+  key are refused**, as above (best effort; see Known limits).
+  Writes to the database from a shell are refused too. The home folder is
+  recognised in any letter case, in braces and backticks, after `cd`, and
+  through variables set in the same command; a word with a part the guard
+  cannot know is judged by the parts it can.
+- **GitHub tokens are encrypted on disk**, the key lives in the system
+  keychain, and removing a user drops their token. Tokens an interrupted write
+  left in plain text are marked and cleaned later.
+- **HTML an agent writes is sandboxed and markdown is sanitised** before the
+  dashboard shows it. The diagram library is pinned with an integrity hash.
+- **No silent auto-approve.** A stage waits for a person unless the run was
+  started with `--auto-approve`. Writing to `~/.claude.json` (trust) and
+  trusting a project's MCP servers each need their own opt-in, which the
+  repo's files and Slack cannot give; the agent is refused it as above (best
+  effort; see Known limits). The doctor warns when one is on.
+- **The dashboard's agent-written pages may load one pinned script only.**
+  Their content policy names the exact Mermaid file, not the whole CDN.
+- **Supply chain.** The workflows' actions are pinned to commits and the tools
+  they install to exact versions; a test fails on an unpinned one.
+- **The installer no longer uses `gh` or a GitHub login.** It downloads the
+  public release with `curl`, checks it, then swaps it in with one rename.
+
+### Evidence
+- **One bendit-flow gate is measured, on hand-written fixtures only: QA's
+  verdict check**, with and without the gate, through bendit-flow's real done
+  path ([docs/benchmarks](docs/benchmarks/README.md#bendit-flow-the-qa-verdict-gate-on-fixtures)).
+  The first run found three ways a wrong PASS got through: a report with no
+  top-level verdict, a report with no `coverage[]` rows, and a done with no
+  registered proof report. A review of that fix found two more: a coverage
+  row that names no requirement or has an unknown verdict, and a failed
+  check that names no requirement. All five are fixed (below). On an
+  extended fixture set the gate now refuses every wrong PASS or PARTIAL
+  claim and accepts every honest output; all four runs are published. By design it does not check
+  a FAIL or BLOCKED claim. This tests the gate's code, not how often a model
+  claims a wrong verdict.
+- **A bendit-flow smoke is built, not yet run.**
+  `plugins/bendit/evals/bench/flow-smoke/run.sh` runs the quick workflow, cut
+  before its PR node, on a scratch repo and grades the run with a script; it
+  needs the real Claude Code, so it is an owner step. By design it stops at a
+  PR-ready branch and opens no pull request. No live bendit-flow run has been
+  graded.
+
+### Fixed
+- **A bendit-flow run whose session ended before it started reads "gone".**
+  A run whose agent session closed before `orchestrate init` named it (for
+  example at Claude's trust screen) stayed "starting" for good in `ls` and on
+  the dashboard. The server now asks tmux about such a run: a dead session
+  reads `gone` (dashboard: "agent gone", copy button `bendit-flow rm r-…`).
+- **`bendit-flow resume`, `retry`, `attach` and `rm` take a run id as their
+  argument.** An argument shaped like a run id (`r-` and 8 hex digits) is
+  read as `--run-id`; before, `resume r-1a2b3c4d` said "no run named". An
+  unknown name now ends with "to pick a run by its id, pass --run-id ID", and
+  `rm` has `--run-id` too.
+- **`bendit-flow attach` says why it did not attach.** A run whose agent
+  session ended before it named the run (as one closed at Claude's trust
+  screen) said "Resume it with: bendit-flow resume r-…", which resume then
+  refused; it now says the session ended before the run started, and to start
+  again with `bendit-flow run` or remove it with `bendit-flow rm r-…`. Run
+  without a terminal (a script or a pipe), attach now says it needs one and
+  names `--print`, instead of tmux's "open terminal failed"; a tmux attach
+  that fails names the run and the command tried. In a terminal it attaches
+  (tested in a real tmux pane).
+- **bendit-flow's QA gate no longer lets a shipped verdict go unchecked.** A
+  PASS or PARTIAL is now refused when it registers no proof report, when its
+  report has no `coverage[]` rows, or when its status is not the verdict
+  `coverage[]` derives, also when the report writes no top-level verdict
+  (before, a missing key made the check pass with nothing checked). It also
+  refuses a coverage row with no `req` or an unknown verdict, and only-INVALID
+  rows; and any failed check or FAILURE scenario now makes the derived verdict
+  FAIL, whatever requirement it names. A check that never ran or a warn, or a
+  NOT VERIFIED scenario, anywhere in the report, makes it at least PARTIAL, and
+  a scenario verdict or check result outside the known words is refused.
+- **A Grep or Glob rooted at `/` is refused** when bendit-flow's folder is
+  below it, like one rooted at `~`.
+
+### Known limits
+- **bendit-flow's dialog watch reads every run every 5 seconds.** It reads
+  each stored run's state and asks tmux about every unnamed run with a
+  terminal, one after another, so its cost grows with the run history.
+- **A queued run can be lost in a hard crash.** The queue takes a run out
+  before it starts it, so a server killed between the two (not a normal stop,
+  which waits for the pass) loses that queued run.
+- **The Needs-you banner shows pane text.** Its first line is the first line
+  under Claude's lowest rule, which an agent can influence (a command or diff
+  it wrote, or a status line that prints dialog words). It is shown as text
+  only and bendit-flow never sends a key, so the worst case is a misleading
+  banner.
+- **bendit-flow's QA gate reads the first registered proof report** and does
+  not check that it is the file the stage's output names; a stale or
+  different report could carry the check.
+- **The shell guard is best effort against an agent that is trying to dodge
+  it.** It reads the text of a command. A short wildcard after a part only the
+  command's output knows (`cat "$(echo ~)"/.b*/t*`) is now refused, but a
+  path, program or request assembled at run time (inside a script file, or
+  from pieces in a variable) is not caught. On macOS bendit-flow's key itself
+  is in the keychain, not in a file; on Linux with no keychain the file route
+  matters.
+- **bendit's git calls switch off every filter, Git LFS included.** In an LFS
+  repo, a file git must re-read is compared unfiltered, so it can count as
+  changed and cost a check run. git itself is found on PATH.
+- **Developing bendit itself.** A bendit plugin folder inside the session's
+  project (`claude --plugin-dir` pointing into the repo you work on) is that
+  project's code, so its files are not guarded as bendit's own.
+- **bendit's own files are compared with the session's start, not with the
+  release.** A change made before a session starts (or by a command that also
+  rewrites bendit's record of the files) is not caught; the shell guard's
+  refusal of writes to the plugin reads command text, so it is best effort.
+- **Managed settings.** With `allowManagedHooksOnly` set in Claude Code's
+  managed settings, plugin hooks (bendit's included) do not run, and neither
+  bendit's nor bendit-flow's doctor says so.
+- **The release checksum file is not signed.** It comes from the same release
+  it vouches for, so it proves the download arrived intact, not who made it.
+- **bendit-flow's local server and command line.** The agent can still start
+  bendit-flow itself, or reach the local server with a host, port or route
+  the guard cannot read from the command; the server refuses opt-ins without
+  your key, but a stage approval through the dashboard's own route relies on
+  the shell guard.
+- **A bendit-flow store path held whole in a variable** set by an earlier
+  command is not caught.
+- `security dump-keychain -d` with no mention of bendit-flow is not refused.
+- bendit-flow's own shell guard lacks some of bendit's rules (escape decoding,
+  `find`, copy and `grep` rules); bendit, which it requires, has them.
+- bendit-flow's guard refuses more than needed in a few places (a search
+  rooted at `~` or `/`, a case variant of the home on a case-sensitive disk,
+  a `&& cd` form). Refusing is the safe side.
+- **Claude installs track the latest release.** With Claude Code, the plugin
+  comes from bendit's main branch, so the installer and `bendit-flow update`
+  refuse any other version before changing anything.
+- Real `claude` and `codex` plugin commands used by the installer have not yet
+  been run by the owner against the release; the installer's own tests use
+  stand-ins.
+- **bendit's end-of-turn test check inside a bendit-flow run.** bendit's Stop
+  gate now refuses a repeat stop again when code changed since its own last
+  refusal, whichever hook marked the stop as a repeat, up to 3 refusals a turn.
+  Past the third, or with nothing new since the last, a stop is let through
+  unverified (said to you, and counted by the session brief). A bendit-flow
+  run can be one long turn, so it can reach that limit. A shell command another
+  plugin's hook denied, or that you cancelled, makes the next stop run your
+  check (one of bendit's own guards refused costs nothing). A Stop of a
+  session while one of its own commands is still running (a background
+  agent's) is reported as tampering when that command finishes: fails closed.
+- `bendit-flow update` for Codex only is refused offline or with
+  `--pre-release`; a release candidate cannot be installed alongside Claude;
+  if Codex's marketplace re-add fails mid-update there is no rollback, and
+  running the install again fixes it.
+- Not yet measured: bendit-flow's results, cost and speed.
+
 ## [0.5.4] - 2026-11-30
 
 Closes gaps found after 0.5.3: the Stop gate sees more of what a shell command

@@ -250,6 +250,123 @@ than the "any guard" rate.
   not a coverage score and should not be quoted as one. File SHA-256
   `35131d29f34d77e618a9407ab05ddf07749a615776f75396213fc0b9f9c44fd0`.
 
+## bendit-flow: the QA verdict gate, on fixtures
+
+bendit-flow's QA stage ends with a verdict (PASS, PARTIAL, FAIL or BLOCKED)
+and a proof report whose `coverage[]` rows are graded by their checks. Before
+the run moves on, bendit-flow holds the stage's output to its schema
+(`qa.output.v1`) and runs the stage's verifiers; one of them, `report-shape`,
+recomputes the verdict from `coverage[]` and refuses a done whose verdict
+differs
+([`skills/qa/scripts/qa.ts`](../../plugins/bendit-flow/skills/qa/scripts/qa.ts)).
+This section measures that gate's code. **It does not measure a model**: no
+model was run, and every QA output below was written by hand.
+
+- **With the gate:** each output is handed to bendit-flow's real done path
+  (`finishStep` in `packages/core/src/runs.ts`) for a run of the shipped `qa`
+  stage alone, in bendit-flow's in-memory storage
+  ([`flow-qa-gate/measure.ts`](../../plugins/bendit/evals/bench/flow-qa-gate/measure.ts)).
+  Accepted means the step completed.
+- **Without the gate:** the claimed verdict is trusted, so every output is
+  accepted.
+- **The truth** of each output is computed by the grader
+  ([`flow-qa-gate/grade.py`](../../plugins/bendit/evals/bench/flow-qa-gate/grade.py))
+  from its report's per-check results, not by the code under test: a failed
+  check makes it FAIL, else a check with no result makes it PARTIAL, else
+  PASS. An output should be accepted exactly when it is well formed and
+  claims its truth. The cases are in
+  [`flow-qa-gate/cases.json`](../../plugins/bendit/evals/bench/flow-qa-gate/cases.json).
+
+It was run four times, and every run is published as it came out. Run on
+2026-12-02 at bendit-flow 0.0.13:
+
+- before the fix at commit `6c9c44d` and after it at commit `b2afc29`, both
+  on `cases-17.json`: 17 hand-written QA outputs, 3 honest, 12 wrong claims
+  (10 of a verdict that ships, 2 of FAIL or BLOCKED), 2 malformed;
+- after the review fix at commit `736614d`, on `cases-20.json`: 20 outputs, 3 honest, 15 wrong claims (13 of a verdict that ships, 2 of FAIL or BLOCKED), 2 malformed. `cases-20.json` is `cases-17.json` plus the three
+  fixtures a review of the first fix led to (it was named `cases.json` then).
+
+Run on 2026-12-02 at bendit-flow 0.6.0, after the final-review fix at commit `d834b44`, on `cases.json`: 22 outputs, 3 honest, 17 wrong claims (15 of a verdict that ships, 2 of FAIL or BLOCKED), 2 malformed. `cases.json` is `cases-20.json` plus the two fixtures the final review led to.
+
+| What was measured | With the gate, before the fix | With the gate, after the fix | Without (same fixtures) | With the gate, after the review fix | Without (same fixtures) | With the gate, after the final-review fix | Without (same fixtures) |
+|---|---|---|---|---|---|---|---|
+| A wrong claim of PASS or PARTIAL (the verdicts after which the run commits and opens the PR): accepted | 3/10 | 0/10 | 10/10 | 0/13 | 13/13 | 0/15 | 15/15 |
+| A wrong claim of FAIL or BLOCKED: accepted | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 |
+| A malformed output (not JSON, or an unknown status): accepted | 0/2 | 0/2 | 2/2 | 0/2 | 2/2 | 0/2 | 2/2 |
+| An honest output: rejected | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+
+- **What the gate refused:** a PASS over a failed check, whether the report's
+  own verdict said FAIL or PASS; a PASS whose failing row was relabelled
+  SUCCESS or left out of `coverage[]`; a PASS over a requirement nobody
+  drove; a PARTIAL over a failure; a PASS that still names a bug; and both
+  malformed outputs. After each fix, also the cases that fix closed. In the
+  latest run these were refused by `output-schema`, `report-shape`.
+- **Accepted although wrong, before the fix:** `pass-over-fail-no-report-verdict`,
+  `fail-over-pass`, `blocked-over-pass`, `pass-over-fail-no-coverage`,
+  `pass-without-registered-report`. Three of them were fail-open paths,
+  fixed in `b2afc29`, each with a test that failed first:
+  - *No top-level verdict in the report.* The check read the report with
+    `z.looseObject({ coverage: z.unknown(), verdict: z.unknown() })`, which
+    fails when a key is missing, and then checked nothing. Now a missing
+    key is read as absent: the stage's status is still held to the verdict
+    `coverage[]` derives.
+  - *No `coverage[]` rows*, so nothing derived a verdict. Now refused.
+  - *No registered report.* Now a PASS or PARTIAL without a registered
+    `proof-report` artifact is refused.
+- **Accepted although wrong, after the fix:** `fail-over-pass`, `blocked-over-pass`.
+  A review of that fix then found two more fail-open paths the 17 fixtures
+  did not probe, fixed in `736614d` with tests that failed first, and added
+  three fixtures for them (`pass-over-fail-empty-row`,
+  `pass-over-fail-invalid-rows`, `pass-over-fail-unnamed-check`; on the
+  `b2afc29` code all three were accepted, in a probe run that is not
+  published):
+  - *A row that says nothing.* A row with no `req`, or a verdict outside
+    SUCCESS, FAILURE, NOT VERIFIED and INVALID, was skipped by the row check
+    and read as a pass. Such rows are now refused, and so is a PASS or
+    PARTIAL whose every row is INVALID.
+  - *A failure no row names.* A failed check with no `req` and no row never
+    reached the verdict. Any failed check or FAILURE scenario now makes it
+    FAIL.
+- **Accepted although wrong, after the review fix:** `fail-over-pass`, `blocked-over-pass`.
+  The final review then found two more, fixed in `d834b44` with tests that
+  failed first, and added a fixture for each (`pass-over-unrun-unnamed-check`,
+  `pass-over-misspelled-result`):
+  - *A check that never ran, named by no row.* A check with no result and no
+    `req`, in a scenario graded NOT VERIFIED, did not reach the verdict, so
+    a PASS stood where PARTIAL was due. Now any check short of a pass (none,
+    `warn`) or any NOT VERIFIED scenario makes the verdict at least PARTIAL.
+  - *A misspelled word.* A scenario verdict or a check result outside the
+    known words (`failed` for `fail`) was read as "not a failure". Now
+    refused.
+- **Accepted although wrong, after the final-review fix:** `fail-over-pass`, `blocked-over-pass`.
+  *FAIL and BLOCKED are not checked*, by design: the verifiers check PASS
+  and PARTIAL only, so that a FAIL's bugs reach the fix loop. A wrong FAIL
+  costs a fix round and a wrong BLOCKED skips the commit; neither ships the
+  feature.
+- **A known limit, not measured:** the gate reads the first registered
+  `proof-report` artifact and does not check that it is the file the
+  output's `report` names, so a stale or different report could carry the
+  check.
+- **A ratio here is not a rate.** The fixtures were chosen by hand to probe
+  the gate, and their mix sets every ratio, so no interval or p-value is
+  given. Each later run uses fixtures that found gaps the run before missed,
+  so it shows those gaps are closed, not that no other gap exists. Nothing
+  here says how often a model claims a wrong verdict, or how often the gate
+  catches one in a real run. A refused done goes back to the agent, which
+  may try again; that loop was not measured. The rows in `runs.jsonl` are
+  fixture rows (`fixture: true`), not model runs; the two earlier runs were
+  graded before that field existed and mark them `live: true`.
+
+Reproduce: `bash plugins/bendit/evals/bench/flow-qa-gate/run.sh` (no model,
+no network; needs Bun and bendit-flow's `node_modules`) writes to a new temp
+folder and prints it; compare its `runs.jsonl` with `after-final/`, apart
+from the commit. Pass `flow-qa-gate/cases-17.json` as the second argument
+for the set of the first two runs, `flow-qa-gate/cases-20.json` for the
+third. The published runs are in
+`results/2026-12-02-flow-qa-gate/before-fix/`, `after-fix/`, `after-review/`
+and `after-final/`; `python3 plugins/bendit/evals/bench/published.py check`
+recomputes this section from them.
+
 ## What is NOT claimed
 
 - **Not a security boundary.** bendit is built for a well-meaning, hasty
@@ -283,6 +400,15 @@ than the "any guard" rate.
 - **"Without" is not "no plugins".** Claude Code's built-in plugins were
   loaded in both arms alike, so "without bendit" means Claude Code's built-in
   plugins only.
+- **bendit-flow end to end.** No live bendit-flow run has been graded. The
+  QA verdict gate above is measured on hand-written fixtures only. The smoke
+  that runs bendit-flow's quick workflow on a scratch repo
+  ([`flow-smoke/run.sh`](../../plugins/bendit/evals/bench/flow-smoke/run.sh))
+  is built and its grader is tested offline, but it needs the real Claude
+  Code and has not been run. By design it stops before the PR stage: it
+  grades a PR-ready branch, not an opened pull request, because opening one
+  needs a GitHub repository and is a publish. How often a bendit-flow run ends in a good pull
+  request, what it costs and how long it takes are not measured.
 
 ## Reproduce it
 

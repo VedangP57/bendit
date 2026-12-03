@@ -1,0 +1,75 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { WorkflowRun } from "@bendit-flow/sdk";
+import { seedRuns } from "./test-runs.ts";
+
+const CLI = join(import.meta.dir, "index.ts");
+
+const cleanups: Array<() => void> = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
+
+const runRecord = (cwd: string, id: string, name: string): WorkflowRun => ({
+  id,
+  project: "repo",
+  workflow: "ok",
+  workflowPath: join(cwd, "ok.yaml"),
+  inputs: {},
+  cwd,
+  sessions: [],
+  name,
+  terminal: null,
+  config: null,
+  tiers: null,
+  createdAt: new Date().toISOString(),
+});
+
+const setup = async () => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "bendit-flow-build-plan-repo-")));
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd });
+  const home = mkdtempSync(join(tmpdir(), "bendit-flow-build-plan-home-"));
+  cleanups.push(() => {
+    rmSync(cwd, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  });
+  const artifacts = join(cwd, ".bendit-flow", "feat-x", "artifacts");
+  mkdirSync(join(artifacts, "phases"), { recursive: true });
+  writeFileSync(join(artifacts, "plan.md"), "# Plan: Feature X\n\nThe plan.\n");
+  writeFileSync(join(artifacts, "phases", "phase-1.md"), "# Phase 1: First\n");
+  mkdirSync(join(cwd, ".bendit-flow", "bare", "artifacts"), { recursive: true });
+  await seedRuns(home, [
+    runRecord(cwd, "r-feat0001", "feat-x"),
+    runRecord(cwd, "r-bare0001", "bare"),
+  ]);
+  // This pipeline exports BENDIT_FLOW_RUN_ID; left in, build-plan would build that run instead.
+  const { BENDIT_FLOW_RUN_ID: _session, ...parentEnv } = process.env;
+  const env = { ...parentEnv, BENDIT_FLOW_HOME: home };
+  const buildPlan = (...args: string[]) => {
+    const result = spawnSync("bun", [CLI, "build-plan", ...args], { cwd, encoding: "utf8", env });
+    return { code: result.status ?? 1, stdout: result.stdout.trim(), stderr: result.stderr.trim() };
+  };
+  return { buildPlan, artifacts };
+};
+
+describe("bendit-flow build-plan", () => {
+  test("SC710: writes the named run's artifacts/plan.html and prints its path, and fails naming an unknown run or a missing plan.md", async () => {
+    const { buildPlan, artifacts } = await setup();
+
+    const built = buildPlan("feat-x");
+    expect(built.code).toBe(0);
+    expect(built.stdout).toBe(join(artifacts, "plan.html"));
+    expect(readFileSync(built.stdout, "utf8")).toContain('<article id="plan" class="doc" hidden>');
+
+    const missing = buildPlan("missing-run");
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain("missing-run");
+
+    const bare = buildPlan("bare");
+    expect(bare.code).toBe(1);
+    expect(bare.stderr).toContain("plan.md");
+  }, 40_000);
+});

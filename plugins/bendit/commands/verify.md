@@ -26,7 +26,13 @@ kit itself (`BENDIT_KIT_ROOT`, then a copy vendored under
 `... kit` says which copy it used.
 
 Exit 0 and the Stop gate's `verified` stamp come only from a full run where
-everything passed. Zero scenarios is a failure, not a pass.
+everything passed. Zero scenarios is a failure, not a pass. `/bendit:verify` gathers
+evidence, but it cannot end a turn on its own: the Stop gate does not take a
+stamp written during a tool call as proof. At the next stop it runs the repo's
+approved `.claude/verify-harness` itself, so the harness runs once more there.
+Without an approved harness the turn cannot end on this run: write
+`.claude/verify-harness` (or run `/bendit:adopt --detailed`) and have the
+person approve it, or record a skip reason.
 
 ## Reading the result
 
@@ -43,6 +49,18 @@ everything passed. Zero scenarios is a failure, not a pass.
   evidence (`artifacts/<scenario>-<timestamp>/checks.log`, response bodies)
   before reporting anything.
 - **everything passes** -> cite the evidence directory, not the fact that it passed.
+- **the Stop gate shows `findings (from the harness's JSON line):`** -> the
+  harness printed a `{"pass": ..., "findings": [...]}` line, and the gate shows
+  those findings instead of the output tail. The harness's exit code is still
+  what failed the turn, whatever that line says.
+- **the Stop gate says it "never saw it fail"** -> the change adds a new test
+  file next to production code, and no failing run of that test was recorded.
+  Run that test file on its own with its test runner (for example
+  `python3 -m pytest <file>`), as one command whose one target is that file,
+  with no `VAR=value` prefix and no redirect to a file (`2>&1` is fine), at a
+  point where its tests fail (with the production change set aside), and do
+  not edit the test afterwards; then end the turn again. If a failing run
+  does not apply, record a skip reason.
 
 ## If the repo has no harness
 

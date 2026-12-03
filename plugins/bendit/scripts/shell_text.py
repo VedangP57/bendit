@@ -102,6 +102,10 @@ class Word(NamedTuple):
     value: str   # quotes removed, nothing expanded
     start: int   # span in the lexed text
     end: int
+    # One character per character of value: '1' where it was quoted (or came
+    # from a $( ), backtick or ${ } part), '0' where bare -- bash brace-expands
+    # only bare text. None when unknown.
+    qmask: Optional[str] = None
 
 
 class Heredoc:
@@ -186,11 +190,52 @@ class _Lexer:
         self.seq = 0
         self.chains = 0
         self.keep_for = frozenset(keep_for)
+        self.last_mask = None
 
     # -- words ---------------------------------------------------------------
     def _mark(self, a, b):
         for k in range(max(a, 0), min(b, self.n)):
             self.code[k] = 1
+
+    def lex_inside(self, a, b, braces=False, dq=False):
+        """The body t[a:b] of a $(( )), (( )) or ${ } runs every command
+        substitution in it ($( ) and backticks, nested ones included), so each
+        is lexed as a command -- the guards used to skip these bodies whole,
+        and `echo $(( $(rm -rf /) ))` hid its rm from every rule (final
+        reviews, I4). Inside an UNQUOTED ${ } a single-quoted word is literal
+        (${x:-'...'}); inside a ${ } within double quotes (dq) a single quote
+        is an ordinary character and `"${x:-'$(rm -rf ~)'}"` runs the rm, in
+        bash and zsh (final re-review, R-5); inside $(( )) there are no
+        quotes."""
+        t = self.t
+        i = a
+        while i < b:
+            c = t[i]
+            if c == '\\':
+                i += 2
+                continue
+            if braces and c == "'" and not dq:
+                j = t.find("'", i + 1, b)
+                i = b if j == -1 else j + 1
+                continue
+            if t.startswith('$((', i):
+                j = _match_close(t, i + 1, b, '(', ')')
+                self.lex_inside(i + 3, max(i + 3, j - 2))
+                i = j
+                continue
+            if t.startswith('$(', i):
+                self._mark(i, i + 2)
+                i = self.lex(i + 2, b, ')', True)
+                continue
+            if c == '`':
+                i = self.backtick(i, b)
+                continue
+            if t.startswith('${', i):
+                j = _match_close(t, i + 1, b, '{', '}')
+                self.lex_inside(i + 2, max(i + 2, j - 1), braces=True, dq=dq)
+                i = j
+                continue
+            i += 1
 
     def read_dquote(self, i, end):
         """From just past an opening `"`: (index past the close, value) or None."""
@@ -211,6 +256,7 @@ class _Lexer:
                 continue
             if t.startswith('$((', i):
                 j = _match_close(t, i + 1, end, '(', ')')
+                self.lex_inside(i + 3, max(i + 3, j - 2))
                 buf.append(t[i:j])
                 i = j
                 continue
@@ -227,6 +273,7 @@ class _Lexer:
                 continue
             if t.startswith('${', i):
                 j = _match_close(t, i + 1, end, '{', '}')
+                self.lex_inside(i + 2, max(i + 2, j - 1), braces=True, dq=True)
                 buf.append(t[i:j])
                 i = j
                 continue
@@ -251,6 +298,11 @@ class _Lexer:
     def read_word(self, i, end):
         """Read one shell word at i. Returns (value, index past it, quoted)."""
         t, buf, quoted, start = self.t, [], False, i
+        mask = []
+
+        def add(text, q):
+            buf.append(text)
+            mask.append(('1' if q else '0') * len(text))
         while i < end:
             c = t[i]
             if c in ' \t\n;&|<>)':
@@ -261,13 +313,13 @@ class _Lexer:
                 # `name()` or `arr=(a b)`: part of this word, not a subshell.
                 j = _match_close(t, i, end, '(', ')')
                 self._mark(i, j)
-                buf.append(t[i:j])
+                add(t[i:j], True)
                 i = j
                 continue
             if c == '\\':
                 quoted = True
                 if i + 1 < end and t[i + 1] != '\n':
-                    buf.append(t[i + 1])
+                    add(t[i + 1], True)
                 self._mark(i, i + 2)
                 i += 2
                 continue
@@ -280,10 +332,10 @@ class _Lexer:
                     # Unterminated: an ordinary character, so the rest is still
                     # scanned rather than swallowed.
                     self._mark(i, i + 1)
-                    buf.append(c)
+                    add(c, False)
                     i += 1
                     continue
-                buf.append(t[q:j])
+                add(t[q:j], True)
                 quoted = True
                 i = j + 1
                 continue
@@ -291,39 +343,42 @@ class _Lexer:
                 got = self.read_dquote(i + 1, end)
                 if got is None:
                     self._mark(i, i + 1)
-                    buf.append(c)
+                    add(c, False)
                     i += 1
                     continue
                 i, val = got
-                buf.append(val)
+                add(val, True)
                 quoted = True
                 continue
             if c == '`':
                 j = self.backtick(i, end)
-                buf.append(t[i:j])
+                add(t[i:j], True)
                 i = j
                 continue
             if t.startswith('$((', i):
                 j = _match_close(t, i + 1, end, '(', ')')
                 self._mark(i, j)
-                buf.append(t[i:j])
+                self.lex_inside(i + 3, max(i + 3, j - 2))
+                add(t[i:j], True)
                 i = j
                 continue
             if t.startswith('$(', i):
                 self._mark(i, i + 2)
                 j = self.lex(i + 2, end, ')', True)
-                buf.append(t[i:j])
+                add(t[i:j], True)
                 i = j
                 continue
             if t.startswith('${', i):
                 j = _match_close(t, i + 1, end, '{', '}')
                 self._mark(i, j)
-                buf.append(t[i:j])
+                self.lex_inside(i + 2, max(i + 2, j - 1), braces=True)
+                add(t[i:j], True)
                 i = j
                 continue
             self.code[i] = 1
-            buf.append(c)
+            add(c, False)
             i += 1
+        self.last_mask = ''.join(mask)
         return ''.join(buf), i, quoted
 
     # -- heredoc bodies ------------------------------------------------------
@@ -423,6 +478,7 @@ class _Lexer:
                 if t.startswith('((', i):
                     j = _match_close(t, i, end, '(', ')')
                     self._mark(i, j)
+                    self.lex_inside(i + 2, max(i + 2, j - 2))
                     i = j
                     continue
                 end_cmd()
@@ -485,7 +541,7 @@ class _Lexer:
                 elif op == '<<<':
                     cmd.herestrings.append(val)
                 else:
-                    cmd.redirs.append(Word(val, j, j2))
+                    cmd.redirs.append(Word(val, j, j2, self.last_mask))
                 i = max(j2, j + 1) if j2 == j else j2
                 continue
             start = i
@@ -494,7 +550,7 @@ class _Lexer:
                 self.code[i] = 1
                 i += 1
                 continue
-            cur().words.append(Word(val, start, i))
+            cur().words.append(Word(val, start, i, self.last_mask))
         return end
 
 
@@ -785,9 +841,13 @@ def _exec_groups(argv):
         i += 1
 
 
-def _expand(cmd, words, seq, subshell, deferred, depth, via=()) -> Iterator[Simple]:
+def _expand(cmd, words, seq, subshell, deferred, depth, via=(), keep_bare=False) -> Iterator[Simple]:
     argv = unwrap(words)
     if not argv:
+        # `exec 3<f`, `> f`, `done < f`, `} < f`, `(..) > f`: nothing runs by
+        # name, but the redirections still open files. Kept only on request.
+        if keep_bare:
+            yield Simple([], cmd, seq, subshell, deferred, via)
         return
     yield Simple(argv, cmd, seq, subshell, deferred, via)
     if depth > 6:
@@ -797,7 +857,7 @@ def _expand(cmd, words, seq, subshell, deferred, depth, via=()) -> Iterator[Simp
     def nested(text, sub, dfr=deferred):
         yield from simple_commands(text, _seq=seq, _subshell=sub,
                                    _deferred=dfr, _depth=depth + 1,
-                                   _via=via + (name,))
+                                   _via=via + (name,), keep_bare=keep_bare)
 
     if name in SHELLS:
         s = shell_c_string(argv)
@@ -818,7 +878,7 @@ def _expand(cmd, words, seq, subshell, deferred, depth, via=()) -> Iterator[Simp
     elif name == 'find':
         for group in _exec_groups(argv):
             yield from _expand(cmd, group, seq, True, deferred, depth + 1,
-                               via + (name,))
+                               via + (name,), keep_bare)
     elif name not in ('echo', 'printf'):
         # A runner this module does not know (`docker exec c sh -c ...`,
         # `hc exec -- sh -c ...`) handing a shell a string: the string is code.
@@ -831,13 +891,16 @@ def _expand(cmd, words, seq, subshell, deferred, depth, via=()) -> Iterator[Simp
 
 
 def simple_commands(text: str, *, _seq=None, _subshell=False, _deferred=False,
-                    _depth=0, _via=()) -> List[Simple]:
+                    _depth=0, _via=(), keep_bare=False) -> List[Simple]:
     """Every command this text would run, wrappers removed, nested shells,
-    eval, trap bodies, find -exec, xargs and shell-fed heredocs included."""
+    eval, trap bodies, find -exec, xargs and shell-fed heredocs included.
+    With keep_bare, also each command that runs nothing by name (argv [])
+    -- a bare redirection, `exec 3<f`, the `done <f` of a loop -- so its
+    redirections can be judged."""
     lexed = lex(text, SHELLS)
     out: List[Simple] = []
     for cmd in lexed.cmds:
         seq = cmd.seq if _seq is None else _seq
         out.extend(_expand(cmd, cmd.argv, seq, cmd.subshell or _subshell,
-                           _deferred, _depth, _via))
+                           _deferred, _depth, _via, keep_bare))
     return out

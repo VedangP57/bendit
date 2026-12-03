@@ -121,7 +121,7 @@ case "$NEWER_ERR" in *"claude plugin update bendit@bendit --scope project"*) chk
 case "$NEWER_ERR" in *"Do not edit or delete .claude/bendit.json"*) chk "  ...saying plainly not to edit or delete the file" y y;; *) chk "  ...saying not to edit the file ($NEWER_ERR)" n y;; esac
 case "$NEWER_ERR" in *"Edit tool"*|*"fix it"*) chk "  ...and never to fix it with the Edit tool ($NEWER_ERR)" n y;; *) chk "  ...and never to fix it with the Edit tool" y y;; esac
 # An import failure is inside the crash net: exit 2, never exit 1 (fail open).
-mkdir -p "$T/broken"; cp "$H" "$SD/shell_text.py" "$T/broken/"
+mkdir -p "$T/broken"; cp "$H" "$SD/shell_text.py" "$SD/guard_deadline.py" "$T/broken/"
 printf 'raise RuntimeError("broken features module")\n' > "$T/broken/features.py"
 chk "a broken features.py refuses (exit 2, not 1)"     "$(pl 'echo hi' | python3 "$T/broken/block-ls-parsing.py" >/dev/null 2>&1; echo $?)" "2"
 printf 'def broken(:\n' > "$T/broken/features.py"

@@ -40,6 +40,12 @@ import json
 import re
 import os
 import sys
+# Never read compiled code (final re-review 2, N-2): a .pyc in the plugin's
+# __pycache__ or any cache folder is not covered by the hash of bendit's own
+# files, so one planted with the source's mtime and size ran in place of it.
+# Every module imported from here on is compiled from its (hashed) source.
+sys.dont_write_bytecode = True
+sys.pycache_prefix = '/dev/null/bendit'
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -98,6 +104,8 @@ def _refuse_uncaught(_type, exc, _tb):
 
 
 if __name__ == '__main__':
+    import guard_deadline   # refuse, never time out (final security review, I2)
+    guard_deadline.start('block-zsh-wordsplit')
     sys.excepthook = _refuse_uncaught
 try:
     from shell_text import code_mask, lex, shell_c_string, unwrap  # noqa: E402
@@ -228,6 +236,10 @@ def _record_fire(payload, rule: str, preview: str) -> None:
         sys.stdout = sys.stderr = io.StringIO()
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import fire_log
+        try:
+            fire_log.record_denied(payload)   # the Stop gate: this call never ran
+        except BaseException:
+            pass
         fire_log.record(fire_log.project_root(payload), 'block-zsh-wordsplit', rule, preview)
     except BaseException:
         pass

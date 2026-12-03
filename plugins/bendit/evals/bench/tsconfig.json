@@ -1,0 +1,7 @@
+{
+  "extends": "../../../bendit-flow/tsconfig.base.json",
+  "compilerOptions": {
+    "typeRoots": ["../../../bendit-flow/node_modules/@types"]
+  },
+  "include": ["flow-qa-gate/*.ts", "flow-smoke/*.ts"]
+}

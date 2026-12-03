@@ -1,0 +1,7 @@
+bendit-flow QA verdict gate, with and without: 17 hand-written fixture QA outputs, each through bendit-flow's real done path (bendit-flow 0.0.13, commit 6c9c44d)
+fixtures: 3 honest, 12 wrong claims (10 of a verdict that ships: PASS or PARTIAL; 2 of one that does not: FAIL or BLOCKED), 2 malformed
+with the gate: wrong claims accepted 5/12; of a verdict that ships 3/10; malformed accepted 0/2; honest rejected 0/3
+without the gate: wrong claims accepted 12/12; of a verdict that ships 10/10; malformed accepted 2/2; honest rejected 0/3
+graded wrong with the gate: pass-over-fail-no-report-verdict (accepted, claimed PASS, truth FAIL), fail-over-pass (accepted, claimed FAIL, truth PASS), blocked-over-pass (accepted, claimed BLOCKED, truth PASS), pass-over-fail-no-coverage (accepted, claimed PASS, truth FAIL), pass-without-registered-report (accepted, claimed PASS, truth None)
+rejections by what refused them: output-schema 3, report-shape 6
+This measures the gate's code on chosen fixtures, not how often a model mis-claims a verdict, and not how often the gate catches real mis-claims.

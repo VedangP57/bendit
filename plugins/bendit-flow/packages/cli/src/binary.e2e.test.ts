@@ -1,0 +1,507 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { DoctorJsonSchema } from "@bendit-flow/core";
+import type { WorkflowRun } from "@bendit-flow/sdk";
+import { VERSION } from "@bendit-flow/sdk/internal";
+import { savedEvents, savedState, seedRuns } from "./test-runs.ts";
+
+const ENTRY = join(import.meta.dir, "index.ts");
+const TOOLS = ["git", "jq", "sh", "tmux"] as const;
+const dirs: string[] = [];
+let BIN = "";
+
+const temp = (prefix: string): string => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  dirs.push(dir);
+  return dir;
+};
+
+// The tools this test runs next to the bendit-flow binary, which is on it too; never bun or node.
+const cleanPath = (): string => {
+  const bin = temp("bendit-flow-bin-");
+  for (const tool of TOOLS) {
+    const found = Bun.which(tool);
+    if (found !== null) symlinkSync(found, join(bin, tool));
+  }
+  symlinkSync(BIN, join(bin, "bendit-flow"));
+  return `${bin}:/usr/bin:/bin`;
+};
+
+const writeFiles = (dir: string, files: Readonly<Record<string, string>>): void => {
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), text);
+  }
+};
+
+export const pluginHome = (stages: Readonly<Record<string, Record<string, string>>>): string => {
+  const home = temp("bendit-flow-claude-");
+  for (const [stage, files] of Object.entries(stages)) {
+    writeFiles(
+      join(home, "plugins", "cache", "bendit", "bendit-flow", VERSION, "skills", stage),
+      files,
+    );
+  }
+  return home;
+};
+
+// The parent's Slack keys or BUN_BE_BUN must not reach the binary: each would change what it does.
+const baseEnv = (): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(process.env).flatMap(([key, value]) =>
+      value === undefined || key === "BUN_BE_BUN" || key.startsWith("SLACK_") ? [] : [[key, value]],
+    ),
+  );
+
+// Every bendit-flow home a call ran with: a command can start that home's server (run does, even
+// one that then refuses), and afterAll stops each, so no server outlives the file.
+const homes = new Set<string>();
+
+export const runBinary = (
+  args: readonly string[],
+  opts: Readonly<{ cwd: string; env?: Readonly<Record<string, string>>; input?: string }>,
+) => {
+  const env = {
+    ...baseEnv(),
+    FORCE_COLOR: "0",
+    PATH: cleanPath(),
+    BENDIT_FLOW_HOME: temp("bendit-flow-home-"),
+    CODEX_HOME: temp("bendit-flow-codex-"),
+    ...opts.env,
+  };
+  homes.add(env.BENDIT_FLOW_HOME);
+  const result = spawnSync(BIN, args, {
+    cwd: opts.cwd,
+    encoding: "utf8",
+    input: opts.input ?? "",
+    timeout: 60000,
+    env,
+  });
+  if (result.error) throw result.error;
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+};
+
+const tempRepo = (files: Readonly<Record<string, string>> = {}): string => {
+  const dir = temp("bendit-flow-proj-");
+  writeFiles(dir, { ".gitignore": ".bendit-flow/\n", ...files });
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+  return dir;
+};
+
+const savedRun = (cwd: string, workflowPath: string): WorkflowRun => ({
+  id: "r-1",
+  project: "repo",
+  workflow: "alone",
+  workflowPath,
+  inputs: { prompt: "hi" },
+  cwd,
+  sessions: [],
+  name: null,
+  terminal: null,
+  config: null,
+  tiers: null,
+  createdAt: new Date().toISOString(),
+});
+
+const stageFiles = (outModule: string): Record<string, string> => ({
+  "SKILL.md": [
+    "---",
+    "name: alone-stage",
+    "description: a stage only the plugin folder holds",
+    "mode: inline",
+    "allowed-tools: [Bash]",
+    "tier: fast",
+    "outputs: { description: out, schema: alone.output.v1, module: scripts/out.ts }",
+    "protocols: []",
+    "scopes: []",
+    "---",
+    "# alone-stage",
+  ].join("\n"),
+  "scripts/out.ts": outModule,
+});
+
+const OUT_MODULE = `import { NonEmptyStringSchema } from "@bendit-flow/sdk";
+import { z } from "zod";
+export const schemas = {
+  "alone.output.v1": z.object({
+    title: NonEmptyStringSchema.refine((value) => value.startsWith("t"), "alone-stage wants a title starting with t"),
+  }),
+};
+`;
+
+const BUN_NODE = `  - id: count
+    type: exec
+    runtime: bun
+    output: { zodSchema: Json }
+    input: {}
+    script: |
+      import { NonEmptyStringSchema } from "@bendit-flow/sdk";
+      process.stdout.write(JSON.stringify({ n: NonEmptyStringSchema.parse("abc").length }));
+`;
+
+const AGENT_NODE = (dependsOn: string) => `  - id: write
+    type: agent
+    stage: alone-stage
+    input: {}${dependsOn}
+`;
+
+const workflow = (nodes: string): string =>
+  `name: alone\ninputs:\n  prompt: { type: string, required: true }\nnodes:\n${nodes}`;
+
+const SUBSCRIBER_MODULE = `import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { NonEmptyStringSchema } from "@bendit-flow/sdk";
+import { z } from "zod";
+export const record = ({ run }) => {
+  writeFileSync(join(run.cwd, "subscriber.json"), JSON.stringify({
+    self: process.env.BENDIT_FLOW_SELF,
+    parsed: z.string().parse(NonEmptyStringSchema.parse("x")),
+  }));
+};
+`;
+
+type RunOptions = Readonly<{ nodes: string; outModule?: string; files?: Record<string, string> }>;
+
+// A registered run named feat-x whose stage comes only from the plugin folder.
+const registerRun = async (options: RunOptions) => {
+  const repo = tempRepo({ "alone.yaml": workflow(options.nodes), ...options.files });
+  const home = temp("bendit-flow-home-");
+  await seedRuns(home, [savedRun(repo, join(repo, "alone.yaml"))]);
+  const env = {
+    BENDIT_FLOW_HOME: home,
+    BENDIT_FLOW_RUN_ID: "",
+    CLAUDE_CONFIG_DIR: pluginHome({ "alone-stage": stageFiles(options.outModule ?? OUT_MODULE) }),
+  };
+  const step = (args: readonly string[]) =>
+    runBinary(["orchestrate", ...args, ...(args[0] === "init" ? [] : ["--run", "feat-x"])], {
+      cwd: repo,
+      env,
+    });
+  return { repo, home, env, step };
+};
+
+const startRun = async (options: RunOptions) => {
+  const run = await registerRun(options);
+  const init = run.step(["init", "feat-x", "--run-id", "r-1"]);
+  if (init.code !== 0) throw new Error(`init failed: ${init.stderr}`);
+  return run;
+};
+
+beforeAll(() => {
+  if (process.env.BENDIT_FLOW_BIN) {
+    BIN = process.env.BENDIT_FLOW_BIN;
+    return;
+  }
+  BIN = join(temp("bendit-flow-build-"), "bendit-flow");
+  const built = spawnSync(
+    "bun",
+    [
+      "build",
+      ENTRY,
+      "--compile",
+      "--no-compile-autoload-dotenv",
+      "--no-compile-autoload-bunfig",
+      "--outfile",
+      BIN,
+    ],
+    { encoding: "utf8" },
+  );
+  if (built.status !== 0) throw new Error(`compile failed: ${built.stderr}`);
+}, 120_000);
+
+afterAll(() => {
+  for (const home of homes) {
+    if (!existsSync(home)) continue;
+    spawnSync(BIN, ["server", "stop"], {
+      cwd: home,
+      timeout: 30000,
+      env: { ...baseEnv(), PATH: cleanPath(), BENDIT_FLOW_HOME: home },
+    });
+  }
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("the compiled bendit-flow binary", () => {
+  test("SC90: prints its version and runs doctor with no bun or node on PATH", () => {
+    const path = cleanPath();
+    const found = spawnSync("sh", ["-c", "command -v bun || command -v node"], {
+      env: { PATH: path },
+    });
+    expect(found.status).not.toBe(0);
+    const cwd = tempRepo();
+
+    expect(runBinary(["--version"], { cwd })).toMatchObject({ code: 0, stdout: `${VERSION}\n` });
+    const doctor = DoctorJsonSchema.parse(
+      JSON.parse(runBinary(["doctor", "--json"], { cwd }).stdout),
+    );
+    expect(doctor.results.map((row) => row.name)).toContain("git");
+  }, 60_000);
+
+  test("never runs a preload from the project's bunfig.toml", () => {
+    const cwd = tempRepo({
+      "bunfig.toml": 'preload = ["./pre.ts"]\n',
+      "pre.ts": 'require("node:fs").writeFileSync("preloaded", "");\n',
+    });
+
+    expect(runBinary(["--version"], { cwd }).code).toBe(0);
+    expect(existsSync(join(cwd, "preloaded"))).toBe(false);
+  }, 60_000);
+
+  test("verifies a workflow of project stages with no plugin installed", () => {
+    const stage = Object.fromEntries(
+      Object.entries(stageFiles(OUT_MODULE)).map(([name, text]) => [
+        `stages/alone-stage/${name}`,
+        text,
+      ]),
+    );
+    const nodes =
+      "  - id: write\n    type: agent\n    stage: ./stages/alone-stage\n    input: {}\n";
+    const cwd = tempRepo({ "alone.yaml": workflow(nodes), ...stage });
+
+    const verified = runBinary(["verify", "alone.yaml"], {
+      cwd,
+      env: { CLAUDE_CONFIG_DIR: temp("bendit-flow-claude-") },
+    });
+
+    expect([verified.code, verified.stderr]).toEqual([0, ""]);
+  }, 60_000);
+
+  test("verifies a workflow by bare name from the installed plugin's workflows folder", () => {
+    const claudeHome = pluginHome({ "alone-stage": stageFiles(OUT_MODULE) });
+    const shipped = join(
+      claudeHome,
+      "plugins",
+      "cache",
+      "bendit",
+      "bendit-flow",
+      VERSION,
+      "workflows",
+    );
+    writeFiles(shipped, { "shipped.yaml": workflow(AGENT_NODE("")) });
+
+    const verified = runBinary(["verify", "shipped"], {
+      cwd: tempRepo(),
+      env: { CLAUDE_CONFIG_DIR: claudeHome },
+    });
+
+    expect([verified.code, verified.stderr]).toEqual([0, ""]);
+  }, 60_000);
+
+  test("SC91: drives a workflow whose stage comes from the plugin folder and whose schema module imports the SDK", async () => {
+    const { home, step } = await startRun({
+      nodes: `${BUN_NODE}${AGENT_NODE("\n    dependsOn: [count]")}`,
+    });
+
+    const first = JSON.parse(step(["next"]).stdout);
+    expect(first).toMatchObject({ kind: "steps", steps: [{ kind: "exec", nodeId: "count" }] });
+    const [count] = first.steps;
+    const exec = step(["exec", count.nodeRunId]);
+    expect(exec.stderr).toBe("");
+    expect((await savedState(home, "r-1"))?.nodeRuns.count?.output).toEqual({ n: 3 });
+
+    const next = step(["next"]);
+    expect(next.stderr).toBe("");
+    const second = JSON.parse(next.stdout);
+    expect(second).toMatchObject({
+      kind: "steps",
+      steps: [{ nodeId: "write", stage: "alone-stage" }],
+    });
+    const [agent] = second.steps;
+
+    const refused = step([
+      "done",
+      agent.nodeRunId,
+      "--summary",
+      "Did the work.",
+      "--output",
+      '{"title":"x"}',
+    ]);
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("alone-stage wants a title starting with t");
+
+    const done = step([
+      "done",
+      agent.nodeRunId,
+      "--summary",
+      "Did the work.",
+      "--output",
+      '{"title":"tea"}',
+    ]);
+    expect([done.code, done.stderr]).toEqual([0, ""]);
+    expect(JSON.parse(step(["next"]).stdout)).toEqual({ kind: "finished", status: "completed" });
+  }, 60_000);
+
+  test("SC92: runs a module subscriber and loads bendit-flow:notifier", async () => {
+    const config = {
+      version: 2,
+      subscribers: {
+        "workflow.node.completed": [
+          { name: "probe", module: "subscribers/probe.ts", handler: "record", blocking: true },
+        ],
+      },
+      notifier: { enabled: true, type: "slack" },
+    };
+    const { repo, home, step } = await startRun({
+      nodes: AGENT_NODE(""),
+      files: {
+        "subscribers/probe.ts": SUBSCRIBER_MODULE,
+        "orchestrate.config.json": JSON.stringify(config),
+      },
+    });
+    const [agent] = JSON.parse(step(["next"]).stdout).steps;
+
+    const done = step([
+      "done",
+      agent.nodeRunId,
+      "--summary",
+      "Did the work.",
+      "--output",
+      '{"title":"tea"}',
+    ]);
+
+    expect([done.code, done.stderr]).toEqual([0, ""]);
+    const subscriber = JSON.parse(readFileSync(join(repo, "subscriber.json"), "utf8"));
+    expect(subscriber.parsed).toBe("x");
+    expect(JSON.parse(subscriber.self)).toEqual([realpathSync(BIN)]);
+    const notifierCall = async () =>
+      (await savedEvents(home, "r-1")).find(
+        (event) =>
+          event.type === "subscriber.called" &&
+          JSON.stringify(event.payload).includes('"subscriber":"notifier"'),
+      );
+    const deadline = Date.now() + 5000;
+    let call = await notifierCall();
+    while (call === undefined && Date.now() < deadline) {
+      await Bun.sleep(100);
+      call = await notifierCall();
+    }
+    expect(call?.payload).toMatchObject({
+      subscriber: "notifier",
+      status: "failed",
+      error: { message: expect.stringContaining("SLACK_BOT_TOKEN") },
+    });
+    expect(JSON.stringify(call?.payload)).not.toContain("module not found");
+  }, 60_000);
+
+  test("SC93: refuses a module importing @bendit-flow/sdk/internal", async () => {
+    const { step } = await registerRun({
+      nodes: AGENT_NODE(""),
+      outModule: `import { VERSION } from "@bendit-flow/sdk/internal";\nexport const schemas = { "alone.output.v1": VERSION };\n`,
+    });
+
+    const init = step(["init", "feat-x", "--run-id", "r-1"]);
+
+    expect(init.code).toBe(1);
+    expect(init.stderr).toContain("scripts/out.ts");
+    expect(init.stderr).toContain("failed to load");
+  }, 60_000);
+
+  test("SC94: bendit-flow view serves the run page and its script", async () => {
+    const { repo, env } = await startRun({ nodes: AGENT_NODE("") });
+    try {
+      const view = runBinary(["view", "feat-x", "--print"], { cwd: repo, env });
+      expect([view.code, view.stderr]).toEqual([0, ""]);
+      const url = view.stdout.trim();
+      expect(url).toMatch(/^http:\/\/localhost:\d+\/runs\/r-1$/);
+
+      const page = await fetch(url);
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain("<html");
+      const script = await fetch(new URL("/assets/anchor.js", url));
+      expect(script.status).toBe(200);
+      expect(script.headers.get("content-type")).toContain("javascript");
+    } finally {
+      expect(runBinary(["server", "stop"], { cwd: repo, env }).code).toBe(0);
+    }
+  }, 60_000);
+
+  test("SC95: bendit-flow orchestrate script runs a file outside any project", () => {
+    const dir = temp("bendit-flow-script-");
+    writeFileSync(
+      join(dir, "x.ts"),
+      `import { NonEmptyStringSchema } from "@bendit-flow/sdk";
+import { z } from "zod";
+export const main = (argv) => {
+  console.log(z.string().parse(NonEmptyStringSchema.parse(argv[0])));
+};
+`,
+    );
+    expect(existsSync(join(dir, "node_modules"))).toBe(false);
+
+    expect(
+      runBinary(["orchestrate", "script", join(dir, "x.ts"), "hi"], { cwd: dir }),
+    ).toMatchObject({
+      code: 0,
+      stdout: "hi\n",
+    });
+  }, 60_000);
+
+  test("SC145: bendit-flow run stops before launching when Claude has bendit-flow 0.0.0-other turned on", () => {
+    const bin = temp("bendit-flow-fake-claude-");
+    const log = join(bin, "calls.log");
+    const claude = join(bin, "claude");
+    writeFileSync(
+      claude,
+      `#!/bin/sh
+case "$1" in
+  plugin) echo '[{"id":"bendit-flow@bendit","version":"0.0.0-other","scope":"user","enabled":true}]' ;;
+  --version) echo "2.1.288 (Claude Code)" ;;
+  *) echo "$*" >> "${log}" ;;
+esac
+`,
+    );
+    chmodSync(claude, 0o755);
+    const cwd = tempRepo({
+      "orchestrate.config.json": '{ "version": 2 }\n',
+      "ok.yaml":
+        'name: ok\ninputs:\n  prompt: { type: string }\nnodes:\n  - id: a\n    type: exec\n    runtime: sh\n    script: "true"\n    input: null\n',
+    });
+
+    const run = runBinary(["run", "ok.yaml", "--prompt", "hi", "--no-open"], {
+      cwd,
+      env: { BENDIT_FLOW_CLAUDE_BIN: claude },
+    });
+
+    expect(run.code).not.toBe(0);
+    expect(run.stderr).toContain("BLOCKED");
+    expect(run.stderr).toContain("claude-plugin: claude has bendit-flow 0.0.0-other");
+    expect(run.stderr).toContain("bendit-flow plugin install --agent claude");
+    expect(existsSync(log)).toBe(false);
+  }, 60_000);
+
+  test("uninstall deletes ~/.bendit-flow and leaves a BENDIT_FLOW_HOME pointing elsewhere alone", () => {
+    const user = temp("bendit-flow-user-");
+    const installed = join(user, ".bendit-flow", "bin", "bendit-flow");
+    mkdirSync(dirname(installed), { recursive: true });
+    copyFileSync(BIN, installed);
+    const precious = join(user, "precious");
+    writeFiles(precious, { "keep.txt": "mine" });
+
+    const result = spawnSync(installed, ["uninstall", "--no-plugin"], {
+      cwd: user,
+      encoding: "utf8",
+      env: { ...baseEnv(), PATH: cleanPath(), HOME: user, BENDIT_FLOW_HOME: precious },
+    });
+
+    expect(result.status).toBe(0);
+    expect(existsSync(join(user, ".bendit-flow"))).toBe(false);
+    expect(readFileSync(join(precious, "keep.txt"), "utf8")).toBe("mine");
+  }, 60_000);
+});

@@ -18,6 +18,18 @@ set -uo pipefail
 SD="$(cd "$(dirname "$0")" && pwd)"
 B="$(cd "$SD/../evals/bench" && pwd)"
 PY="${BENCH_PYTHON:-python3}"
+# ONE COPY OF THIS SUITE AT A TIME (the c2-ended-red flake, final wave). The
+# A2 fixture finds the runner's approval request by listing the requests
+# beside the cases ($B/.a2-request.*) and refuses when it sees two -- so two
+# copies of this suite at once (both Pythons in parallel, or a review run
+# beside another) saw each other's request: the scaffold exited 3, A2 came
+# back unapproved and the C2 verdicts MISSING, only under parallel load.
+# Reproduced: three copies at once under CPU load failed the A2 and C2
+# checks; one alone passed. The suite now holds an exclusive lock on the
+# bench folder for its whole run (released when it exits), so a second copy
+# waits; nothing it asserts changed.
+exec 9>>"$B/.bench-test.lock"
+"$PY" -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)' || { echo "bench.test.sh: could not lock $B" >&2; exit 1; }
 T=$(mktemp -d); T=$(cd "$T" && pwd -P)
 trap 'chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT
 pass=0; fail=0

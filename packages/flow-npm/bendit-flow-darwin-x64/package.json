@@ -1,0 +1,20 @@
+{
+  "name": "bendit-flow-darwin-x64",
+  "version": "@@VERSION@@",
+  "description": "The bendit-flow binary for darwin-x64",
+  "license": "MIT",
+  "homepage": "https://github.com/VedangP57/bendit",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VedangP57/bendit.git"
+  },
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin"
+  ]
+}

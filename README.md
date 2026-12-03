@@ -39,7 +39,7 @@ npx bendit
 ```
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.5.4/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.6.0/install.sh | bash
 ```
 
 ```bash
@@ -62,7 +62,7 @@ computer needs, and shows you the list before it changes anything:
 
 ```text
 Install bendit (github.com/VedangP57/bendit) in this project.
-Follow https://raw.githubusercontent.com/VedangP57/bendit/v0.5.4/INSTALL.md step by step; use no other web page.
+Follow https://raw.githubusercontent.com/VedangP57/bendit/v0.6.0/INSTALL.md step by step; use no other web page.
 Before you install or change anything, show me the full list and wait for my yes.
 Never run the approval (--trust) command yourself. When done, tell me in plain words the steps only I can do.
 ```
@@ -89,7 +89,79 @@ on itself, to prove it is on.)
 
 **[How it works and the proof →](#see-it-block)**
 
-[Install, step by step](#install-step-by-step) · [What you get](#what-you-get) · [Evidence](#evidence) · [Benchmark](#with-and-without-bendit) · [Limits](#what-it-does-not-protect-against) · [Manual install](#manual-install-pinning-and-installer-details) · [Reference](docs/reference.md) · [Credits](#credits)
+[Install, step by step](#install-step-by-step) · [bendit-flow](#bendit-flow-from-task-to-pr) · [What you get](#what-you-get) · [Evidence](#evidence) · [Benchmark](#with-and-without-bendit) · [Limits](#what-it-does-not-protect-against) · [Manual install](#manual-install-pinning-and-installer-details) · [Reference](docs/reference.md) · [Credits](#credits)
+
+## bendit-flow: from task to PR
+
+bendit-flow is a second, optional add-on. Give it a task and it walks Claude
+Code through the steps a careful engineer would take, until a pull request is
+open: a design, a plan, code written test-first, a review, a QA pass that
+films proof the feature works, then the PR. By design, each step is checked by
+code, not by the AI saying it is done (not yet measured). It also has a dashboard in your
+browser and can start runs on a schedule.
+
+- **It is optional and it needs bendit.** bendit works fine alone. bendit-flow
+  refuses to run without it. Inside a bendit-flow run, bendit's guards on
+  commands and files (dangerous commands, bendit-flow's own data) still
+  apply. Its end-of-turn test check may not: see "What it does not protect
+  against".
+- **What else it needs.** The `bendit-flow` program is one file and needs no
+  Node, Python or Bun to run. A run uses `git` and `tmux` (3.3 or newer); the
+  QA step also needs `ffmpeg` and a browser driver (`agent-browser`); the PR
+  step needs the GitHub CLI (`gh`), logged in; some
+  workflow scripts use Bun. `bendit-flow doctor` checks all of this and
+  says what to install.
+- **macOS and Linux**, like bendit.
+- **Not yet measured, except one check on fixtures.** How often a run ends
+  in a good pull request, what it costs and how long it takes are not
+  measured, and no live run has been graded. Treat every sentence about what
+  it does as a description of the design. The one exception is QA's verdict
+  check, measured on fixtures
+  ([benchmark](docs/benchmarks/README.md#bendit-flow-the-qa-verdict-gate-on-fixtures)):
+  hand-written QA outputs, run through bendit-flow's real done path with and
+  without the check. In the latest run it accepted every honest output and
+  refused 15/15 wrong PASS or PARTIAL claims on fixtures. Earlier runs let
+  some through; the fail-open paths they found are fixed, and every run is
+  published. It does not check a FAIL or BLOCKED claim.
+  That tests the check's code, not how often a model claims a wrong verdict.
+  The smoke run of bendit-flow is built but not yet run, and by design stops
+  at a PR-ready branch rather than opening a pull request.
+
+Install it with **one** of these. Run `bendit` first or with it: bendit-flow
+needs bendit installed.
+
+```bash
+npx bendit
+```
+
+`npx bendit` asks "Also install bendit-flow? [y/N]". Pressing Enter means No.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.6.0/plugins/bendit-flow/install.sh | sh
+```
+
+That line installs the release this README belongs to; a newer one, if any, is on the
+[releases page](https://github.com/VedangP57/bendit/releases). The installer
+checks the download against the release's checksum file before it installs
+anything.
+
+```bash
+brew install vedangp57/tap/bendit-flow && bendit-flow plugin install
+```
+
+```bash
+npm i -g bendit-flow && bendit-flow plugin install
+```
+
+Homebrew and npm install only the program; `bendit-flow plugin install` then
+adds the Claude Code part. Afterwards run `bendit-flow doctor`.
+
+**Claude installs track the latest release.** With Claude Code, bendit-flow's
+plugin comes from the newest version on bendit's main branch, so the installer
+and `bendit-flow update` accept only the latest release and refuse an older one
+before changing anything. (Codex installs can be pinned to an older release.)
+Details: [plugins/bendit-flow/README.md](plugins/bendit-flow/README.md) and
+[its guide](plugins/bendit-flow/docs/guide/README.md).
 
 ## See it block
 
@@ -115,6 +187,8 @@ exit code: 2
 stderr (stdout is empty); exit code 2 is how a hook tells Claude Code to refuse.
 The same lines are in the guard's test snapshots,
 [`block-dangerous-bash.expected`](plugins/bendit/scripts/block-dangerous-bash.expected),
+[`block-dangerous-bash-state.expected`](plugins/bendit/scripts/block-dangerous-bash-state.expected)
+and [`block-dangerous-bash-lease.expected`](plugins/bendit/scripts/block-dangerous-bash-lease.expected),
 which CI compares on every change.</sub>
 
 ### See it block, safely
@@ -202,18 +276,26 @@ If something is still open, it ends with "What to do next:" and numbered steps i
   that fires a known-bad test at each guard. It is silent when all is well.
 - **Your own rules, the second time.** `/bendit:suggest-guards` finds the
   corrections you keep repeating in this project's past sessions, and
-  `/bendit:new-guard` scaffolds a guard with its tests for one.
-  `/bendit:guard-report` shows which rules refused something lately, and which never do.
+  `/bendit:new-guard` scaffolds a guard with its tests for one. A proposal
+  whose quoted text cannot be found in the session reply or commit it names is
+  refused (a quote of the corrected command alone can still hold), and every
+  proposal and your answer are logged beside the fire log (not yet measured in
+  real use).
+  `/bendit:guard-report` shows which rules refused something lately, and which never do,
+  and flags a rule whose own "stale when" condition holds (advice; not yet measured).
+  Why a rule is the way it is: [decision records](docs/adr/INDEX.md),
+  [glossary](docs/GLOSSARY.md), and [one turn traced through every hook](docs/trace-one-turn.md).
 
 What is a wall and what is a suggestion:
 
 | | What | When it is on |
 |---|---|---|
 | **Enforced** | destructive shell commands ([full list](docs/reference.md#the-bash-guard)) | always |
-| **Enforced** | ending a turn that changed code without your check passing (refused once per turn) | always; your check runs once you approve it |
+| **Enforced** | ending a turn that changed code without your check passing (refused again only when code changed since, at most 3 times a turn) | always; your check runs once you approve it |
 | **Enforced** | zsh word-splitting mistakes (`for f in $files`) | when your shell is zsh |
 | **Enforced** | parsing the output of `ls` | when setup found `ls` is an alias or function (recorded in `.claude/bendit.json`) |
 | **Enforced** | edits to generated `*.gen.*` files; allocations in `*.hot.*` files | when you name files that way |
+| **Enforced** | writes to bendit's own state (what changed, what verified it, your approvals); reading is fine | always for edits; for shell commands, best effort (it reads the command's text) |
 | **Check** | every guard can still run and refuse | every session start, and `/bendit:doctor` |
 | Advice | notes after edits; a warning when a command hid its errors and printed nothing; a start-of-session brief | after each edit or command; the brief per project |
 | Advice | skills: `checks-that-can-lie`, `engineering-habits`, `blast-radius`, `encode-lessons-in-structure`, and `ux-design-laws` for web apps | loaded when relevant |
@@ -288,19 +370,139 @@ Rates are k/n with a Wilson 95% interval; p is a two-sided Fisher test.
 ## What it does not protect against
 
 - **It is not a sandbox or a security boundary.** It is built for a
-  well-meaning but hasty agent, not a malicious one. An agent set on lying can
-  forge bendit's own state files.
+  well-meaning but hasty agent, not a malicious one. A program the agent runs
+  can rewrite the interpreter bendit runs on (python3, perl, git, their
+  libraries and caches, often writable by you) or bendit's own state, and
+  bendit cannot detect that from inside; that is out of scope. Edits to bendit's own
+  state files are refused, and so is any shell command that names them, unless
+  it only reads them. An agent set on lying can still forge them: from a
+  program that assembles the path from pieces, from a script file it runs,
+  through a path held in a variable from an earlier command, or through a list
+  of paths fed to a `while read` loop. The Bash guard also refuses the common
+  ways of running bendit's own hook scripts by hand, but it reads text and
+  misses many (for example `python3 <(cat gate)`, `python3 - < gate`, `/dev/stdin`, `/dev/fd/N`, `cat gate | python3`, `xargs python3`, `find -exec python3 {}`, `runpy.run_path(sys.argv[1])`).
+  What holds is the **tamper check**: bendit snapshots the Stop gate's record
+  and the `verified` stamp when each shell command starts and compares when it
+  ends. A record changed during a command (only the Stop gate may write it, and
+  never during one) makes the next stop refuse, throws the forged record away
+  and tells you. A record written while a command had not yet reported back is
+  not trusted as "nothing changed": that stop is refused once more. A
+  `verified` stamp written during any command, `/bendit:verify` included, is
+  never proof: the gate runs the approved harness itself instead. So is your
+  list of approved checks: changed while a command runs, it is put back and
+  the stop is refused. A command that fails reports back through Claude
+  Code's failure hook, and one bendit's own guards refused is noted as never
+  run, so neither costs anything. A command that never reports back (killed,
+  cancelled, or denied by another plugin's hook) makes the next stop run your
+  check, or refuse without one (saying a command did not report back, not
+  that code changed); while it could still be running (15 minutes) each stop
+  checks again. One that only reads, as the Bash guard judges its text
+  (`git status`, `ls`, read-only git piped into `head`), costs nothing. A shell command that names bendit's own hook files
+  or `hooks.json` and writes them is refused (by text, so best effort). What
+  holds whatever the spelling: when a session starts, bendit records a hash
+  of those files, and before each guard and the Stop gate is trusted
+  bendit's hook runner (`hooks/run-hook.sh`) hashes them again; each hook
+  command checks the runner itself against a hash written in `hooks.json`,
+  which Claude Code reads when the session starts; a change, or a missing record,
+  refuses the call or the stop (a repeat stop is let through, telling you it
+  is NOT verified). A change made before a session starts is that session's
+  starting point, and a command that rewrites both the plugin and bendit's
+  record of it is not caught. A guard or Stop gate that crashes refuses
+  rather than letting the call or the stop through. The tamper check does not
+  catch a forgery that runs after its command has returned (a background
+  job), a command with no `tool_use_id`, the gate run by hand once with a
+  forged "refused by bendit" note inside a command you cancel, or a program
+  that also rewrites bendit's snapshots. If you develop bendit itself with
+  its plugin folder inside your project, that folder is your project's code
+  and is not guarded.
+- **The shell guard is a best effort against an agent that is deliberately
+  trying to get around it.** It reads the text of a command and judges it
+  from the pieces it can know. An agent set on dodging it can often find a
+  spelling it does not catch (for example, a path or program assembled at
+  run time inside a script file). Do not rely on it to stop a hostile agent.
+  A guard that runs out of time refuses the call: its hook wrapper stops it
+  at 8 seconds with an alarm outside Python (below Claude Code's 10-second
+  timeout, which would let the call run), and it refuses at once a command
+  over 200,000 characters or with more than 1,000 `cd`s. Without `perl` on
+  the PATH only the guard's own 7-second watchdog is left, and that cannot
+  stop Python in the middle of one long step.
 - **It reads shell commands, not intentions.** A command hidden behind a
   variable, inside a script file (`bash clean.sh`), over `ssh`, in
   `psql -f drop.sql`, or in a perl or ruby one-liner gets through.
   [Known gaps](docs/reference.md#the-bash-guard).
-- **It refuses once per turn.** If the agent tries to stop a second time in the
-  same turn, the turn ends and you are told the code is NOT verified. A gate
-  that refused forever would trap the session.
+- **bendit-flow's keychain item spelled through variables.** The guard refuses
+  any command or file tool that reaches bendit-flow's home, and `security`
+  calls naming `bendit-flow` in any spelling, but a service or account built
+  from a value only a command's output or an earlier call knows
+  (`a=$(printf bendit); security find-generic-password -s "$a-flow-token-key"`)
+  cannot be decided from the command, and gets through.
+- **bendit-flow's local server, from the agent's shell.** When bendit-flow's
+  server has no sign-in, anything on your computer can call it. bendit
+  refuses the agent's commands that approve a stage or start or change a run
+  through it, and `bendit-flow run` with an opt-in flag, but only in the
+  spellings it can read (a host or route built at run time, or a request
+  whose method or body it cannot see, gets through). It looks only at the
+  port bendit-flow's server recorded (`~/.bendit-flow/server.port`), so
+  other local apps' `/api/projects` or `/api/runs` are not refused, and it
+  lets reads (a GET) through. The server itself takes an opt-in only from your own command
+  line or with `ALLOW_API_OPT_INS=true` in `~/.bendit-flow/.env`.
+- **A bendit-flow store path held whole in a variable.** If an earlier
+  command put the full path of bendit-flow's database or token key into a
+  variable (`p=...`) and a later call reads `"$p"`, the guard cannot see where
+  `$p` points and the read is not caught.
+- **bendit's test check inside a bendit-flow run.** bendit-flow's
+  continue-workflow step marks every later stop of the turn as a repeat stop.
+  bendit's end-of-turn gate refuses such a stop again whenever code changed
+  since its own last refusal, but at most 3 times a turn. A bendit-flow run can
+  be one long turn, so past the third refusal later changes in it end the turn
+  without your tests running: you are told, and the next session's brief
+  counts it.
+- **A new test must have been seen failing.** When a turn changes production
+  code and adds a new test file, a passing check ends the turn only if bendit
+  saw that test, as it is now, fail earlier in the session: one run of a
+  recognised test runner (pytest, unittest, go test, jest, vitest and others)
+  on that file, ending with the runner's own "tests failed" exit code and
+  failure summary. Tests
+  are recognised by their names
+  (`test_*.py`, `*.test.ts`, `*_test.go` and the like), "new" means not yet
+  committed, and a skip reason still ends the turn. It relies on Claude Code
+  reporting failed commands (`PostToolUseFailure`), taken from its docs and
+  not yet seen live; not measured whether it changes how agents write tests.
+  ([reference](docs/reference.md#the-stop-gate-in-detail))
+- **It refuses at most 3 times per turn, and only on progress.** If the agent
+  stops again with nothing changed since the last refusal, or after the third,
+  the turn ends and you are told the code is NOT verified; the session brief
+  counts these turns. A gate that refused forever would trap the session.
 - **There is a visible escape hatch.** The agent can skip the end-of-turn check
   by writing a one-line reason. You are always shown that reason.
 - **Your check runs with your permissions.** Once you approve it, the Stop gate
-  runs `.claude/verify-harness` unsandboxed. Change it, and it needs approval again.
+  runs `.claude/verify-harness` unsandboxed. Change it, and it needs approval
+  again. Only you approve, in your own terminal: an approval written while
+  one of the AI's commands runs is thrown away and the stop refused, and the
+  approval command is refused in the spellings the guard can read.
+- **Turning bendit off is yours to do.** `claude plugin disable`, `uninstall`
+  or `remove` of bendit, removing its marketplace, any shell write to Claude
+  Code's settings files, and an edit of them that would set
+  `disableAllHooks`, change `hooks`, disable bendit, or set an `env` key
+  that changes what bendit's hooks run with
+  (`PATH`, `HOME`, `TMPDIR`, `SHELL`, `BASH_ENV`, `ENV`, `SHELLOPTS`,
+  `BASHOPTS`, and any `PYTHON*`, `PERL*`, `LD_*`, `DYLD_*`, `GIT_*`, `XDG_*`,
+  `CLAUDE_*`, `BENDIT_*`, `BUN_*`, `NODE_*` or `NPM_CONFIG_*` key) are refused. Every hook runs
+  `python3 -I -S`, which ignores `PYTHON*` variables and site packages, under
+  a perl wall clock that ignores `PERL5OPT`, `PERL5LIB`, `PERLLIB` and
+  `PERL5DB`, and never reads compiled code (`.pyc`) for bendit's own modules. With
+  `allowManagedHooksOnly` in Claude Code's managed settings, plugin hooks do
+  not run at all, and the doctor does not say so.
+- **git is found on your PATH, and LFS files can cost a check run.**
+  bendit's hooks run git with fsmonitor, git hooks, external diff programs
+  and every configured clean, smudge or process filter switched off, so no
+  program a repo's git config names runs inside them. Git LFS's filter is off
+  too, so an LFS file git must re-read can count as changed.
+- **The exit code is the verdict.** A harness may print a JSON findings line
+  (`{"pass": false, "findings": [...]}`) for the agent to read instead of the
+  output tail, but what that line says never passes or fails a turn.
+  ([reference](docs/reference.md#the-stop-gate-in-detail); not measured
+  whether it helps the agent.)
 - **Some shell writes are not noticed.** A code change made through a shell
   command is caught, deletions included: git says which files changed after
   the command started. Not caught: files git ignores, files a background
@@ -348,7 +550,7 @@ flowchart TD
     F -->|no| E["Turn ends"]
     F -->|yes| H["Run the check you approved"]
     H -->|passes| E
-    H -->|fails or not approved| K["Stop refused once, so the agent keeps working. A second stop ends the turn and you are told it is NOT verified"]
+    H -->|fails or not approved| K["Stop refused, so the agent keeps working. A stop with nothing new since, or after 3 refusals, ends the turn and you are told it is NOT verified"]
     K --> T
 ```
 
@@ -390,6 +592,7 @@ later, when you want them.
 | `/bendit:review-diff` | review everything this branch changes against common failure modes; each finding is sorted into act on, consider, noted or dismissed |
 | `/bendit:guard-report` | which guard rules refused something in the last 30 days, and which never fired |
 | `/bendit:suggest-guards` | find corrections you repeat in this project's past sessions, and propose the cheapest fix for each |
+| `/bendit:test-health` | run your approved test check a few times and report flaky, failing and slow tests (anything it cannot measure is said, never shown as 0; not a verification) |
 | `/bendit:new-guard <name>` | scaffold a new guard and its tests from a mistake you keep correcting |
 | `/bendit:vocabulary` | report or fix words used with more than one meaning, and flag machine-sounding phrases |
 
@@ -438,7 +641,7 @@ claude plugin install bendit@bendit
 ```
 
 The install line at the top is pinned to this release:
-`https://raw.githubusercontent.com/VedangP57/bendit/v0.5.4/install.sh`. The
+`https://raw.githubusercontent.com/VedangP57/bendit/v0.6.0/install.sh`. The
 commands below use `main`, which is always the newest release. Put `/<tag>/` in
 place of `/main/` for any other release.
 

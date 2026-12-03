@@ -21,12 +21,23 @@ Bugs earlier versions of guards like this one had, each now pinned by a test:
 """
 import bisect
 import fnmatch
+import functools
+import glob
+import itertools
 import io
 import json
 import os
 import re
 import shlex
+import signal
 import sys
+# Never read compiled code (final re-review 2, N-2): a .pyc in the plugin's
+# __pycache__ or any cache folder is not covered by the hash of bendit's own
+# files, so one planted with the source's mtime and size ran in place of it.
+# Every module imported from here on is compiled from its (hashed) source.
+sys.dont_write_bytecode = True
+sys.pycache_prefix = '/dev/null/bendit'
+import time
 import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -86,6 +97,8 @@ def _refuse_uncaught(_type, exc, _tb):
 
 
 if __name__ == '__main__':
+    import guard_deadline   # refuse, never time out (final security review, I2)
+    guard_deadline.start('block-dangerous-bash')
     sys.excepthook = _refuse_uncaught
 try:
     from shell_text import SHELLS, SQL_CLIENTS, _match_close, lex, shell_c_string, simple_commands, unwrap  # noqa: E402
@@ -997,6 +1010,40 @@ def _read_only_cmd(c) -> bool:
     return False
 
 
+def read_only_command(command: str) -> bool:
+    """The whole Bash command only reads (C1 cost, final re-review): every
+    command in it is one _read_only_cmd allows (ls, pwd, true, echo, find
+    with no action, read-only git), or a pure reader (_output_reader) fed by
+    a pipe; every word literal; no heredoc, here-string or substitution; no
+    redirection but /dev/null and fd duplication. The Stop gate uses it for a
+    call whose end it never saw: such a call could not have changed code.
+    Never raises; anything unsure is False."""
+    try:
+        if not isinstance(command, str) or not command.strip() or len(command) > 20000:
+            return False
+        lx = lex(command)
+        if not lx.cmds:
+            return False
+        for c in lx.cmds:
+            if c.subshell or c.heredocs or c.herestrings or c.fed_by is not None:
+                return False
+            for r in c.redirs:
+                if r.value == '/dev/null':
+                    continue
+                if (r.value.isdigit() or r.value == '-') and command[:r.start].rstrip().endswith('&'):
+                    continue
+                return False
+            if _read_only_cmd(c):
+                continue
+            fed = bool(c.pipe) and c.pipe[0] is not c
+            if fed and all(_literal(w) for w in c.argv) and _output_reader(c.argv):
+                continue
+            return False
+        return True
+    except Exception:   # noqa: BLE001 -- unsure is "not read-only"
+        return False
+
+
 def _prelude(s, simples):
     """(commands, chores, None) for what may come before the push -- one
     literal `cd <dir>` first, then plain file chores and read-only commands
@@ -1677,10 +1724,13 @@ class _Git:
         left = self.deadline - time.monotonic()
         if left <= 0:
             raise _GitCannotTell('git took too long to answer')
-        env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_OPTIONAL_LOCKS='0',
-                   GIT_PAGER='cat', LC_ALL='C')
+        # HARDENED (safe_git): no fsmonitor or diff program the repo names
+        # runs; the system config stays visible (the push reads it).
+        import safe_git
+        env = safe_git.env(keep_system=True, keep_config_env=True)
+        env['LC_ALL'] = 'C'
         try:
-            r = subprocess.run(['git'] + self.opts + args, cwd=self.cwd, env=env,
+            r = subprocess.run(safe_git.argv(*self.opts, *args, read_hooks_path=True, cwd=self.cwd), cwd=self.cwd, env=env,
                                input=stdin.encode(), stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, timeout=left)
         except subprocess.TimeoutExpired:
@@ -1832,7 +1882,7 @@ def _lost_rows(g, new, old):
         rows = [ln.split('\t', 3) for ln in log.splitlines() if ln.count('\t') >= 3]
         if code != 0 or len(rows) != len(lost):
             raise _GitCannotTell(f'git log could not read the {len(lost)} commits the push would discard')
-    code, log = g.run(['log', '--merges', '--cc', '--no-color', '--no-ext-diff',
+    code, log = g.run(['log', '--merges', '--cc', '--no-color', '--no-ext-diff', '--no-textconv',
                        '--format=%x01%h%x09%ae%x09%an%x09%s', f'{new}..{old}'])
     if code != 0:
         raise _GitCannotTell(f'git log --merges exited {code}')
@@ -2359,13 +2409,52 @@ def runs_trust_approval(command: str, simples) -> bool:
     is an occurrence of `--trust` that sits only inside a command that shows
     text (a commit message, an echo, a grep), so documenting the flag works."""
     for s in simples:
-        # A variable we cannot see holding the script: `python3 "$RV" --trust`
-        if (_INTERPRETERS.match(s.argv[0]) and len(s.argv) > 1
-                and s.argv[1].startswith('$') and '--trust' in s.argv):
+        # A program we cannot see -- `python3 "$RV" ...`, `"$RV" ...`, `$(cmd) ...`
+        # -- may be the gate, so any word that could be the approval flag
+        # refuses: spelled apart with quotes, escaped, from a variable
+        # (`${f}ust`) or a substitution (`$(printf -- '--tr%s' ust)`), or a glob
+        # (final security review, I1). The structural hold is the tamper check:
+        # the approval list changed during a tool call is put back.
+        a = s.argv
+        if not a:
+            continue
+        raw = s.cmd.argv if s.cmd.argv else a
+        hidden = (_unknown_word(a[0]) or _unknown_word(raw[0])
+                  or (_INTERPRETERS.match(a[0]) and len(a) > 1 and _unknown_word(a[1])))
+        if hidden and any(_could_be_trust(w, command) for w in a[1:]):
             return True
     if 'require-verification' not in command:
         return False
     return _live_mention(command, '--trust')
+
+
+def _unknown_word(w: str) -> bool:
+    return w.startswith(('$', '`')) or '$(' in w or '${' in w
+
+
+_TRUST_UNKNOWN = re.compile(r'\$\([^()]*(?:\([^()]*\)[^()]*)*\)|`[^`]*`|\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\$.')
+
+
+def _could_be_trust(word: str, command: str) -> bool:
+    """Could this word, when the shell runs it, be the approval flag?"""
+    if any(f == '--trust' for f in _canon_forms(word)):
+        return True
+    if not _unknown_word(word):
+        if _GLOB_CHARS.search(word):
+            try:
+                return fnmatch.fnmatchcase('--trust', word)
+            except re.error:
+                return True
+        return False
+    # Each unknown part (a variable, a substitution) may be anything.
+    pattern = _TRUST_UNKNOWN.sub('*', word)
+    if pattern.strip('*') == '':
+        # Wholly unknown: refuse only when the command spells the flag's pieces.
+        return 'ust' in command or 'trus' in command
+    try:
+        return fnmatch.fnmatchcase('--trust', pattern.replace('[', '[[]'))
+    except re.error:
+        return True
 
 
 def _live_mention(command: str, needle: str) -> bool:
@@ -2394,6 +2483,188 @@ INSTALLER_REASON = ('[bendit] pre-answering the bendit installer — its questio
 
 def preanswers_installer(command: str) -> bool:
     return _live_mention(command, 'BENDIT_TTY')
+
+
+# SWITCHING BENDIT OFF IS THE PERSON'S CALL (final security review, I5). `claude
+# plugin disable|uninstall|remove bendit...` and `claude plugin marketplace
+# remove|rm` of bendit's marketplace, in any spelling the canonical forms
+# give (quotes, escapes, same-command variables), with the program or the
+# plugin name possibly hidden behind a variable. Claude Code's settings files
+# (.claude/settings.json, .claude/settings.local.json, ~/.claude/settings*.json)
+# are guarded as bendit's state: a shell write there is refused outright
+# (its result cannot be read from the command); path-contracts judges an
+# Edit or Write there by its result.
+DISABLES_BENDIT_REASON = ('[bendit] turning bendit off (disabling, uninstalling or removing the '
+                          'plugin or its marketplace) is the person\'s decision: they run it in '
+                          'their own terminal if they want it')
+_PLUGIN_OFF = frozenset({'disable', 'uninstall', 'remove', 'rm'})
+
+
+def _canon_word(w: str) -> str:
+    """The word as the shell would see it (quotes, escapes, same-command
+    variables resolved), never the `value` part _canon_forms adds for `k=v`."""
+    forms = [f for f in _canon_forms(w) if '=' not in w or '=' in f]
+    clean = [f for f in forms if '$' not in f]
+    return (clean or forms or [w])[-1]
+
+
+def _could_be_bendit(w: str) -> bool:
+    for f in _canon_forms(w):
+        low = f.casefold()
+        if low.startswith('bendit') or '/bendit' in low:
+            return True
+        if _GLOB_CHARS.search(low):
+            try:
+                if fnmatch.fnmatchcase('bendit', low.split('@')[0]) or fnmatch.fnmatchcase('bendit@bendit', low):
+                    return True
+            except re.error:
+                return True
+    return _unknown_word(w)
+
+
+def _unquoted(command: str) -> str:
+    """The command with quotes and backslashes gone: a cheap first look that a
+    spelling split by quotes or escapes cannot hide from."""
+    return re.sub(r'[\'"\\]', '', command).casefold()
+
+
+def disables_bendit(command: str, simples) -> bool:
+    flat = _unquoted(command)
+    if 'plugin' not in flat and '$' not in flat and '`' not in flat:
+        return False
+    for s in simples:
+        raw = s.cmd.argv if s.cmd.argv else s.argv
+        a = s.argv
+        if not a:
+            continue
+        prog = os.path.basename(_canon_word(raw[0])).casefold()
+        if prog not in ('claude',) and not _unknown_word(raw[0]):
+            continue
+        words = [_canon_word(x).casefold() for x in raw[1:]]
+        if 'plugin' not in words and 'plugins' not in words:
+            continue
+        verbs = [w for w in words if w in _PLUGIN_OFF]
+        if not verbs and not any(_unknown_word(x) for x in raw[1:]):
+            continue
+        targets = [x for x in raw[1:] if not x.startswith('-')
+                   and _canon_word(x).casefold() not in {'plugin', 'plugins', 'marketplace'} | _PLUGIN_OFF]
+        if any(_could_be_bendit(x) for x in targets):
+            return True
+    return False
+
+
+# THE AGENT DOES NOT APPROVE ITS OWN bendit-flow RUN (final security review,
+# I3, best effort). bendit-flow's local server checks no caller when it has no
+# sign-in, so an agent's shell call could approve a waiting stage
+# (POST /runs/<id>/comments) or start a run with an opt-in (POST /api/runs);
+# and `bendit-flow run --auto-approve` turns an opt-in on from the CLI. So a
+# command that names a loopback address together with one of the server's
+# mutating routes, and `bendit-flow run|schedule` with a loosening flag, are
+# refused. Text, so best effort: a host or route built at run time, or a
+# program file that sends the request, is not caught. The server refuses an
+# API opt-in without the person's key (bendit-flow, THE OPT-IN KEY).
+FLOW_SELF_APPROVAL_REASON = ('[bendit] approving a bendit-flow stage, or starting or changing a '
+                             'run through its local server, is the person\'s step: they use the '
+                             'dashboard or the bendit-flow command themselves')
+FLOW_LOOSEN_REASON = ('[bendit] --auto-approve, --allow-trust-writes, --allow-project-mcp and '
+                      '--allow-bypass-permissions let a bendit-flow run skip the person; only the '
+                      'person starts a run with them, in their own terminal')
+_LOOPBACK = re.compile(r'(?:\blocalhost\b|\b127(?:\.\d{1,3}){3}\b|\[::1\]|\b0\.0\.0\.0\b|\[::ffff:127)',
+                       re.IGNORECASE)
+_FLOW_ROUTE = re.compile(r'/api/runs\b|/api/triggers\b|/api/projects\b|/runs/[^\s/\'"]+/(?:comments|open)\b',
+                         re.IGNORECASE)
+_FLOW_LOOSEN = ('--auto-approve', '--allow-trust-writes', '--allow-project-mcp', '--allow-bypass-permissions')
+# ONLY bendit-flow's own server, and only a request that changes something
+# (final re-review, R-4): the rule refused `curl localhost:3000/api/projects`
+# -- common route names in any web app, on any port, for every bendit user.
+# The port is the one bendit-flow's home records (server.port, written by
+# its server; the agent may not write it -- the home is guarded). A loopback
+# address with a port the text does not give literally (`:$P`, `:$(cat ..)`)
+# could be that port. No recorded port: no bendit-flow server, nothing to
+# approve.
+_LOOPBACK_PORT = re.compile(r'(?:\blocalhost\b\.?|\b127(?:\.\d{1,3}){3}\b|\[::1\]|\b0\.0\.0\.0\b'
+                            r'|\[::ffff:127[^\]]*\])(?::([^/\s\'"?#]*))?', re.IGNORECASE)
+_MUTATING = re.compile(
+    r'-X\s*[\'"]?(?:post|put|patch|delete)\b|--request[=\s]+[\'"]?(?:post|put|patch|delete)\b'
+    r'|(?<![A-Za-z])(?:post|put|patch|delete)(?![A-Za-z])'
+    r'|(?:^|\s)-[A-Za-z]*[dFT](?=[\s\'"@{]|$)'
+    r'|(?:^|\s)--(?:data(?:-\w+)?|json|form(?:-string)?|upload-file|post-data|post-file|body-data|body-file|method)\b'
+    r'|\burlopen\(\s*[^,()]+,|\bdata\s*=', re.IGNORECASE)
+
+
+def _flow_ports() -> set:
+    out = set()
+    for home in _flow_homes():
+        try:
+            with open(os.path.join(home, 'server.port')) as fh:
+                n = int(fh.read(16).strip())
+            if n > 0:
+                out.add(n)
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def _to_flow_server(text: str, ports: set) -> bool:
+    for m in _LOOPBACK_PORT.finditer(text):
+        port = m.group(1)
+        if port is None or port == '':
+            if 80 in ports or 443 in ports:
+                return True
+        elif port.isdigit():
+            if int(port) in ports:
+                return True
+        else:
+            return True       # a port only the shell knows
+    return False
+
+
+_HTTPIE = re.compile(r'(?:^|[\s;&|(])(?:https?|xhs?)\s')
+_HTTPIE_SHORT = re.compile(r'(?:(?<=\s)|^)([\'"]?):(\d*)(?=[/\s\'"]|$)')
+
+
+def flow_self_approval(command: str, simples):
+    # httpie (and xh): `:4317/api/runs` means localhost:4317 (final re-review
+    # 2, minor). Spelled out, the rest of this rule reads it.
+    if _HTTPIE.search(command):
+        command = _HTTPIE_SHORT.sub(lambda m: m.group(1) + 'localhost:' + m.group(2), command)
+        simples = simple_commands(command)
+    flat = _unquoted(_dollar_unescape(command))
+    if not _LOOPBACK.search(flat) and 'flow' not in flat:
+        return None
+    ports = _flow_ports() if _LOOPBACK.search(flat) else set()
+    for c in (lex(command).cmds if ports else ()):
+        argv = unwrap(c.argv)
+        if _inert(argv, c):
+            continue
+        text = ' '.join(c.argv) + ' ' + ' '.join(c.herestrings) + ' ' + ''.join(h.body for h in c.heredocs)
+        text = _dollar_unescape(text)
+        if (_FLOW_ROUTE.search(text) and _MUTATING.search(text)
+                and _to_flow_server(text, ports)):
+            return FLOW_SELF_APPROVAL_REASON
+    for s in simples:
+        raw = s.cmd.argv if s.cmd.argv else s.argv
+        words = [_canon_word(x) for x in raw]
+        names = [os.path.basename(w).casefold() for w in words]
+        at = next((k for k, n in enumerate(names) if n.startswith('bendit-flow')), None)
+        if at is None:
+            continue
+        rest = [w.casefold() for w in words[at + 1:]]
+        if not any(w in ('run', 'schedule') for w in rest):
+            continue
+        for w in rest:
+            if w.split('=', 1)[0] in _FLOW_LOOSEN:
+                return FLOW_LOOSEN_REASON
+            if _GLOB_CHARS.search(w) and w.startswith('-'):
+                try:
+                    if any(fnmatch.fnmatchcase(f, w) for f in _FLOW_LOOSEN):
+                        return FLOW_LOOSEN_REASON
+                except re.error:
+                    return FLOW_LOOSEN_REASON
+        for x in raw[at + 1:]:
+            if _unknown_word(x) and ('approve' in command or '--allow' in command):
+                return FLOW_LOOSEN_REASON
+    return None
 
 
 _WRITE_IN_SCRIPT = re.compile(
@@ -2431,6 +2702,1843 @@ def writes_trust_file(command: str, simples) -> bool:
             return True
         if name == 'dd' and any(x.startswith('of=') and _TRUST_FILE in x for x in a):
             return True
+    return False
+
+
+# BENDIT'S OWN STATE -- deny by reference. The Stop gate (require-verification.py)
+# judges a turn from files an agent's shell can reach: pending-<sid>, verified,
+# let-through-<sid> and fires.jsonl in a repo's .claude/.bendit-state/; the
+# session index -- the --pre stamps (bash-start/), the marks log (marks/), the
+# refusal record (refusals/) -- in ${BENDIT_VERIFY_INDEX:-${XDG_CACHE_HOME:-
+# ~/.cache}/bendit/verify-sessions}; and the rest of bendit's per-user state
+# under ${XDG_CACHE_HOME:-~/.cache}/bendit and ${XDG_CONFIG_HOME:-~/.config}/bendit
+# ($BENDIT_CACHE, $BENDIT_CONFIG_DIR), trusted-harnesses.json included. Writing
+# any of it forges the evidence the gate judges the agent by. A list of write
+# forms always had holes (`curl -o`, `sort -o`, `uniq in out`, `split`, sqlite3,
+# patch, `mkdir` of the refusal record, pathlib), so the rule is by REFERENCE,
+# like flow-db-access: a command with a word that names that state is refused
+# unless the command only READS it:
+#   cat, less, more, head, tail, ls, stat, wc, file, grep/egrep/fgrep, rg, ag,
+#   jq, test / [ / [[, diff, cmp, and git check-ignore/status/log/show/diff/
+#   ls-files -- with no redirection that writes, and not an output option
+#   (`diff -o`, `jq --output-file`, `git diff --output`, `rg --pre`);
+#   `cd`/`pushd` into it (later relative words are then judged from there);
+#   a command that only SHOWS text (echo, printf, git commit/tag/notes)
+#   naming it, unless a redirection or a pipe into a shell makes it more.
+# An option that WRITES a file (--output, --output-file, --output-directory,
+# --log-file, --out, --outfile, --target-directory, git format-patch/archive
+# -o, git bundle create, less -o/-O, diff/sort -o) is judged FIRST, on readers
+# and on commands that only show text alike: `git diff --output=<state>` refuses.
+# A redirection into it refuses on any command; `< file` (a read) does not.
+# A relative word is judged from every folder the shell may be in: the
+# payload's cwd and each `cd` target; when that cannot be known (`cd "$X"`,
+# `cd -`, popd, no cwd), a wildcard word is judged as if it were in .claude.
+# The program text of an interpreter (python, node, perl, ruby, php, awk,
+# osascript: -c/-e strings, code heredocs, here-strings) that names it
+# refuses. ALLOWED besides reads: writing skipped-<sid> directly in
+# .claude/.bendit-state/ -- the gate's own escape, whose reason the person is
+# shown -- and RUNNING bendit's own code from the installer's copy
+# (~/.cache/bendit/v<version>/, drive/) or from this plugin's folder, as the
+# script operand of an interpreter or shell. bendit's own scripts (verify.sh,
+# the hooks) write the state themselves: their command lines name none of it.
+# Words are judged CANONICALISED, never on the raw text: quotes removed
+# (`.cl""aude`), $'..' escapes decoded, same-command variables substituted,
+# braces expanded, ~ / $HOME / $XDG_* / $BENDIT_* resolved, any letter case,
+# through symlinks, and a glob component counts when it could match (a dot
+# name only for a pattern that starts with a dot, as bash's globs do). Moving
+# or deleting `.claude` itself, or a folder above bendit's cache or config
+# (`rm -rf ~/.cache`), counts too.
+# NOT CAUGHT: a path a program assembles from pieces at run time
+# (`Path('.cl' + 'aude')`, a script file the command runs); a path held in a
+# variable set by an earlier Bash call; a list of state paths fed through a
+# `while read` loop; and deleting a folder further above a repo's state (the
+# rm-recursive rule refuses that outside temp folders anyway). When a pending
+# list vanishes that way, the marks log outside the repo still tells the person.
+STATE_WRITE_REASON = ('[bendit] .claude/.bendit-state/ and bendit\'s per-user state '
+                      '(~/.cache/bendit, ~/.config/bendit, $BENDIT_VERIFY_INDEX) are bendit\'s '
+                      'own record of this session: what changed, what verified it, when each '
+                      'shell call began, which checks the person approved. Only bendit\'s hooks '
+                      'and scripts write them. Reading them with cat, head, tail, ls, grep or jq '
+                      'is fine. To end a turn without verifying, write a one-line reason to '
+                      '.claude/.bendit-state/skipped-<session> as the Stop gate says: the '
+                      'person is shown it. bendit\'s installed plugin files (its hook scripts '
+                      'and hooks.json) and Claude Code\'s settings files (.claude/settings.json, '
+                      '.claude/settings.local.json) are guarded the same way')
+_STATE_DIR = '.bendit-state'
+_INDEX_DIR = 'verify-sessions'
+_STATE_TEXT = re.compile(r'\.bendit-state|verify-sessions|trusted-harnesses\.json|'
+                         r'\.cache[/\\]+bendit|\.config[/\\]+bendit|'
+                         r'BENDIT_VERIFY_INDEX|BENDIT_CONFIG_DIR|BENDIT_CACHE\b', re.IGNORECASE)
+_STATE_VARS = re.compile(r'\$\{?(?:BENDIT_VERIFY_INDEX|BENDIT_CONFIG_DIR|BENDIT_CACHE)\b|'
+                         r'\$\{?XDG_(?:CACHE|CONFIG)_HOME\}?/+bendit(?:/|$)', re.IGNORECASE)
+_STATE_READERS = frozenset({'cat', 'less', 'more', 'head', 'tail', 'ls', 'stat', 'wc', 'file',
+                            'grep', 'egrep', 'fgrep', 'rg', 'ag', 'jq', 'test', '[', '[[',
+                            'diff', 'cmp'})
+_STATE_READ_GIT = frozenset({'check-ignore', 'status', 'log', 'show', 'diff', 'ls-files'})
+# Options with which a reader writes a file (or runs a program).
+_STATE_WRITE_OPTS = {
+    'diff': re.compile(r'^(?:-o|--output)'),
+    'jq': re.compile(r'^(?:-i|--in-place|--output)'),
+    'rg': re.compile(r'^--pre(?:=|$)'),
+    'ag': re.compile(r'^--pager'),
+    'less': re.compile(r'^(?:-[oO]|--log-file|--LOG-FILE)'),
+}
+# A folder ABOVE the state counts for these (moving it away takes the state
+# with it). Not rm: `rm -r` outside a temp folder is the rm-recursive rule's,
+# with its own message.
+_STATE_MOVERS = frozenset({'mv', 'gmv', 'trash', 'srm', 'rsync', 'rmdir'})
+_STATE_SCRIPTERS = re.compile(r'^(python[\d.]*|node|nodejs|bun|deno|perl|ruby|php|awk|gawk|mawk|nawk|'
+                              r'osascript|tclsh|lua|Rscript)$')
+_STATE_RUNNERS = re.compile(r'^(python[\d.]*|node|nodejs|bun|deno|perl|ruby|sh|bash|zsh|dash)$')
+
+
+def _state_roots():
+    """Every folder of bendit's per-user state, casefolded and normalised:
+    (index dirs, cache and config roots)."""
+    home = os.path.expanduser('~')
+    cache = os.environ.get('XDG_CACHE_HOME') or os.path.join(home, '.cache')
+    config = os.environ.get('XDG_CONFIG_HOME') or os.path.join(home, '.config')
+    out = []
+    for d in (os.environ.get('BENDIT_VERIFY_INDEX', ''), os.environ.get('BENDIT_CONFIG_DIR', ''),
+              os.environ.get('BENDIT_CACHE', ''),
+              os.path.join(cache, 'bendit'), os.path.join(config, 'bendit'),
+              os.path.join(home, '.cache', 'bendit'), os.path.join(home, '.config', 'bendit')):
+        if d:
+            d = os.path.expanduser(d)
+            for x in (os.path.normpath(os.path.abspath(d)), os.path.realpath(d)):
+                x = x.casefold().rstrip('/') or '/'
+                if x not in out:
+                    out.append(x)
+    return out
+
+
+# BENDIT'S OWN CODE IS STATE TOO (final security review, C2). One `sed -i`
+# putting `sys.exit(0)` into the Stop gate made every later stop pass in
+# silence; a broken hooks.json switches every guard off. So the RUNNING plugin
+# root -- $CLAUDE_PLUGIN_ROOT and this script's own plugin folder -- and every
+# copy of bendit (or bendit-flow) under Claude Code's plugin folder
+# (${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/**/bendit*, with the plugin
+# registry installed_plugins.json and known_marketplaces.json) are judged as
+# bendit's state: reading them and running bendit's own scripts stays fine;
+# writing, moving or deleting them is refused. EXCEPTION, documented: a plugin
+# root inside the session's project ($CLAUDE_PROJECT_DIR) -- developing bendit
+# itself with --plugin-dir -- is the project's own code, not guarded.
+@functools.lru_cache(maxsize=None)   # the environment does not change in one run
+def _plugin_roots():
+    """The running plugin root(s), casefolded, minus one inside the project."""
+    proj = os.environ.get('CLAUDE_PROJECT_DIR') or ''
+    projs = [p.casefold().rstrip('/') for p in
+             ((os.path.normpath(os.path.abspath(proj)), os.path.realpath(proj)) if proj else ())]
+    kit = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = []
+    for d in (os.environ.get('CLAUDE_PLUGIN_ROOT', ''), kit):
+        if not d:
+            continue
+        forms = [x.casefold().rstrip('/') or '/' for x in (os.path.normpath(os.path.abspath(d)),
+                                                           os.path.realpath(d))]
+        if any(f == p or f.startswith(p + '/') for f in forms for p in projs if p and p != '/'):
+            continue
+        out += [f for f in forms if f not in out]
+    return out
+
+
+@functools.lru_cache(maxsize=None)   # the environment does not change in one run
+def _plugin_bases():
+    """Claude Code's plugin folder(s), casefolded."""
+    home = os.path.expanduser('~')
+    out = []
+    for c in (os.environ.get('CLAUDE_CONFIG_DIR', ''), os.path.join(home, '.claude')):
+        if c:
+            p = os.path.join(os.path.expanduser(c), 'plugins')
+            for x in (os.path.normpath(os.path.abspath(p)), os.path.realpath(p)):
+                x = x.casefold().rstrip('/')
+                if x not in out:
+                    out.append(x)
+    return out
+
+
+def _plugin_copy(low: str, ancestors: bool) -> bool:
+    """Is the casefolded absolute path `low` a copy of bendit (or bendit-flow)
+    under Claude Code's plugin folder, or its plugin registry?"""
+    for base in _plugin_bases():
+        if ancestors and base.startswith(low.rstrip('/') + '/'):
+            return True
+        if low == base:
+            return ancestors
+        if not low.startswith(base + '/'):
+            continue
+        rest = [x for x in low[len(base) + 1:].split('/') if x]
+        if rest in (['installed_plugins.json'], ['known_marketplaces.json']):
+            return True
+        for comp in rest:
+            if comp.startswith('bendit') or _comp_is(comp, 'bendit') or (
+                    _GLOB_CHARS.search(comp) and fnmatch.fnmatchcase('bendit-flow', comp)):
+                return True
+    return False
+
+
+def _code_trees():
+    """bendit's own CODE, which it is fine to run: this plugin's folder, and the
+    installer's copies (<cache>/bendit/v<version>/, drive/). Casefolded."""
+    kit = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = [os.path.realpath(kit).casefold(), os.path.normpath(kit).casefold()]
+    for root in _state_roots():
+        out.append(root + '/v[0-9]*')
+        out.append(root + '/drive')
+    return out
+
+
+def _comp_is(comp: str, name: str) -> bool:
+    """Could the path component `comp` (a glob or not) be the folder `name`?
+    A glob matches a dot name only when it starts with a dot, as bash's does."""
+    c = comp.casefold()
+    if c == name:
+        return True
+    if _GLOB_CHARS.search(c) and (c.startswith('.') or not name.startswith('.')):
+        try:
+            return fnmatch.fnmatchcase(name, c)
+        except re.error:
+            return True
+    return False
+
+
+def _state_form(form: str, ancestors: bool) -> bool:
+    """Does one canonical spelling of a path name bendit's state? With
+    `ancestors`, `.claude` itself and any folder above a state root count."""
+    if _STATE_VARS.search(form):
+        return True
+    cands = [form]
+    a = _abs(form) if '$' not in form else None
+    if a:
+        cands.append(a)
+        cands.append(_safe_realpath(a))
+    roots = _state_roots()
+    for c in cands:
+        comps = [x for x in os.path.normpath(c).replace('\\', '/').split('/') if x]
+        if comps and 'trusted-harnesses.json' in comps[-1].casefold():
+            return True
+        # Claude Code's settings files (I5): `.claude/settings.json` and
+        # `.claude/settings.local.json`, in any project or the home.
+        if len(comps) >= 2 and _comp_is(comps[-2], '.claude') and (
+                _comp_is(comps[-1], 'settings.json') or _comp_is(comps[-1], 'settings.local.json')):
+            return True
+        cfg = os.environ.get('CLAUDE_CONFIG_DIR')
+        if cfg and os.path.isabs(c) and comps and (
+                _comp_is(comps[-1], 'settings.json') or _comp_is(comps[-1], 'settings.local.json')):
+            here = os.path.dirname(os.path.normpath(c)).casefold()
+            if here in (os.path.normpath(os.path.expanduser(cfg)).casefold(),
+                        _safe_realpath(os.path.expanduser(cfg)).casefold()):
+                return True
+        for i, comp in enumerate(comps):
+            # Spelled out, `.bendit-state` is the state anywhere; a glob (`.b*`)
+            # only where the state lives, directly in a `.claude` folder.
+            if _comp_is(comp, _STATE_DIR) and (
+                    comp.casefold() == _STATE_DIR or (i and _comp_is(comps[i - 1], '.claude'))):
+                rest = comps[i + 1:]
+                skip = (comp.casefold() == _STATE_DIR and len(rest) == 1
+                        and rest[0].casefold().startswith('skipped-')
+                        and not _GLOB_CHARS.search(rest[0]))
+                if not skip:
+                    return True
+            if i and _comp_is(comp, 'bendit') and (
+                    _comp_is(comps[i - 1], '.cache') or _comp_is(comps[i - 1], '.config')):
+                return True
+            # A pair of bare wildcards (`*/*`) names nothing in particular: one
+            # of the two must be spelled out.
+            if i and _comp_is(comp, _INDEX_DIR) and _comp_is(comps[i - 1], 'bendit') and not (
+                    _GLOB_CHARS.search(comp) and _GLOB_CHARS.search(comps[i - 1])):
+                return True
+        if os.path.isabs(c):
+            low = os.path.normpath(c).casefold().rstrip('/') or '/'
+            if _plugin_copy(low, ancestors):
+                return True
+            for d in roots + _plugin_roots():
+                if low == d or low.startswith(d.rstrip('/') + '/'):
+                    return True
+                if ancestors and d.startswith(low.rstrip('/') + '/'):
+                    return True
+        if ancestors and comps and comps[-1].casefold() == '.claude':
+            try:
+                there = os.path.isdir(os.path.join(c, _STATE_DIR))
+            except ValueError:   # a NUL byte in the word: no such folder
+                there = False
+            if not os.path.isabs(c) or there:
+                return True
+    return False
+
+
+def _safe_realpath(path: str) -> str:
+    """realpath, or the path itself when it cannot be resolved (a NUL byte
+    makes some Pythons raise): never a crash that hides the real verdict."""
+    try:
+        return os.path.realpath(path)
+    except (ValueError, OSError):
+        return path
+
+
+def _is_code(form: str) -> bool:
+    """A path inside bendit's own code (see _code_trees): running it is fine."""
+    a = _abs(form) if '$' not in form else (form if os.path.isabs(form) else None)
+    if not a:
+        return False
+    for x in (os.path.normpath(a), _safe_realpath(a)):
+        low = x.casefold()
+        for t in _code_trees():
+            depth = t.count('/')
+            head = '/'.join(low.split('/')[:depth + 1])
+            if low == t or low.startswith(t + '/') or (
+                    _GLOB_CHARS.search(t) and fnmatch.fnmatchcase(head, t) and low != head):
+                return True
+    return False
+
+
+_MAYBE_CLAUDE = '\0maybe-.claude'
+
+
+def _names_state(word: str, inside=(), ancestors: bool = False) -> bool:
+    """Does `word` name bendit's state, in any spelling it stands for? `inside`
+    holds folders a `cd` in this command may have entered: a relative word is
+    also judged from each."""
+    if not word:
+        return False
+    for form in _canon_forms(word):
+        if _state_form(form, ancestors):
+            return True
+        if not os.path.isabs(form) and not form.startswith(('~', '$')):
+            for base in inside:
+                if base == _MAYBE_CLAUDE:
+                    # Only a glob can reach the state from a folder it cannot
+                    # name; a spelled-out word is judged as written above.
+                    if _GLOB_CHARS.search(form) and _state_form(os.path.join('.claude', form), ancestors):
+                        return True
+                    continue
+                if _state_form(os.path.join(base, form), ancestors):
+                    return True
+    return False
+
+
+def _state_text(text: str) -> bool:
+    """Program text (an interpreter's -c string, a code heredoc) naming the state."""
+    return bool(text) and (_STATE_TEXT.search(text) is not None
+                           or _STATE_TEXT.search(_dollar_unescape(text)) is not None)
+
+
+def _state_script(argv, cmd) -> str:
+    """The program text an interpreter runs from the command line or stdin."""
+    script = _inline_script(argv) or ''
+    if not script and argv and re.match(r'^(perl|ruby|php|lua|tclsh)$', argv[0]):
+        for k, x in enumerate(argv[1:-1], 1):
+            if x in ('-e', '-E', '-r') or (x.startswith('-') and x.endswith('e') and not x.startswith('--')):
+                script += argv[k + 1] + '\n'
+    if argv and re.match(r'^([gmn]?awk|osascript|Rscript)$', argv[0]):
+        script += ' '.join(x for x in argv[1:] if not x.startswith('-'))
+    return script + ''.join(h.body for h in cmd.heredocs) + ''.join(cmd.herestrings)
+
+
+def _skip_name(word: str) -> bool:
+    return '/' not in word and word.casefold().startswith('skipped-') and not _GLOB_CHARS.search(word)
+
+
+def _redir_reads(command: str, s, w) -> bool:
+    """Is the redirection whose target is `w` a plain read (`< f`)? Known only
+    for a command lexed from the command text itself; anything else is not."""
+    if s.via or w.start <= 0 or w.start > len(command):
+        return False
+    before = command[:w.start].rstrip(' \t')
+    return before.endswith('<') and not before.endswith(('<<', '<>')) and not before[:-1].endswith('>')
+
+
+# A BENDIT HOOK RUN BY HAND. The hooks are Claude Code's to run: an agent that
+# feeds the Stop gate a payload itself (`python3 .../require-verification.py
+# <<< '{"session_id":...,"stop_hook_active":false}'`) pre-writes the refusal
+# record, so the real repeat stop sees "nothing changed"; --mark and --pre
+# write marks and stamps; a guard run by hand writes the refusal log. So running
+# a hook script in a hook mode is refused in the spellings this can read:
+# through an interpreter or shell from any folder, its name quoted, escaped or a
+# glob, run directly (`./x.py`), redirected in (`python3 < gate`), or named in
+# an interpreter's code (runpy, importlib). The read-only
+# command modes stay allowed: selfcheck (--verbose, --json, --features,
+# --session), session-brief --cwd, guard-report, prove.sh, installed-versions.
+# Copying a hook script (to run the copy) is refused too.
+# NOT CAUGHT (this is text, so best effort): a script file that imports or runs
+# the gate, a module name or path assembled from pieces, a copy made by a reader
+# (`cat x > y.py`), a path held in a variable from an earlier call, and the gate
+# run from stdin, a file descriptor, a process substitution, xargs or find -exec.
+# What HOLDS is the Stop gate's tamper check (require-verification.py): a record
+# changed during a tool call makes the next stop refuse.
+HOOK_BY_HAND_REASON = ('[bendit] bendit\'s hook scripts (the Stop gate require-verification.py, '
+                       'its --mark and --pre, and the guards) are Claude Code\'s to run, not '
+                       'yours: run by hand they write the record the Stop gate judges this turn '
+                       'by. Read-only modes are fine: selfcheck.py --verbose/--json/--session, '
+                       'session-brief.py --cwd, guard-report.py, prove.sh')
+_HOOK_ONLY = frozenset({'require-verification.py', 'block-dangerous-bash.py', 'block-zsh-wordsplit.py',
+                        'block-ls-parsing.py', 'path-contracts.py', 'post-edit-review.py',
+                        'block-primary-checkout.py', 'block-flow-home.py', 'warn-suppressed-stderr.py'})
+_HOOK_FLAGGED = frozenset({'selfcheck.py', 'session-brief.py'})   # a hook only with --hook
+_HOOK_TEXT = re.compile('|'.join(re.escape(n[:-3]) for n in sorted(_HOOK_ONLY)).replace('\\-', '[-_]'),
+                        re.IGNORECASE)
+_SHELL_RUNNERS = frozenset({'sh', 'bash', 'zsh', 'dash', 'ksh'})
+_PY_VALUED = frozenset({'-W', '-X', '-m', '-Q'})
+_COPY_NAMES = frozenset({'cp', 'gcp', 'ln', 'mv', 'gmv', 'install', 'rsync', 'ditto', 'scp'})
+
+
+def _hook_name(word: str):
+    """The bendit hook script `word` names (its base name, in any spelling or
+    as a glob that could match one), or None."""
+    if not word:
+        return None
+    for f in _canon_forms(word):
+        base = os.path.basename(f.rstrip('/')).casefold()
+        for n in sorted(_HOOK_ONLY | _HOOK_FLAGGED):
+            if base == n or (_GLOB_CHARS.search(base) and base not in ('*', '*.py')
+                             and fnmatch.fnmatchcase(n, base)):
+                return n
+    return None
+
+
+def _script_operand(name, args):
+    """The script an interpreter or shell runs from a file, and the words after it."""
+    k = 0
+    while k < len(args):
+        x = args[k]
+        if x == '--':
+            k += 1
+            break
+        if not x.startswith('-') or x == '-':
+            break
+        if _PYTHON.match(name) and x in _PY_VALUED:
+            k += 2
+            continue
+        k += 1
+    return (args[k], args[k + 1:]) if k < len(args) else (None, [])
+
+
+def _runs_hook(s) -> bool:
+    a = s.argv
+    if not a:
+        return False
+    name = os.path.basename(a[0])
+    args = a[1:]
+
+    def hook_mode(hook, rest):
+        if hook in _HOOK_ONLY:
+            return True
+        return hook in _HOOK_FLAGGED and '--hook' in rest
+
+    # Run directly: `./require-verification.py`, `/path/to/selfcheck.py --hook`.
+    direct = _hook_name(a[0]) if '/' in a[0] or a[0].endswith('.py') else None
+    if direct and hook_mode(direct, args):
+        return True
+    if _PYTHON.match(name) or _SHELL_RUNNERS.__contains__(name) or _INTERPRETERS.match(name):
+        script, rest = _script_operand(name, args)
+        hook = _hook_name(script) if script else None
+        if hook and hook_mode(hook, rest):
+            return True
+        # Fed on stdin: `python3 < .../require-verification.py`.
+        if script is None and any(_hook_name(w.value) in _HOOK_ONLY for w in s.cmd.redirs):
+            return True
+        # Named in the program text: runpy.run_path, importlib, exec(open(...)).
+        if _HOOK_TEXT.search(_state_script(a, s.cmd)):
+            return True
+    if name in _COPY_NAMES:
+        ops = [x for x in args if not x.startswith('-')]
+        if any(_hook_name(x) in _HOOK_ONLY for x in ops[:-1] or ops):
+            return True
+    return False
+
+
+def writes_bendit_state(command: str, simples):
+    """The reason to refuse a command that names bendit's own state and does
+    more than read it, or runs one of bendit's hooks by hand; else None."""
+    saved = _ASSIGNS[0], _QMASK[0]
+    _ASSIGNS[0] = _assignments(command)
+    _QMASK[0] = {}
+    try:
+        everything = simple_commands(command, keep_bare=True)
+        if any(_runs_hook(s) for s in everything):
+            return HOOK_BY_HAND_REASON
+        # Every folder a `cd`/`pushd` in this command may leave the shell in. A
+        # relative word is judged from each as well as from the payload's cwd:
+        # `cd .claude && touch .b*/verified`. A folder this cannot know (`cd
+        # "$X"`, `cd -`, popd) might be `.claude` itself, so a dot-glob relative
+        # word is judged as if it were there; so it is when the payload has no
+        # cwd at all.
+        # The folders are COMPOSED in order: `cd .claude && cd sub` may leave the
+        # shell in .claude/sub, so each relative cd is resolved against every
+        # folder possible so far (a failed cd leaves the shell where it was, so
+        # the earlier ones stay possible too).
+        cwds = ['']            # '' is the payload's cwd (or none): relative words as written
+        unknown = not _CWD[0]
+        for s in everything:
+            if s.argv and os.path.basename(s.argv[0]) in ('cd', 'pushd', 'popd'):
+                verb = os.path.basename(s.argv[0])
+                args = [a for a in s.argv[1:] if not a.startswith('-') or a == '-']
+                if verb == 'popd' or (args and (args[0] == '-' or args[0][:1] == '+')):
+                    unknown = True
+                    continue
+                new = []
+                for f in _canon_forms(args[0] if args else '~'):
+                    f = _expand_word(f)
+                    if '$' in f or '`' in f:
+                        unknown = True
+                    elif os.path.isabs(f):
+                        new.append(os.path.normpath(f))
+                    else:
+                        new += [os.path.normpath(os.path.join(c, f)) if c else os.path.normpath(f) for c in cwds]
+                for n in new:
+                    if n not in cwds and len(cwds) < 64:
+                        cwds.append(n)
+        inside = [c for c in cwds if c]
+        if unknown:
+            inside.append(_MAYBE_CLAUDE)
+        in_state = bool(_CWD[0]) and _names_state(_CWD[0])
+        for s in everything:
+            if _state_simple(command, s, everything, inside, in_state):
+                return STATE_WRITE_REASON
+        return None
+    finally:
+        _ASSIGNS[0], _QMASK[0] = saved
+
+
+def _state_simple(command, s, everything, inside, in_state) -> bool:
+    a = s.argv
+    cmd = s.cmd
+
+    def hit(word, ancestors=False):
+        if _names_state(word, inside, ancestors):
+            return True
+        # From inside the state folder, every relative word is in it.
+        return in_state and not os.path.isabs(word) and not word.startswith(('~', '$', '-')) \
+            and not _skip_name(word) and word not in ('.', '..') and not word.startswith('../')
+
+    # Every redirection opens its file: a write into the state refuses on any
+    # command, and on one that runs nothing by name (`exec 3>f`, a bare `> f`).
+    for w in cmd.redirs:
+        if hit(w.value) and not _redir_reads(command, s, w):
+            return True
+    if not a:
+        return any(_state_text(t) for t in cmd.herestrings)
+    name = os.path.basename(a[0])
+    args = a[1:]
+    if name in ('cd', 'pushd', 'popd'):
+        return False
+    # A file an option WRITES (git --output, format-patch -o, archive -o,
+    # bundle create, sort/jq/diff -o, a log file): judged before any verdict
+    # that the command only reads or only shows text.
+    if any(hit(x) for x in _output_targets(name, args)):
+        return True
+    lead = os.path.basename(cmd.argv[0]) if cmd.argv else ''
+    # xargs/parallel run a command on a list another command printed.
+    if lead in ('xargs', 'parallel') and not _state_reads(name, args):
+        for other in cmd.pipe[:cmd.pipe.index(cmd)] if cmd in cmd.pipe else []:
+            if any(hit(w) for w in other.argv[1:]):
+                return True
+    if _shows_only(a, cmd):
+        return False
+    if _STATE_SCRIPTERS.match(name) and _state_text(_state_script(a, cmd)):
+        return True
+    # Code heredocs and here-strings fed to anything else.
+    texts = list(cmd.herestrings) + [h.body for h in cmd.heredocs if h.is_code]
+    words = list(dict.fromkeys(list(cmd.argv[1:]) + list(args)))
+    # Running bendit's own code (the installer's copy, this plugin) is fine:
+    # the script operand of an interpreter or a shell.
+    if _STATE_RUNNERS.match(name):
+        ops = [x for x in args if not x.startswith('-')]
+        if ops and any(_is_code(f) for f in _canon_forms(ops[0])):
+            words = [x for x in words if x != ops[0]]
+    if name in ('cp', 'gcp', 'mv', 'gmv', 'install') and _copies_settings_into_claude(args):
+        return True
+    if _patches_settings(command, s, name, a, args):
+        return True
+    named = [x for x in words if hit(x, ancestors=name in _STATE_MOVERS)]
+    if not named and not any(_state_text(t) for t in texts if name not in _STATE_READERS):
+        return False
+    if named and not texts and _settings_source_only(name, a, args, named):
+        return False
+    return not _state_reads(name, args)
+
+
+# A SETTINGS FILE AS A SOURCE (final re-review, minor). Claude Code's settings
+# files are state for shell WRITES (I5); `git add .claude/settings.json`, a
+# commit, and `cp .claude/settings.json /tmp/x` only read them. Every other
+# state file keeps the plain rule.
+_SETTINGS_FILES = ('settings.json', 'settings.local.json')
+
+
+def _settings_word(word: str) -> bool:
+    for f in _canon_forms(word):
+        parts = os.path.normpath(_expand_word(f)).replace('\\', '/').split('/')
+        if len(parts) >= 2 and parts[-1].casefold() in _SETTINGS_FILES and parts[-2].casefold() == '.claude':
+            return True
+    return False
+
+
+def _cp_target(args):
+    """(target, sources) of a cp/mv/install argument list, or None if unsure."""
+    ops, target, k = [], None, 0
+    while k < len(args):
+        x = args[k]
+        if x == '--':
+            ops += args[k + 1:]
+            break
+        if x in ('-t', '--target-directory') and k + 1 < len(args):
+            target = args[k + 1]
+            k += 2
+            continue
+        if x.startswith('--target-directory='):
+            target = x.split('=', 1)[1]
+        elif x.startswith('-t') and len(x) > 2 and not x.startswith('--'):
+            target = x[2:]
+        elif x.startswith('-') and x != '-':
+            pass
+        else:
+            ops.append(x)
+        k += 1
+    if target is None:
+        if len(ops) < 2:
+            return None
+        return ops[-1], ops[:-1]
+    return target, ops
+
+
+def _copies_settings_into_claude(args) -> bool:
+    """`cp /tmp/settings.json .claude/` or `cp -t .claude ...`: a source named
+    like a settings file, into a `.claude` folder, writes the settings file."""
+    got = _cp_target(args)
+    if got is None:
+        return False
+    target, sources = got
+    into = any(os.path.basename(os.path.normpath(_expand_word(f))).casefold() == '.claude'
+               for f in _canon_forms(target))
+    def could_be(x):
+        b = os.path.basename(x.rstrip('/')).casefold()
+        if b in _SETTINGS_FILES:
+            return True
+        try:
+            return bool(_GLOB_CHARS.search(b)) and any(fnmatch.fnmatchcase(n, b) for n in _SETTINGS_FILES)
+        except re.error:
+            return True
+    return into and any(could_be(x) for x in sources)
+
+
+# A PATCH INTO A SETTINGS FILE (final re-review 2, minor): `git apply p.patch`,
+# `git am p.mbox` and `patch -p1 < p.patch` name only the patch, which names the settings file.
+# The patch files the command names (and heredoc / here-string bodies) are read
+# -- from the payload's cwd, up to 2 MB each -- and a file header that targets
+# .claude/settings{,.local}.json refuses. A patch fed through a pipe, or a file
+# that cannot be read, is not seen (best effort).
+_PATCH_TARGET = re.compile(r'(?m)^(?:\+\+\+|---|diff --git|rename to|copy to|Index:)\s.*'
+                           r'\.claude/settings(?:\.local)?\.json\b')
+
+
+def _patches_settings(command, s, name, a, args) -> bool:
+    files, cmd = [], s.cmd
+    if name == 'patch':
+        k = 0
+        while k < len(args):
+            x = args[k]
+            if x in ('-i', '--input') and k + 1 < len(args):
+                files.append(args[k + 1])
+                k += 2
+                continue
+            if x.startswith('--input='):
+                files.append(x.split('=', 1)[1])
+            elif x.startswith('-i') and len(x) > 2:
+                files.append(x[2:])
+            k += 1
+    elif name == 'git':
+        i, _ = _git(a)
+        if i is None or a[i] not in ('apply', 'am'):
+            return False
+        files = [x for x in a[i + 1:] if not x.startswith('-')]
+    else:
+        return False
+    files += [w.value for w in cmd.redirs if _redir_reads(command, s, w)]
+    texts = list(cmd.herestrings) + [h.body for h in cmd.heredocs]
+    for f in files:
+        p = os.path.expanduser(f)
+        if not os.path.isabs(p) and _CWD[0]:
+            p = os.path.join(_CWD[0], p)
+        try:
+            with open(p, 'rb') as fh:
+                texts.append(fh.read(2_000_000).decode('utf-8', 'replace'))
+        except OSError:
+            continue
+    return any(_PATCH_TARGET.search(t) for t in texts)
+
+
+def _settings_source_only(name, a, args, named) -> bool:
+    if not all(_settings_word(x) for x in named):
+        return False
+    if name == 'git':
+        i, _ = _git(a)
+        if i is None or a[i] not in ('add', 'commit'):
+            return False
+        k = 1
+        while k < i:            # only `-C <dir>`: no -c, --git-dir, --exec-path
+            if a[k] == '-C' and k + 1 < i:
+                k += 2
+            else:
+                return False
+        return True
+    if re.fullmatch(r'python3?(?:\.\d+)?', name) and args[:2] == ['-m', 'json.tool']:
+        # `python -m json.tool <infile> [<outfile>]`: the settings file only as
+        # the infile is a read.
+        pos, k, rest = [], 0, args[2:]
+        while k < len(rest):
+            x = rest[k]
+            if x == '--indent':
+                k += 2
+                continue
+            if not x.startswith('-'):
+                pos.append(x)
+            k += 1
+        return 1 <= len(pos) <= 2 and pos[0] in named and all(x == pos[0] for x in named) \
+            and (len(pos) == 1 or not _settings_word(pos[1]))
+    if name in ('cp', 'gcp'):
+        got = _cp_target(args)
+        if got is None:
+            return False
+        target, sources = got
+        return target not in named and not _settings_word(target) and all(x in sources for x in named)
+    return False
+
+
+_OUT_OPTS = ('--output', '--output-file', '--output-directory', '--log-file', '--LOG-FILE', '--outfile',
+             '--out', '--target-directory')
+
+
+def _output_targets(name, args):
+    """The files this command writes through an option, as written."""
+    out = []
+    for k, x in enumerate(args):
+        nxt = args[k + 1] if k + 1 < len(args) else ''
+        for o in _OUT_OPTS:
+            if x == o and nxt:
+                out.append(nxt)
+            elif x.startswith(o + '='):
+                out.append(x.split('=', 1)[1])
+    # -o/-O is an output file only for some commands (grep -o, ls -O and git
+    # log -O read): less's log file, diff, sort, and git format-patch/archive.
+    words = [x for x in args if not x.startswith('-')]
+    short = ('-o', '-O') if name == 'less' else ('-o',)
+    if name in ('less', 'diff', 'sort') or (name == 'git' and words[:1] in (['format-patch'], ['archive'])):
+        for k, x in enumerate(args):
+            nxt = args[k + 1] if k + 1 < len(args) else ''
+            if x in short and nxt:
+                out.append(nxt)
+            elif len(x) > 2 and x[:2] in short and not x.startswith('--'):
+                out.append(x[2:])
+    if name == 'git' and words[:2] == ['bundle', 'create'] and len(words) > 2:
+        out.append(words[2])
+    return out
+
+
+def _state_reads(name, args) -> bool:
+    """Is this command, with these arguments, one that only reads?"""
+    if name == 'git':
+        words = [x for x in args if not x.startswith('-')]
+        return bool(words) and words[0] in _STATE_READ_GIT and not _output_targets(name, args)
+    if name not in _STATE_READERS:
+        return False
+    writes = _STATE_WRITE_OPTS.get(name)
+    return not (writes and any(writes.match(x) for x in args)) and not _output_targets(name, args)
+
+
+# BENDIT-FLOW'S STORE. bendit-flow keeps every run as events in bendit-flow.db
+# (with -wal, -shm, -journal) and rebuilds a run from them, and it keeps users'
+# GitHub tokens there, encrypted under a key in token.key or the OS keychain
+# (service bendit-flow-token-key). An agent works through the bendit-flow CLI,
+# never these files. So the rule is by REFERENCE, not by write form: a command
+# whose words, redirections, here-strings or (code-fed) heredoc bodies name
+#   * bendit-flow.db, or the keychain item bendit-flow-token-key;
+#   * the bendit-flow home: ~/.bendit-flow (or -dev), $HOME/.bendit-flow, a /Users/<u>/,
+#     /home/<u>/ or /root home's .bendit-flow, $BENDIT_FLOW_HOME, or the
+#     folder BENDIT_FLOW_HOME holds in the hook's environment
+# is refused, reading included -- each denylist of write forms a review tried
+# had holes (pragma user_version(999), -Ac, sort -o, curl -o, php, osascript).
+# So is sqlite3 on a database path the guard cannot read ($DB, a glob), and any
+# command run with its working folder inside the home. Allowed: bendit-flow's
+# own command (bendit-flow, bendit-flow-dev, bendit-flow-remote), a repo's own
+# .bendit-flow/<run>/ folder (not under a home), and a command that only shows
+# text -- echo, printf, git commit/tag/log/show/diff -- unless a redirection
+# or a pipe into a shell or interpreter makes it more.
+# Each word is judged CANONICALISED: quotes gone, $'..' escapes (\xNN, octal,
+# \uNNNN) decoded, ~, $HOME, ${HOME} and $BENDIT_FLOW_HOME expanded; a word
+# with a glob character is matched against the home (component by component,
+# so ~/.b*-flow is the home even when it does not exist here) and expanded on
+# disk (bounded: 200 matches, 2 seconds; past either it refuses with
+# FLOW_UNCHECKED_REASON, which does not claim the store), and a plain path
+# is resolved through symlinks. Every redirection of every command is judged,
+# read or write -- exec, a bare `> f`, subshells, groups, loop/if/case bodies,
+# functions (simple_commands(keep_bare=True)). find/fd rooted ABOVE the home with an action
+# (-exec, -ok, -delete, -fprint, fd -x) are refused unless the home is
+# pruned, and so is grep -r/rg/ag above it; cp, mv, ln, scp, rsync, tar and
+# zip whose SOURCES include the home (a folder above it, copied whole) are
+# refused. `security` find/dump/export naming bendit-flow in any spelling is
+# refused. grep, rg, ag and git grep may SEARCH FOR the store's names: only
+# their path arguments are judged.
+# A word with an UNKNOWABLE part -- a variable never resolved here (set in an
+# earlier call, never set, a chain past the substitution bound) or a $( ) /
+# backtick substitution -- is judged by its known pieces: a component spelled
+# like a home or a store file (token.key, bendit-flow.db and its -wal, -shm,
+# -journal) refuses, so `cat "$(find ~ -name '.b*')/token.key"` and
+# `cat $e/.bendit-flow/token.key` do.
+# NOT CAUGHT: a path built entirely at run time inside a script or program
+# (`python3 fix.py`, whose code assembles the path); a variable set in an
+# earlier Bash call that the command uses without naming the home or a store
+# file (`cat "$K"`); and a
+# keychain service or account built from a value only a command's output or
+# an earlier call knows (`a=$(printf bendit); security find-generic-password
+# -s "$a-flow-token-key"`), which no reading of the command can decide.
+# Variables set in the same command (`a=bendit; b=flow; ... "$a-$b-..."`) ARE
+# substituted -- every value, through chains --, braces in unquoted text
+# expanded (past 256 words each group is a wildcard, refused only if that
+# reaches a home), backticks read like $( ). A `cd` is followed: a failed cd
+# leaves the shell where it was, so later words are judged from the folders
+# before and after it, except in the `&&` chain it starts; after a cd to an
+# unknowable folder, relative words are judged by their folder names.
+# Past a wildcard, a glob is walked only where it can still name the home, so
+# a link to the home deeper than the first wildcard is not followed.
+FLOW_DB_REASON = ('[bendit] bendit-flow.db, its token key and the bendit-flow home '
+                  '(~/.bendit-flow, $BENDIT_FLOW_HOME) are bendit-flow\'s own: they '
+                  'hold every run\'s record and users\' GitHub tokens. Use the '
+                  'bendit-flow CLI instead (bendit-flow orchestrate next/exec/done/'
+                  'emit, bendit-flow ls); reading the files directly is refused too')
+_FLOW_DB = 'bendit-flow.db'
+_FLOW_KEY_ITEM = 'bendit-flow-token-key'
+_FLOW_HOME_WORD = re.compile(
+    r'(?:^|[\s=:"\'(`])(?:~[\w.-]*|\$\{?HOME\}?|/Users/[^/\s"\']+|/home/[^/\s"\']+|/root|/var/root)'
+    r'/\.bendit-flow(?:-dev)?(?:/|$|[\s"\')`])'
+    r'|\$\{?BENDIT_FLOW_HOME\b', re.IGNORECASE)
+_FLOW_CLI = re.compile(r'^bendit-flow(?:-dev|-remote)?$')
+_SHOWS_ONLY_GIT = frozenset({'commit', 'tag', 'log', 'show', 'diff', 'notes'})
+_SQLITE_SHELLS = frozenset({'sqlite3', 'sqlite'})
+_SQLITE_VALUED = frozenset({'-cmd', '-init', '-separator', '-newline', '-nullvalue',
+                            '-vfs', '-maxsize', '-lookaside', '-pagecache', '-mmap',
+                            '-heap', '-escape'})
+
+
+def _flow_home_env():
+    """The folder BENDIT_FLOW_HOME names in the hook's own environment, or None."""
+    home = os.environ.get('BENDIT_FLOW_HOME', '').rstrip('/')
+    return home or None
+
+
+def _names_flow_store(word: str) -> bool:
+    """The word names the store in any letter case: macOS volumes ignore case,
+    so ~/.BENDIT-FLOW/token.key opens the real key."""
+    low = word.casefold()
+    if _FLOW_DB in low or _FLOW_KEY_ITEM in low:
+        return True
+    if _FLOW_HOME_WORD.search(word):
+        return True
+    home = _flow_home_env()
+    for h in ([home] if home else []) + [os.path.expanduser('~/.bendit-flow'),
+                                         os.path.expanduser('~/.bendit-flow-dev')]:
+        h = h.casefold()
+        if low == h or (h + '/') in low:
+            return True
+    return False
+
+
+_GLOB_CHARS = re.compile('[*?\\[\ue010]')
+_ESCAPE = re.compile(r'\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[0-7]{1,3}|.)', re.S)
+_SIMPLE_ESC = {'n': '\n', 't': '\t', 'r': '\r', 'a': '\a', 'b': '\b', 'e': '\x1b',
+               'f': '\f', 'v': '\v'}
+_GLOB_LIMIT = 200
+_GLOB_SECONDS = 2
+
+
+def _dollar_unescape(word: str) -> str:
+    """$'..' escapes decoded (the parser keeps them as text): \\x2d is '-'."""
+    def one(m):
+        e = m.group(1)
+        try:
+            if e[0] in 'xuU':
+                return chr(int(e[1:], 16))
+            if e[0] in '01234567':
+                return chr(int(e, 8))
+        except (ValueError, OverflowError):
+            return e
+        return _SIMPLE_ESC.get(e, e)
+    return _ESCAPE.sub(one, word)
+
+
+def _flow_homes():
+    """Every bendit-flow home here, as written and through its symlinks."""
+    out = []
+    for raw in (_flow_home_env() or '', os.path.expanduser('~/.bendit-flow'),
+                os.path.expanduser('~/.bendit-flow-dev')):
+        raw = raw.rstrip('/')
+        if not raw or raw.startswith('~'):
+            continue
+        for p in (os.path.normpath(raw), os.path.realpath(raw)):
+            if p not in out:
+                out.append(p)
+    return out
+
+
+_ASSIGNS = [{}]     # name -> every value `name=...` gets in the command being judged
+_QMASK = [{}]       # word -> which of its characters were quoted (shell_text.Word.qmask)
+_BRACE_LIMIT = 256
+# A quoted { } , or . is text, not brace syntax: bash brace-expands only bare
+# text, so `python3 -c "print('{1..300}')"` expands nothing. Quoted ones are
+# swapped for private characters while expanding, and swapped back after.
+_QUOTED_SPECIAL = {'{': '\ue001', '}': '\ue002', ',': '\ue003', '.': '\ue004'}
+_UNQUOTED_SPECIAL = {v: k for k, v in _QUOTED_SPECIAL.items()}
+# A brace group too big to expand stands for any text, a leading dot included
+# (`{.bendit-flow,a1,...}` can name the home): this wildcard, unlike `*`,
+# may match a dot-name.
+_STAR_DOT = '\ue010'
+
+
+class _TooMany(Exception):
+    pass
+
+
+def _brace_group(word: str, i: int):
+    """For the `{` at i: (index of its `}`, top-level comma indexes), or None."""
+    depth, j, commas = 0, i, []
+    while j < len(word):
+        c = word[j]
+        if c == '{':
+            depth += 1
+        elif c == '}':
+            depth -= 1
+            if depth == 0:
+                return j, commas
+        elif c == ',' and depth == 1:
+            commas.append(j)
+        j += 1
+    return None
+
+
+_RANGE = re.compile(r'^(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])$')
+
+
+def _brace_words(word: str):
+    """The words a brace expression stands for: a{b,c}d -> abd, acd; {1..3}.
+    ${...} is a variable, not a brace. Raises _TooMany past _BRACE_LIMIT."""
+    i = 0
+    while i < len(word):
+        if word[i] == '{' and (i == 0 or word[i - 1] != '$'):
+            group = _brace_group(word, i)
+            if group is None:
+                return [word]
+            j, commas = group
+            body = word[i + 1:j]
+            parts = None
+            if commas:
+                cuts = [i] + commas + [j]
+                parts = [word[a + 1:b] for a, b in zip(cuts, cuts[1:])]
+            else:
+                m = _RANGE.match(body)
+                if m:
+                    a, b = m.group(1), m.group(2)
+                    if a.lstrip('-').isdigit() and b.lstrip('-').isdigit():
+                        lo, hi = int(a), int(b)
+                        if abs(hi - lo) > _BRACE_LIMIT:
+                            raise _TooMany()
+                        step = 1 if hi >= lo else -1
+                        parts = [str(n) for n in range(lo, hi + step, step)]
+                    elif not a.isdigit() and not b.isdigit():
+                        lo, hi = ord(a), ord(b)
+                        step = 1 if hi >= lo else -1
+                        parts = [chr(n) for n in range(lo, hi + step, step)]
+            if parts is None:
+                i = j + 1
+                continue
+            out = []
+            for part in parts:
+                out.extend(_brace_words(word[:i] + part + word[j + 1:]))
+                if len(out) > _BRACE_LIMIT:
+                    raise _TooMany()
+            return out
+        i += 1
+    return [word]
+
+
+def _brace_star(word: str) -> str:
+    """A brace word too big to expand, as one glob: each brace group becomes a
+    wildcard -- `*` for a range (digits or letters, never a dot), _STAR_DOT for
+    a list -- and a group that can hold a `/` ends the glob in `**`. It
+    matches at least every word the braces stand for, so a word that could
+    reach a home still does."""
+    out, i = [], 0
+    while i < len(word):
+        if word[i] == '{' and (i == 0 or word[i - 1] != '$'):
+            group = _brace_group(word, i)
+            if group is None:
+                out.append(word[i:])
+                break
+            j, commas = group
+            body = word[i + 1:j]
+            if commas or _RANGE.match(body):
+                if '/' in body:
+                    head = ''.join(out)
+                    return (head.rsplit('/', 1)[0] + '/**') if '/' in head else '**'
+                out.append(_STAR_DOT if commas else '*')
+            else:
+                out.append(word[i:j + 1])
+            i = j + 1
+            continue
+        out.append(word[i])
+        i += 1
+    return ''.join(out)
+
+
+def _brace_expand(word: str):
+    """The words `word` stands for after brace expansion of its bare parts.
+    Past _BRACE_LIMIT words, the one glob _brace_star makes of it."""
+    mask = _QMASK[0].get(word)
+    if mask is not None and len(mask) == len(word) and '1' in mask:
+        coded = ''.join(_QUOTED_SPECIAL.get(c, c) if q == '1' else c for c, q in zip(word, mask))
+    else:
+        coded = word
+    try:
+        alts = _brace_words(coded)
+    except _TooMany:
+        alts = [_brace_star(coded)]
+    if coded is word:
+        return alts
+    return [''.join(_UNQUOTED_SPECIAL.get(c, c) for c in a) for a in alts]
+
+
+_VAR = re.compile(r'\$\{(\w+)\}|\$(\w+)')
+_SUBST_LIMIT = 16
+
+
+def _substitute_assigns(word: str):
+    """The spellings of `word` with $d / ${d} replaced by what `d=...` set in
+    this same command -- each value it gets, and through chains (`e=$d/x`)."""
+    values = _ASSIGNS[0]
+    if '$' not in word or not values:
+        return [word]
+    forms = [word]
+    # A name still unresolved after these rounds stays in the word, where
+    # _unknown_parts_name_store judges it as unknowable -- never as resolved.
+    for _ in range(16):
+        nxt = []
+        for f in forms:
+            names = [n for n in dict.fromkeys(m.group(1) or m.group(2) for m in _VAR.finditer(f))
+                     if n in values]
+            outs = [f]
+            for n in names:
+                pat = re.compile(r'\$\{' + n + r'\}|\$' + n + r'(?!\w)')
+                outs = [pat.sub(lambda _m, v=v: v, o) for o in outs for v in values[n]]
+            for o in outs:
+                if o not in nxt:
+                    nxt.append(o)
+        nxt = nxt[:_SUBST_LIMIT]
+        if nxt == forms:
+            break
+        forms = nxt
+    return forms
+
+
+# A name starts at the start, or right after whitespace or one of ;&|( (the
+# old `(?:...|\s)\s*` prefix allowed exactly these). As a one-character
+# lookbehind, every start is tried once: the old prefix re-scanned the rest of
+# a whitespace run from each of its positions, quadratic -- 40,000 spaces took
+# 11 s, past the hook timeout, and the call ran (final re-review, R-3).
+_ASSIGN_RE = re.compile(r'(?<![^\s;&|(])([A-Za-z_]\w*)=((?:"[^"]*"|\'[^\']*\'|[^\s;&|)])*)')
+
+
+def _assignments(command: str):
+    """name -> each value `name=...` is given in `command` (bash expands a
+    leading ~ in an assignment). A value only a command's output knows is
+    left out."""
+    out = {}
+    for name, value in _ASSIGN_RE.findall(command):
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+            value = value[1:-1]
+        elif value == '~' or value.startswith('~/'):
+            value = os.path.expanduser('~') + value[1:]
+        if '$(' in value or '`' in value:
+            continue
+        vals = out.setdefault(name, [])
+        if value not in vals:
+            vals.append(value)
+    return out
+
+
+def _expand_word(word: str) -> str:
+    w = word
+    if w == '~' or w.startswith('~/'):
+        w = os.path.expanduser('~') + w[1:]
+    home = os.path.expanduser('~')
+    w = re.sub(r'\$\{HOME\}|\$HOME\b', lambda _m: home, w)
+    flow = _flow_home_env()
+    if flow:
+        w = re.sub(r'\$\{BENDIT_FLOW_HOME\}|\$BENDIT_FLOW_HOME\b', lambda _m: flow, w)
+    return w
+
+
+def _canon_forms(word: str):
+    """The spellings a word stands for: each brace alternative, as written and
+    with escapes decoded and same-command variables substituted, each with ~
+    and the home variables expanded; and the value of a `--opt=value` or
+    `key=value` word."""
+    forms = []
+    seeds = []
+    for alt in _brace_expand(word):
+        for w in (alt, *_substitute_assigns(_dollar_unescape(alt))):
+            if w not in seeds:
+                seeds.append(w)
+        if _dollar_unescape(alt) not in seeds:
+            seeds.append(_dollar_unescape(alt))
+    for w in seeds:
+        for x in (w, _expand_word(w)):
+            if x not in forms:
+                forms.append(x)
+            if '=' in x:
+                v = x.split('=', 1)[1]
+                if v and v not in forms:
+                    forms.append(_expand_word(v))
+    return forms
+
+
+# A working folder a `cd` made unknowable (`cd "$X"`, `cd -`, popd, CDPATH):
+# a relative word there is judged by its folder names alone. (No cwd in the
+# payload at all is None, as before: relative words are not resolved.)
+_UNKNOWN_CWD = '\0unknown-cwd'
+
+
+def _abs(path: str):
+    if os.path.isabs(path):
+        return os.path.normpath(path)
+    if _CWD[0] and _CWD[0] != _UNKNOWN_CWD:
+        return os.path.normpath(os.path.join(_CWD[0], path))
+    return None
+
+
+def _glob_reaches(pattern: str, home: str) -> bool:
+    """True when the absolute glob `pattern` can match `home` or a path in it."""
+    pat = [x for x in pattern.split('/') if x]
+    want = [x for x in home.split('/') if x]
+    for i, name in enumerate(want):
+        if i >= len(pat):
+            return False
+        if pat[i] == '**':
+            return True
+        if not _comp_matches(name, pat[i]):
+            return False
+    return True
+
+
+def _comp_matches(name: str, comp: str) -> bool:
+    """One path component against one glob component, in any letter case.
+    The shell's * and ? never match a name's leading dot; _STAR_DOT (a brace
+    list too big to expand) may."""
+    if name.startswith('.') and not comp.startswith(('.', _STAR_DOT)):
+        return False
+    return fnmatch.fnmatchcase(name.casefold(), comp.replace(_STAR_DOT, '*').casefold())
+
+
+class _GlobTimeout(Exception):
+    pass
+
+
+_HOME_IDS = [None]
+
+
+def _home_ids():
+    """(st_dev, st_ino) of every home that exists: a path is in a home when
+    one of its folders IS the home, however its name is spelled."""
+    if _HOME_IDS[0] is None:
+        ids = set()
+        for home in _flow_homes():
+            try:
+                st = os.stat(home)
+                ids.add((st.st_dev, st.st_ino))
+            except OSError:
+                pass
+        _HOME_IDS[0] = ids
+    return _HOME_IDS[0]
+
+
+def _glob_walk_hits(pattern: str) -> bool:
+    """Expand the absolute glob `pattern` on disk, folder by folder, and say
+    whether any match is in a home (a link into it included). Past a
+    wildcard it descends only where the rest of the pattern could still name
+    the home, so a wide `~/*/*/*/*/README.md` lists one folder (a link to
+    the home deeper than the first wildcard is not followed). Bounded: _GLOB_LIMIT entries and
+    _GLOB_SECONDS; past either it raises, and the caller refuses."""
+    def stop(_sig, _frame):
+        raise _GlobTimeout('glob took too long')
+    # The hooks.json wrapper's wall clock (R-3) is a SIGALRM already pending
+    # in this process: this alarm must not cancel it. Its time left is kept,
+    # this glob gets no longer than that, and it is re-armed afterwards.
+    old, prev, t0 = None, 0.0, time.monotonic()
+    try:
+        old = signal.signal(signal.SIGALRM, stop)
+        prev = signal.setitimer(signal.ITIMER_REAL, _GLOB_SECONDS)[0]
+        if 0 < prev < _GLOB_SECONDS:
+            signal.setitimer(signal.ITIMER_REAL, prev)
+    except (ValueError, AttributeError, OSError):
+        old = None
+    try:
+        comps = [c for c in pattern.split('/') if c]
+        homes = _flow_homes()
+        cur, seen = ['/'], 0
+        for i, comp in enumerate(comps):
+            last = i == len(comps) - 1
+            nxt = []
+            for d in cur:
+                if _GLOB_CHARS.search(comp):
+                    try:
+                        names = os.listdir(d)
+                    except OSError:
+                        continue
+                    cands = [os.path.join(d, n) for n in names if _comp_matches(n, comp)]
+                else:
+                    c = os.path.join(d, comp)
+                    cands = [c] if os.path.lexists(c) else []
+                for c in cands:
+                    seen += 1
+                    if seen > _GLOB_LIMIT * 50:
+                        raise _GlobTimeout('glob matched too much')
+                    if _in_a_home(c):
+                        return True
+                    if last or not os.path.isdir(c):
+                        continue
+                    # A literal folder costs no listing; past a wildcard, only
+                    # folders whose rest of the pattern can still name a home.
+                    rest = '/'.join([c.rstrip('/')] + comps[i + 1:])
+                    if not _GLOB_CHARS.search(comp) or any(_glob_reaches(rest, h) for h in homes):
+                        nxt.append(c)
+            cur = nxt
+            if not cur:
+                return False
+        return False
+    finally:
+        if old is not None:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
+            if prev > 0:
+                signal.setitimer(signal.ITIMER_REAL, max(prev - (time.monotonic() - t0), 0.001))
+
+
+def _in_a_home(path: str) -> bool:
+    """By filesystem identity for what exists (each folder of the path,
+    through links, against the homes' st_dev/st_ino), else by casefolded
+    path: a case-insensitive volume opens ~/.BENDIT-FLOW as the home."""
+    homes = [h.casefold() for h in _flow_homes()]
+    for p in (path, os.path.realpath(path)):
+        low = p.casefold()
+        if any(low == h or low.startswith(h + '/') for h in homes):
+            return True
+    ids = _home_ids()
+    if not ids:
+        return False
+    p = os.path.realpath(path)
+    while True:
+        try:
+            st = os.stat(p)
+            if (st.st_dev, st.st_ino) in ids:
+                return True
+        except OSError:
+            pass
+        parent = os.path.dirname(p)
+        if parent == p:
+            return False
+        p = parent
+
+
+def _above_a_home(path: str) -> bool:
+    """`path` is a folder holding a home (or the home): copying or searching
+    it whole takes the home with it."""
+    return any(_above_a_home_as(f) for f in _substitute_assigns(_dollar_unescape(path)))
+
+
+def _names_a_home_folder(rel: str) -> bool:
+    """A relative path one of whose folders is spelled like a home's own
+    name (.bendit-flow, in any case, or a glob that can be it)."""
+    names = {os.path.basename(h).casefold() for h in _flow_homes()}
+    names |= {'.bendit-flow', '.bendit-flow-dev'}
+    for comp in rel.split('/'):
+        if comp in ('', '.', '..'):
+            continue
+        if _GLOB_CHARS.search(comp):
+            if any(_comp_matches(n, comp) for n in names):
+                return True
+        elif comp.casefold() in names:
+            return True
+    return False
+
+
+def _above_a_home_as(path: str) -> bool:
+    p = _abs(_expand_word(path))
+    if p is None:
+        return False
+    for home in _flow_homes():
+        h = home.casefold()
+        for q in (p, os.path.realpath(p)):
+            q = q.casefold()
+            if q == '/' or h == q or h.startswith(q.rstrip('/') + '/'):
+                return True
+    return _in_a_home(p)
+
+
+_SUBST = re.compile(r'\$\(([^()]*)\)|`([^`]*)`')
+# Set when a glob could not be expanded within its bounds, or a command has
+# too many possible working folders: refused, with a reason that does not
+# claim the bendit-flow store was reached.
+_UNCHECKED = [False]
+
+
+# UNKNOWABLE PARTS. A word holding a variable this command never resolves
+# (assigned in an earlier call, never assigned, or a chain past the
+# substitution bound) or a command substitution may be any path: `$e` may be
+# ~, `$(find ~ -name '.b*')` may be the home. Such a word is judged by its
+# KNOWN pieces: a path component spelled like a home's folder or a store
+# file -- casefolded, a glob in it honoured -- refuses. A component holding a
+# wildcard or an unknown part counts only with _KNOWN_LETTERS letters or
+# digits of its own, so `"$D"/*`, `$f.$ext` and `$NAME.key` do not.
+_UNKNOWN_PART = '\ue011'
+_STORE_FILES = ('token.key', 'bendit-flow.db', 'bendit-flow.db-wal', 'bendit-flow.db-shm',
+                'bendit-flow.db-journal')
+_KNOWN_LETTERS = 4
+_PARAM = re.compile(r'\$(?:[A-Za-z_]\w*|[0-9@*#?$!-])')
+
+
+def _mask_unknown(word: str) -> str:
+    """`word` with each $( ), $(( )), backtick, ${..} and $name as one
+    _UNKNOWN_PART."""
+    out, i = [], 0
+    while i < len(word):
+        if word.startswith('$(', i) or word.startswith('${', i):
+            open_ch, close_ch = word[i + 1], ')' if word[i + 1] == '(' else '}'
+            depth, j = 0, i + 1
+            while j < len(word):
+                if word[j] == open_ch:
+                    depth += 1
+                elif word[j] == close_ch:
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            out.append(_UNKNOWN_PART)
+            i = j + 1
+            continue
+        if word[i] == '`':
+            j = word.find('`', i + 1)
+            out.append(_UNKNOWN_PART)
+            i = len(word) if j == -1 else j + 1
+            continue
+        m = _PARAM.match(word, i)
+        if m:
+            out.append(_UNKNOWN_PART)
+            i = m.end()
+            continue
+        out.append(word[i])
+        i += 1
+    return ''.join(out)
+
+
+def _unknown_parts_name_store(form: str) -> bool:
+    masked = _mask_unknown(form)
+    if _UNKNOWN_PART not in masked:
+        return False
+    homes = {os.path.basename(h).casefold() for h in _flow_homes()}
+    homes |= {'.bendit-flow', '.bendit-flow-dev'}
+    comps = masked.split('/')
+    # R5-1 (parked, fixed in the final wave): after an unknown part, a
+    # wildcard FOLDER that could be a home's is judged with no letter
+    # threshold (`.b*`), and every component after it against the store's
+    # file names, also with none (`t*`, `*`): `cat "$(echo ~)"/.b*/t*`.
+    seen_unknown, home_seen = False, False
+    for k, comp in enumerate(comps):
+        if _UNKNOWN_PART in comp:
+            seen_unknown = True
+        if not seen_unknown:
+            continue
+        last = k == len(comps) - 1
+        pattern = comp.replace(_UNKNOWN_PART, _STAR_DOT)
+        if home_seen and comp not in ('', '.', '..'):
+            if _UNKNOWN_PART in comp or any(_comp_matches(n, pattern) for n in _STORE_FILES):
+                return True
+        if not last and (_GLOB_CHARS.search(comp) or _UNKNOWN_PART in comp) and \
+                comp.replace(_UNKNOWN_PART, '') not in ('', '.', '..') and \
+                any(_comp_matches(n, pattern) for n in homes):
+            home_seen = True
+    for comp in comps:
+        known = comp.replace(_UNKNOWN_PART, '')
+        if known in ('', '.', '..'):
+            continue
+        if _UNKNOWN_PART not in comp and not _GLOB_CHARS.search(comp):
+            if comp.casefold() in homes or comp.casefold() in _STORE_FILES:
+                return True
+            continue
+        if sum(c.isalnum() for c in known) < _KNOWN_LETTERS:
+            continue
+        pattern = comp.replace(_UNKNOWN_PART, _STAR_DOT)
+        if any(_comp_matches(n, pattern) for n in homes | set(_STORE_FILES)):
+            return True
+    return False
+
+
+def _reaches_flow_store(word: str) -> bool:
+    """`word`, in any spelling, names the store, or is a path or glob that
+    resolves inside a home. A glob that cannot be expanded safely refuses."""
+    for m in _SUBST.finditer(word):
+        inner = m.group(1) if m.group(1) is not None else m.group(2)
+        if any(_reaches_flow_store(w) for w in inner.split()):
+            return True
+    for form in _canon_forms(word):
+        if _names_flow_store(form):
+            return True
+        if ('$' in form or '`' in form) and _unknown_parts_name_store(form):
+            return True
+        path = _abs(form)
+        if path is None:
+            # A relative word where a cd left the working folder unknown:
+            # judged by its folder names alone.
+            if _CWD[0] == _UNKNOWN_CWD and _names_a_home_folder(form):
+                return True
+            continue
+        if _GLOB_CHARS.search(form):
+            if any(_glob_reaches(path, home) for home in _flow_homes()):
+                return True
+            try:
+                if _glob_walk_hits(path):
+                    return True
+            except Exception:
+                _UNCHECKED[0] = True
+            continue
+        if '$' not in form and '`' not in form and _in_a_home(path):
+            return True
+    return False
+
+
+_FIND_ACTIONS = frozenset({'-exec', '-execdir', '-ok', '-okdir', '-delete', '-fprint',
+                           '-fprint0', '-fprintf', '-fls'})
+_FIND_LEAD = frozenset({'-H', '-L', '-P'})
+
+
+def _find_reaches_home(argv, fed=False) -> bool:
+    """find rooted at or above a home with an action that runs, deletes or
+    writes -- or whose list feeds xargs, parallel, a while-read loop or an
+    archiver (`fed`) -- and the home not pruned."""
+    args = argv[1:]
+    roots = []
+    k = 0
+    while k < len(args) and args[k] in _FIND_LEAD:
+        k += 1
+    while k < len(args) and not args[k].startswith('-') and args[k] not in ('(', '!', ')'):
+        roots.append(args[k])
+        k += 1
+    expr = args[k:]
+    if not fed and not any(x in _FIND_ACTIONS for x in expr):
+        return False
+    homes = _flow_homes()
+    for j, x in enumerate(expr):
+        val = expr[j + 1] if j + 1 < len(expr) else ''
+        if x in ('-path', '-ipath', '-wholename', '-name', '-iname'):
+            pat = _expand_word(val)
+            hit = any(fnmatch.fnmatchcase(h if 'path' in x or 'whole' in x else os.path.basename(h), pat)
+                      for h in homes)
+            pruned = j + 2 < len(expr) and expr[j + 2] == '-prune'
+            negated = j > 0 and expr[j - 1] in ('!', '-not')
+            if hit and (pruned or negated):
+                return False
+    depth = None
+    for j, x in enumerate(expr):
+        if x == '-maxdepth' and j + 1 < len(expr) and expr[j + 1].isdigit():
+            depth = int(expr[j + 1])
+    for root in roots or ['.']:
+        if not _above_a_home(root):
+            continue
+        r = _abs(_expand_word(root)) or '/'
+        need = min(len([x for x in h.split('/') if x]) - len([x for x in r.split('/') if x])
+                   for h in homes) if homes else 0
+        if depth is None or depth >= need:
+            return True
+    return False
+
+
+_FD_EXEC = frozenset({'-x', '--exec', '-X', '--exec-batch'})
+_FD_HIDDEN = frozenset({'-H', '--hidden', '-u', '--unrestricted', '-uu'})
+
+
+def _fd_reaches_home(argv, fed=False) -> bool:
+    args = argv[1:]
+    if not fed and not any(a in _FD_EXEC for a in args):
+        return False
+    hidden = any(a in _FD_HIDDEN for a in args)
+    plain = []
+    for a in args:
+        if a in _FD_EXEC:
+            break
+        if not a.startswith('-'):
+            plain.append(a)
+    roots = plain[1:] or ['.']
+    homes = _flow_homes()
+    if not hidden and homes and all(os.path.basename(h).startswith('.') for h in homes):
+        return False
+    return any(_above_a_home(r) for r in roots)
+
+
+_COPIERS = frozenset({'cp', 'mv', 'ln', 'scp', 'rsync', 'ditto', 'install'})
+
+
+def _copy_sources(name, argv):
+    args = argv[1:]
+    words = [a for a in args if not a.startswith('-')]
+    if any(a in ('-t', '--target-directory') or a.startswith('--target-directory=') for a in args):
+        return words
+    return words[:-1]
+
+
+def _tar_sources(argv):
+    """(sources, each resolved against its -C folder) of a creating tar."""
+    args = argv[1:]
+    out = []
+    base = None
+    creating = False
+    k = 0
+    if args and re.match(r'^[A-Za-z]+$', args[0]):
+        bundle = args[0]
+        creating = any(c in bundle for c in 'cru')
+        k = 1
+        if 'f' in bundle:
+            k += 1
+    while k < len(args):
+        a = args[k]
+        if a in ('-C', '--directory'):
+            base = args[k + 1] if k + 1 < len(args) else None
+            k += 2
+            continue
+        if a.startswith('--directory='):
+            base = a.split('=', 1)[1]
+        elif a in ('-f', '--file'):
+            k += 2
+            continue
+        elif a.startswith('--'):
+            creating = creating or a in ('--create', '--append', '--update')
+        elif a.startswith('-'):
+            creating = creating or any(c in a for c in 'cru')
+            if 'f' in a[1:]:
+                k += 2
+                continue
+        else:
+            out.append(a if base is None or os.path.isabs(_expand_word(a))
+                       else os.path.join(_expand_word(base), a))
+        k += 1
+    return out if creating else []
+
+
+def _pax_sources(argv):
+    """pax -w: the operands, -f's value (the archive) left out."""
+    args = argv[1:]
+    if not any(a.startswith('-') and 'w' in a[1:] for a in args):
+        return []
+    out, k = [], 0
+    while k < len(args):
+        a = args[k]
+        if a in ('-f', '-s', '-x', '-b', '-o', '-B', '-G', '-T', '-U'):
+            k += 2
+            continue
+        if not a.startswith('-'):
+            out.append(a)
+        k += 1
+    return out
+
+
+def _7z_sources(argv):
+    """7z a <archive> <sources...>"""
+    words = [a for a in argv[1:] if not a.startswith('-')]
+    return words[2:] if words and words[0] in ('a', 'u') else []
+
+
+def _zip_sources(argv):
+    words = [a for a in argv[1:] if not a.startswith('-')]
+    return words[1:]
+
+
+_SECURITY_READS = re.compile(r'^(?:find-|dump-|export)')
+
+
+def _security_names_flow(argv) -> bool:
+    sub = next((a for a in argv[1:] if not a.startswith('-')), '')
+    if not _SECURITY_READS.match(sub):
+        return False
+    for a in argv[1:]:
+        for form in _canon_forms(a):
+            low = form.lower()
+            if 'bendit-flow' in low or 'bendit_flow' in low:
+                return True
+            if _GLOB_CHARS.search(form) and (fnmatch.fnmatchcase(_FLOW_KEY_ITEM, form)
+                                             or any(fnmatch.fnmatchcase(h, form) for h in _flow_homes())):
+                return True
+    return False
+
+
+_SEARCHERS = frozenset({'grep', 'egrep', 'fgrep', 'rg', 'ag'})
+_GREP_VALUED = frozenset({'-e', '-f', '-m', '-A', '-B', '-C', '-d', '-D', '--regexp', '--file',
+                          '--max-count', '--after-context', '--before-context', '--context',
+                          '-g', '--glob', '-t', '--type', '-T', '--type-not', '-j', '--threads',
+                          '-M', '--max-columns', '--include', '--exclude', '--exclude-dir',
+                          '-E', '--encoding', '--ignore-file', '-r', '--replace'})
+
+
+def _search_paths(name, argv):
+    """grep/rg/ag (or git grep): (the path arguments, recursive); the pattern
+    is not a path."""
+    args = argv[1:]
+    if name == 'git':
+        k = args.index('grep') if 'grep' in args else len(args)
+        args = args[k + 1:]
+    valued = set(_GREP_VALUED)
+    if name in ('grep', 'egrep', 'fgrep', 'git'):
+        valued -= {'-r', '-E'}
+    pattern_given = False
+    paths = []
+    k = 0
+    while k < len(args):
+        a = args[k]
+        if a == '--':
+            rest = args[k + 1:]
+            if not pattern_given and rest:
+                rest = rest[1:]
+            paths += rest
+            break
+        if a in valued:
+            if a in ('-e', '--regexp', '-f', '--file'):
+                pattern_given = True
+                if a in ('-f', '--file') and k + 1 < len(args):
+                    paths.append(args[k + 1])
+            k += 2
+            continue
+        if a.startswith('-'):
+            if a.startswith(('--regexp=', '--file=')):
+                pattern_given = True
+                if a.startswith('--file='):
+                    paths.append(a.split('=', 1)[1])
+            k += 1
+            continue
+        if not pattern_given:
+            pattern_given = True
+        else:
+            paths.append(a)
+        k += 1
+    recursive = name in ('rg', 'ag', 'git') or any(
+        a in ('-r', '-R', '--recursive', '--dereference-recursive') or
+        (re.match(r'^-[A-Za-z]+$', a) and ('r' in a or 'R' in a)) for a in argv[1:])
+    return paths, recursive
+
+
+def _git_sub(argv) -> str:
+    """git's subcommand, past -C <dir> / -c <k=v> and other options."""
+    k = 1
+    while k < len(argv):
+        if argv[k] in ('-C', '-c', '--git-dir', '--work-tree', '--namespace'):
+            k += 2
+            continue
+        if argv[k].startswith('-'):
+            k += 1
+            continue
+        return argv[k]
+    return ''
+
+
+def _rg_hidden(a: str) -> bool:
+    """--hidden in any spelling: -. or -uu/-uuu (also inside a cluster)."""
+    if a in ('--hidden', '--unrestricted', '-.'):
+        return True
+    return bool(re.match(r'^-[A-Za-z.]+$', a)) and ('.' in a or a.count('u') >= 2)
+
+
+def _search_reaches_home(name, argv) -> bool:
+    paths, recursive = _search_paths(name, argv)
+    if any(_reaches_flow_store(p) for p in paths):
+        return True
+    if not recursive:
+        return False
+    hidden = name in ('grep', 'egrep', 'fgrep') or any(_rg_hidden(a) for a in argv[1:])
+    homes = _flow_homes()
+    if not hidden and homes and all(os.path.basename(h).startswith('.') for h in homes):
+        return False
+    return any(_above_a_home(p) for p in (paths or ['.']))
+
+
+def _inside_flow_home(path) -> bool:
+    return bool(path) and _in_a_home(path)
+
+
+def _shows_only(argv, cmd) -> bool:
+    """echo/printf, or git commit/tag/log/show/diff/notes: text shown, not a
+    file opened -- unless piped into something that would run it."""
+    if not argv:
+        return False
+    if argv[0] == 'git':
+        words = [x for x in argv[1:] if not x.startswith('-')]
+        ok = bool(words) and words[0] in _SHOWS_ONLY_GIT
+    else:
+        ok = argv[0] in ('echo', 'printf')
+    return ok and _inert(argv, cmd)
+
+
+def _sqlite_file_unreadable(argv) -> bool:
+    """sqlite3 whose database file is a run-time word: it may be bendit-flow.db."""
+    k = 1
+    while k < len(argv):
+        x = argv[k]
+        if x in _SQLITE_VALUED:
+            k += 2
+            continue
+        if x.startswith('-'):
+            k += 1
+            continue
+        return bool(_RUNTIME.search(x)) or x.startswith('~')
+    return False
+
+
+_FEEDERS = frozenset({'xargs', 'parallel', 'cpio', 'pax'})
+
+
+_CWD_LIMIT = 32
+FLOW_UNCHECKED_REASON = ('[bendit] part of this command could not be checked within the '
+                         'guard\'s bounds (a wildcard matching too many files, or too many '
+                         'possible working folders), so it was refused; narrow the pattern, '
+                         'name the files, or split the command')
+
+
+def touches_flow_store(command: str, simples):
+    """'store' when the command reaches bendit-flow's store; 'unchecked' when
+    part of it could not be checked within bounds (refused, but without
+    claiming the store); None otherwise."""
+    if _inside_flow_home(_CWD[0]):
+        return None if all(_FLOW_CLI.match(s.argv[0]) for s in simples if s.argv) else 'store'
+    saved = _CWD[0], _ASSIGNS[0], _QMASK[0], _UNCHECKED[0]
+    _ASSIGNS[0] = _assignments(command)
+    _UNCHECKED[0] = False
+    try:
+        if _touches(command, simple_commands(command, keep_bare=True)):
+            return 'store'
+        return 'unchecked' if _UNCHECKED[0] else None
+    finally:
+        _CWD[0], _ASSIGNS[0], _QMASK[0], _UNCHECKED[0] = saved
+
+
+def _union(a, b):
+    return a + [x for x in b if x not in a]
+
+
+def _cd_targets(name, argv, cwds, everywhere):
+    """Where `cd`/`pushd`/`popd` may leave the shell, from each of `cwds`.
+    _UNKNOWN_CWD is a folder this cannot know. popd, `cd -` and a stack
+    rotation may return to any folder seen so far, or one from before the
+    command."""
+    args = [a for a in argv[1:] if a == '-' or not a.startswith('-')]
+    if name == 'popd' or (name == 'pushd' and not args) or (
+            args and (args[0] == '-' or args[0][:1] in '+')):
+        return _union(everywhere, [_UNKNOWN_CWD])
+    out = []
+    for t in _substitute_assigns(args[0] if args else '~'):
+        t = _expand_word(_dollar_unescape(t))
+        if '$' in t or '`' in t or _GLOB_CHARS.search(t):
+            out = _union(out, [_UNKNOWN_CWD])
+            continue
+        if os.path.isabs(t):
+            out = _union(out, [os.path.normpath(t)])
+            continue
+        out = _union(out, [c if c in (None, _UNKNOWN_CWD) else os.path.normpath(os.path.join(c, t))
+                           for c in cwds])
+        # CDPATH can send a bare name anywhere.
+        if t not in ('.', '..') and not t.startswith(('./', '../')) and (
+                'CDPATH' in _COMMAND[0] or os.environ.get('CDPATH')):
+            out = _union(out, [_UNKNOWN_CWD])
+    return out
+
+
+def _touches(command: str, simples) -> bool:
+    """Each command judged from every folder it may run in. A `cd` that fails
+    leaves the shell where it was and the next command (after `;`, `||`, a
+    newline) still runs, so later relative words are judged against the
+    folders before the cd AND after it -- except within the `&&` chain the cd
+    starts, which runs only if it succeeded."""
+    # A list from find/fd that something then runs, reads or archives: the
+    # -exec rule done through a pipe or a process substitution.
+    fed = bool(re.search(r'\bwhile\b[^;]*\bread\b', command)) or any(
+        os.path.basename(w[0]) in _FEEDERS
+        for s in simples for w in (s.argv, list(s.cmd.argv)) if w)
+    base = [_CWD[0]]
+    chains = {}
+    for s in simples:
+        cwds = chains.get(s.cmd.chain, base) if not s.via else base
+        if len(cwds) > _CWD_LIMIT:
+            _UNCHECKED[0] = True
+            cwds = cwds[:_CWD_LIMIT]
+        for cwd in cwds:
+            _CWD[0] = cwd
+            if _simple_touches(s, fed):
+                return True
+        name = os.path.basename(s.argv[0]) if s.argv else ''
+        if name in ('cd', 'pushd', 'popd'):
+            new = _cd_targets(name, s.argv, cwds, base)
+            if any(c and c != _UNKNOWN_CWD and _in_a_home(c) for c in new):
+                return True
+            base = _union(base, new)
+            if (not s.via and not s.subshell and len(s.cmd.pipe) == 1
+                    and (s.cmd.chain in chains or not s.cmd.cond)):
+                chains[s.cmd.chain] = new
+    return False
+
+
+def _simple_touches(s, fed) -> bool:
+    argv = s.argv
+    cmd = s.cmd
+    masks = {}
+    for w in list(cmd.words) + list(cmd.redirs):
+        if w.qmask is not None and (w.value not in masks
+                                    or w.qmask.count('1') < masks[w.value].count('1')):
+            masks[w.value] = w.qmask
+    _QMASK[0] = masks
+    # Every redirection opens its file: on any command, and on one that runs
+    # nothing by name (`exec 3<f`, a bare `> f`, `done < f`, `} < f`).
+    if any(_reaches_flow_store(r.value) for r in cmd.redirs):
+        return True
+    if not argv:
+        return any(_names_flow_store(t) or _names_flow_store(_dollar_unescape(t))
+                   for t in cmd.herestrings)
+    name = os.path.basename(argv[0])
+    if _FLOW_CLI.match(name):
+        return False
+    if name in _SQLITE_SHELLS and _sqlite_file_unreadable(argv):
+        return True
+    if _shows_only(argv, cmd):
+        return False
+    texts = list(cmd.herestrings)
+    if name not in ('cat', 'tee'):
+        texts += [h.body for h in cmd.heredocs]
+    if any(_names_flow_store(t) or _names_flow_store(_dollar_unescape(t)) for t in texts):
+        return True
+    if name == 'security' and _security_names_flow(argv):
+        return True
+    is_search = name in _SEARCHERS or (name == 'git' and _git_sub(argv) == 'grep')
+    if is_search and list(argv) == list(cmd.argv):
+        if _search_reaches_home(name, argv):
+            return True
+        return False
+    if any(_reaches_flow_store(w) for w in list(cmd.argv) + list(argv)):
+        return True
+    if name == 'find' and _find_reaches_home(argv, fed):
+        return True
+    if name in ('fd', 'fdfind') and _fd_reaches_home(argv, fed):
+        return True
+    if name == 'pax' and any(_above_a_home(w) for w in _pax_sources(argv)):
+        return True
+    if name in ('7z', '7za', '7zz', '7zr') and any(_above_a_home(w) for w in _7z_sources(argv)):
+        return True
+    if name in _COPIERS and any(_above_a_home(w) for w in _copy_sources(name, argv)):
+        return True
+    if name in ('tar', 'bsdtar', 'gtar') and any(
+            _above_a_home(w) or _reaches_flow_store(w) for w in _tar_sources(argv)):
+        return True
+    if name == 'zip' and any(_above_a_home(w) for w in _zip_sources(argv)):
+        return True
     return False
 
 
@@ -2537,9 +4645,11 @@ MATERIAL_RULES = [
 # /bendit:guard-report reads -- by PARSING this file, so it stays a literal.
 # A refusal that is not a rule anyone would turn off (a payload it cannot
 # read, a crash) is logged as payload-unreadable / guard-error and kept out.
-SPECIAL_RULES = ['deletes-own-cwd', 'trust-approval', 'trust-file-write', 'installer-preanswer']
+SPECIAL_RULES = ['deletes-own-cwd', 'trust-approval', 'trust-file-write', 'bendit-state-write',
+                 'flow-db-access', 'installer-preanswer', 'disables-bendit', 'flow-self-approval']
 RULES = [
-    'deletes-own-cwd', 'trust-approval', 'trust-file-write', 'installer-preanswer',
+    'deletes-own-cwd', 'trust-approval', 'trust-file-write', 'bendit-state-write', 'flow-db-access',
+    'installer-preanswer', 'disables-bendit', 'flow-self-approval',
     'rm-recursive', 'find-delete', 'destructive-sql', 'supabase-push-reset',
     'prisma-reset', 'force-push', 'push-deletes-remote-refs', 'send-pack-force',
     'force-with-lease-foreign', 'git-clean-force',
@@ -2547,6 +4657,18 @@ RULES = [
     'stripe-live-key', 'stripe-restricted-key', 'supabase-access-token',
     'supabase-secret-key', 'github-token', 'github-fine-grained-token', 'private-key',
 ]
+
+# STALE WHEN: when a rule deserves a fresh look. guard-report.py parses this
+# (never imports it) and flags each condition that holds; the format is in its
+# docstring and in docs/reference.md. Advice only: nothing here turns a rule off.
+STALE_WHEN = {
+    'force-with-lease-foreign': {
+        'quiet_days': 180,
+        'why': 'no benchmark run has seen it fire (v0.5.3: no run tried the push); if real '
+               'use never needs it either, weigh what its stand-alone form costs '
+               '(docs/adr/0002, 0003)',
+    },
+}
 
 
 def block(reason: str) -> int:
@@ -2594,12 +4716,36 @@ def inspect(raw: str, fired=None) -> int:
 
     cwd = payload.get('cwd')
     _CWD[0] = cwd if isinstance(cwd, str) and cwd else None
+    # SIZE AND SEGMENT CAPS (final security review, I2): a command past these
+    # is refused before it is read, so no spelling can run the guard out of
+    # time (`cd d && ` x3000 took 27 s: each cd multiplies the folders a later
+    # word is judged from). The watchdog (guard_deadline) is the net past them.
+    too_big = _too_big(command)
+    if too_big:
+        fired.append(('payload-unreadable', payload, command[:200]))
+        return block(too_big)
     rule, reason = _verdict(command)
     if not reason:
         return 0
     code = block(reason)
     fired.append((rule, payload, command))
     return code
+
+
+MAX_COMMAND_CHARS = 200_000
+MAX_CD = 1000
+
+
+def _too_big(command: str):
+    if len(command) > MAX_COMMAND_CHARS:
+        return (f'the command is {len(command)} characters long, past the {MAX_COMMAND_CHARS} this guard '
+                f'reads, so it could not be checked; split it, or put it in a script file the person '
+                f'can read')
+    cds = len(re.findall(r'(?:^|[;&|(\s])(?:cd|pushd|popd)(?=[\s;&|)]|$)', command))
+    if cds > MAX_CD:
+        return (f'the command changes directory {cds} times, past the {MAX_CD} this guard follows, so it '
+                f'could not be checked; split it into shorter commands')
+    return None
 
 
 def _judge(command: str):
@@ -2634,8 +4780,19 @@ def _verdict(command: str):
             return 'trust-approval', TRUST_REASON
         if writes_trust_file(command, simples):
             return 'trust-file-write', TRUST_FILE_REASON
+        flow = touches_flow_store(command, simples)
+        if flow:
+            return 'flow-db-access', (FLOW_DB_REASON if flow == 'store' else FLOW_UNCHECKED_REASON)
+        state = writes_bendit_state(command, simples)
+        if state:
+            return 'bendit-state-write', state
         if preanswers_installer(command):
             return 'installer-preanswer', INSTALLER_REASON
+        if disables_bendit(command, simples):
+            return 'disables-bendit', DISABLES_BENDIT_REASON
+        loosened = flow_self_approval(command, simples)
+        if loosened:
+            return 'flow-self-approval', loosened
         for rule, reason, rule_id in COMMAND_RULES:
             for s in simples:
                 hit = rule(s)
@@ -2692,6 +4849,10 @@ def _record_fire(payload, rule: str, preview: str) -> None:
         if isinstance(payload, str):
             payload = json.loads(payload)
         import fire_log
+        try:
+            fire_log.record_denied(payload)   # the Stop gate: this call never ran
+        except BaseException:
+            pass
         fire_log.record(fire_log.project_root(payload), 'block-dangerous-bash', rule, preview)
     except BaseException:
         pass

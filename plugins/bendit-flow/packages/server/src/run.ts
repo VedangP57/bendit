@@ -322,7 +322,11 @@ export const launchRun = async (
     const unnamed = new Set(
       (await deps.storage.runs.listRuns()).filter((r) => r.name === null).map((r) => r.id),
     );
-    await rememberStartedName(deps.home, id, name, (known) => unnamed.has(known));
+    // The run has started: a name that could not be kept costs only --after NAME until init.
+    await rememberStartedName(deps.home, id, name, (known) => unnamed.has(known)).catch(
+      (error: unknown) =>
+        runLog.warn({ err: error, name }, "could not record the run's start name"),
+    );
   }
   const run = (await deps.storage.runs.findRun(id)) ?? { ...pending, cwd, terminal: terminalName };
   runLog.info({ workflow, cwd, agent, terminalName }, "run started");
@@ -497,7 +501,9 @@ const queueRun = async (
 };
 
 // One pass of the queue: runs whose run completed start as POST /runs would start them.
-export const runQueue = (deps: RunDeps & GitDeps & Readonly<{ log: ILogger }>): Promise<void> => {
+export const runQueue = (
+  deps: RunDeps & GitDeps & Readonly<{ log: ILogger; now?: () => Date }>,
+): Promise<void> => {
   const log = deps.log.child({ component: "queue" });
   return queueTick({ ...deps, log }, async (body, extra) => {
     const started = await startProjectRun(body, deps, log, extra);

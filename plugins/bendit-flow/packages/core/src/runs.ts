@@ -36,7 +36,6 @@ import {
   runDirOf,
   type SessionRef,
   SessionRefSchema,
-  SlugSchema,
   type State,
   SUBSCRIBER_TIMEOUT_S,
   type SubscriberEntry,
@@ -56,6 +55,7 @@ import {
   foldModelSwitch,
   isRunLive,
   nodePath,
+  RunNameSchema,
   type StepOutcome,
   type StepReport,
   syncState,
@@ -364,7 +364,7 @@ const takenNameMessage = async (
 
 const checkInit = async (options: InitOptions): Promise<Result<CheckedInit>> => {
   const { storage, runId, name, git } = options;
-  const parsed = SlugSchema.safeParse(name);
+  const parsed = RunNameSchema.safeParse(name);
   if (!parsed.success) {
     return { ok: false, error: `invalid run name "${name}": ${z.prettifyError(parsed.error)}` };
   }

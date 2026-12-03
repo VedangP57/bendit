@@ -15,6 +15,7 @@ import {
   AuditRunSchema,
   homeEnvPath,
   type Project,
+  RunNameSchema,
   readHomeFile,
   readServerDomain,
 } from "@bendit-flow/sdk/internal";
@@ -125,7 +126,7 @@ export const StartRunBodySchema = z.strictObject({
   // a shipped workflow's name, or a workflow file resolved against the project's checkout
   workflow: NonEmptyStringSchema,
   inputs: JsonObjectSchema,
-  name: SlugSchema.optional(),
+  name: RunNameSchema.optional(),
   // a config file read instead of the checkout's own, resolved against the checkout
   config: NonEmptyStringSchema.optional(),
   // the caller's own policy values; the server merges them over the workflow's and the config's

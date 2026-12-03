@@ -146,6 +146,16 @@ describe("initializeRun", () => {
     expect(existsSync(join(dir, "artifacts"))).toBe(true);
   });
 
+  // resume, attach and rm read an r- + 8 hex argument as a run id, so no run may be named so.
+  test("refuses a run name shaped like a run id, and names the run nothing", async () => {
+    const { storage, run, init } = await savedRun();
+
+    const result = await init("r-1a2b3c4d");
+
+    expect(result.ok ? "" : result.error).toContain("may not look like a run id");
+    expect((await storage.runs.findRun(run.id))?.name).toBeNull();
+  });
+
   test("SC18: init given notifyThread 100.1 stores notification.thread.started before workflow.started, so state.notification.threadId is 100.1", async () => {
     const { init, events: storedEvents } = await savedRun();
 

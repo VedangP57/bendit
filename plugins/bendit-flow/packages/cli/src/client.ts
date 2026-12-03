@@ -16,7 +16,13 @@ import {
   spawnDetached,
   withLock,
 } from "@bendit-flow/sdk";
-import { isCompiled, readOrCreateOptInKey, selfArgv, VERSION } from "@bendit-flow/sdk/internal";
+import {
+  isCompiled,
+  RUN_ID_PATTERN,
+  readOrCreateOptInKey,
+  selfArgv,
+  VERSION,
+} from "@bendit-flow/sdk/internal";
 import {
   logPath,
   pidPath,
@@ -55,9 +61,8 @@ export const cliLog = (): ILogger => {
 
 // A run id as the server makes one: r- and 8 hex digits. resume, retry, attach and rm read such an
 // argument as --run-id: a run named that way is not one people make.
-const RUN_ID = /^r-[0-9a-f]{8}$/;
 export const isRunId = (text: string | undefined): text is string =>
-  text !== undefined && RUN_ID.test(text);
+  text !== undefined && RUN_ID_PATTERN.test(text);
 
 // Said after "no run named …": the name may be a run's id typed in another shape.
 export const withIdHint = (error: string): string =>

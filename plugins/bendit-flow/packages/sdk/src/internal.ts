@@ -42,7 +42,13 @@ export {
   isOpen,
 } from "./comments.ts";
 export { resolveTiers, uniqueNames } from "./config.ts";
-export { AgentModeSchema, isRunLive, pickTierModel } from "./contracts.ts";
+export {
+  AgentModeSchema,
+  isRunLive,
+  pickTierModel,
+  RUN_ID_PATTERN,
+  RunNameSchema,
+} from "./contracts.ts";
 export { checkSqliteVersion, sqliteVersion } from "./db.ts";
 export {
   homeEnvPath,

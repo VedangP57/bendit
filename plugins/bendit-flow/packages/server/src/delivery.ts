@@ -36,7 +36,7 @@ export const isAgentAlive = async (run: WorkflowRun, host: ITerminalHost): Promi
 
 // A run names itself in its first minute. One still unnamed 5 minutes after it was started has
 // stalled, so it no longer counts as going.
-const STARTING_MS = 5 * 60 * 1000;
+export const STARTING_MS = 5 * 60 * 1000;
 
 // since: when the run was started, which decides whether an unnamed run has stalled
 export const isRunGoing = async (

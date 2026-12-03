@@ -1,10 +1,18 @@
 import { randomBytes } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import type { ILogger, IStorage, ITerminalHost, JsonObject, Result } from "@bendit-flow/sdk";
+import {
+  type ILogger,
+  type IStorage,
+  type ITerminalHost,
+  type JsonObject,
+  noopLogger,
+  type Result,
+  type WorkflowRun,
+} from "@bendit-flow/sdk";
 import { resolvePolicies } from "@bendit-flow/sdk/internal";
 import * as z from "zod";
-import { isAgentAlive, readStateOrNull } from "./delivery.ts";
+import { isAgentAlive, readStateOrNull, STARTING_MS } from "./delivery.ts";
 import {
   listRunSummaries,
   type RunSummary,
@@ -41,14 +49,52 @@ const queueFile = (home: string): string => join(home, "queue.json");
 const queues = new Map<string, QueuedRun[]>();
 const locks = new Map<string, Promise<unknown>>();
 
+// Set by startQueue; tests and pages without a running queue log nowhere.
+let queueLog: ILogger = noopLogger;
+
+const parsedOrUndefined = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+// A queue.json that does not read (not JSON, or not a list of queued runs) is never overwritten:
+// it is moved aside to queue.json.bad-<ms> for a person to look at, and the queue starts empty, so
+// the run list, the dashboard and rm keep working.
 const load = async (home: string): Promise<QueuedRun[]> => {
   const kept = queues.get(home);
   if (kept !== undefined) return kept;
-  const text = await readFile(queueFile(home), "utf8").catch(() => "[]");
-  const read = z.array(QueuedRunSchema).safeParse(JSON.parse(text));
+  const file = queueFile(home);
+  const text = await readFile(file, "utf8").catch(() => null);
+  const read = z.array(QueuedRunSchema).safeParse(text === null ? [] : parsedOrUndefined(text));
+  if (!read.success) {
+    const aside = `${file}.bad-${Date.now()}`;
+    await rename(file, aside).catch(() => undefined);
+    queueLog.warn({ file, aside }, "queue.json did not read; moved aside, the queue starts empty");
+  }
   const entries = read.success ? read.data : [];
   queues.set(home, entries);
   return entries;
+};
+
+// One write to a home's queue files at a time, in this process.
+const withHomeLock = <T>(home: string, work: () => Promise<T>): Promise<T> => {
+  const next = (locks.get(home) ?? Promise.resolve()).then(work);
+  locks.set(
+    home,
+    next.catch(() => undefined),
+  );
+  return next;
+};
+
+// Written whole to a temp file of its own, then renamed over FILE, so a reader sees the old or
+// the new contents and two writers never share a temp file.
+const writeWhole = async (file: string, text: string): Promise<void> => {
+  const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  await writeFile(temp, text, { mode: 0o600 });
+  await rename(temp, file);
 };
 
 // The queued runs of a home, oldest first.
@@ -58,21 +104,13 @@ export const queuedRuns = (home: string): Promise<readonly QueuedRun[]> => load(
 export const updateQueue = <T>(
   home: string,
   change: (entries: readonly QueuedRun[]) => Readonly<{ entries: readonly QueuedRun[]; value: T }>,
-): Promise<T> => {
-  const next = (locks.get(home) ?? Promise.resolve()).then(async () => {
+): Promise<T> =>
+  withHomeLock(home, async () => {
     const { entries, value } = change(await load(home));
     queues.set(home, [...entries]);
-    const temp = `${queueFile(home)}.${process.pid}.tmp`;
-    await writeFile(temp, `${JSON.stringify(entries, null, 2)}\n`, { mode: 0o600 });
-    await rename(temp, queueFile(home));
+    await writeWhole(queueFile(home), `${JSON.stringify(entries, null, 2)}\n`);
     return value;
   });
-  locks.set(
-    home,
-    next.catch(() => undefined),
-  );
-  return next;
-};
 
 export const newRunId = (): string => `r-${randomBytes(4).toString("hex")}`;
 
@@ -84,7 +122,7 @@ const NamesSchema = z.record(z.string(), z.string());
 
 export const startedNames = async (home: string): Promise<Readonly<Record<string, string>>> => {
   const text = await readFile(namesFile(home), "utf8").catch(() => "{}");
-  const read = NamesSchema.safeParse(JSON.parse(text));
+  const read = NamesSchema.safeParse(parsedOrUndefined(text));
   return read.success ? read.data : {};
 };
 
@@ -95,14 +133,14 @@ export const rememberStartedName = async (
   id: string,
   name: string,
   keep: (id: string) => boolean,
-): Promise<void> => {
-  const kept = Object.entries(await startedNames(home)).filter(([known]) => keep(known));
-  const temp = `${namesFile(home)}.${process.pid}.tmp`;
-  await writeFile(temp, `${JSON.stringify(Object.fromEntries([...kept, [id, name]]))}\n`, {
-    mode: 0o600,
+): Promise<void> =>
+  withHomeLock(home, async () => {
+    const kept = Object.entries(await startedNames(home)).filter(([known]) => keep(known));
+    await writeWhole(
+      namesFile(home),
+      `${JSON.stringify(Object.fromEntries([...kept, [id, name]]))}\n`,
+    );
   });
-  await rename(temp, namesFile(home));
-};
 
 export const addQueued = (home: string, entry: QueuedRun): Promise<void> =>
   updateQueue(home, (entries) => ({ entries: [...entries, entry], value: undefined }));
@@ -133,12 +171,54 @@ const drop = (why: string): Verdict => ({
 
 type JudgeDeps = Readonly<{ storage: IStorage; host: ITerminalHost }>;
 
-// What the run AFTER means for a run waiting on it. A run whose session is gone may still be
-// resumed, so a run waiting on it keeps waiting and says why.
+// How long a run it waits on may stay in doubt (no state, never started, not named) before a
+// queued run gives up on it; after STARTING_MS for a run not named yet.
+export const QUEUE_GRACE_MS = 30 * 60_000;
+// A session must be seen gone this many passes in a row, over this long, before it counts as
+// gone: one tmux call that times out under load is not an ended run.
+const GONE_SIGHTINGS = 3;
+const GONE_SPAN_MS = 60_000;
+
+type Sighting = { kind: "gone" | "no-state"; first: number; count: number };
+// By home and the run waited on; only the queue loop records them. A server restart forgets
+// them, which only delays a drop.
+const sightings = new Map<string, Sighting>();
+
+// Where the queue loop is: TRACK records a sighting of KIND and returns it; the run list only
+// reads.
+const sight = (key: string, kind: Sighting["kind"], now: number, track: boolean): Sighting => {
+  const before = sightings.get(key);
+  const seen =
+    before?.kind === kind
+      ? { ...before, count: before.count + (track ? 1 : 0) }
+      : { kind, first: now, count: track ? 1 : 0 };
+  if (track) sightings.set(key, seen);
+  return seen;
+};
+
+// What the run AFTER means for a run waiting on it, at NOW. Only a run that has certainly ended
+// drops the queued run: failed, cancelled or removed, a session seen gone again and again, or a
+// run that stayed in doubt past the grace period. Until then it waits, and says why when there
+// is a reason. A named run whose session is gone may still be resumed, so it is waited on.
 export const judge = async (
   after: string,
   entries: readonly QueuedRun[],
+  deps: JudgeDeps & Readonly<{ home: string }>,
+  now: number,
+  track: boolean,
+): Promise<Verdict> => {
+  const key = `${deps.home}\0${after}`;
+  const verdict = await judgeRun(after, entries, deps, now, (kind) => sight(key, kind, now, track));
+  if (track && verdict.kind !== "wait") sightings.delete(key);
+  return verdict;
+};
+
+const judgeRun = async (
+  after: string,
+  entries: readonly QueuedRun[],
   deps: JudgeDeps,
+  now: number,
+  seen: (kind: Sighting["kind"]) => Sighting,
 ): Promise<Verdict> => {
   const queued = entries.find((entry) => entry.id === after);
   if (queued !== undefined) {
@@ -149,19 +229,48 @@ export const judge = async (
   }
   const run = await deps.storage.runs.findRun(after);
   if (run === undefined) return drop(`${after} was removed`);
-  if (run.name === null) {
-    if (run.terminal !== null && !(await isAgentAlive(run, deps.host))) {
-      return drop(`${after}'s agent session ended before it started`);
-    }
-    return wait();
-  }
+  if (run.name === null) return judgeUnnamed(run, now, deps.host, seen);
   const state = await readStateOrNull(deps.storage, after);
-  if (state === null) return wait();
+  if (state === null) {
+    const since = seen("no-state").first;
+    if (now - since > QUEUE_GRACE_MS) return drop(`${after} has no state`);
+    return wait(`waiting on ${after}, which has no state (its run folder may be gone)`);
+  }
   if (state.status === "completed") return { kind: "start" };
   if (state.status === "failed") return drop(`${after} failed`);
   if (state.status === "cancelled") return drop(`${after} was cancelled`);
   if (await isAgentAlive(run, deps.host)) return wait();
   return wait(`${after}'s agent session is gone; resume it, or remove this run with rm`);
+};
+
+const judgeUnnamed = async (
+  run: WorkflowRun,
+  now: number,
+  host: ITerminalHost,
+  seen: (kind: Sighting["kind"]) => Sighting,
+): Promise<Verdict> => {
+  const after = run.id;
+  const age = now - Date.parse(run.createdAt);
+  const givenUp = age > STARTING_MS + QUEUE_GRACE_MS;
+  if (run.terminal === null) {
+    if (givenUp) return drop(`${after} never started its agent session`);
+    return age > STARTING_MS
+      ? wait(`waiting on ${after}, which never started its agent session`)
+      : wait();
+  }
+  if (!(await isAgentAlive(run, host))) {
+    const gone = seen("gone");
+    if (gone.count >= GONE_SIGHTINGS && now - gone.first >= GONE_SPAN_MS) {
+      return drop(`${after}'s agent session ended before it started`);
+    }
+    return wait(`waiting on ${after}, whose agent session does not answer`);
+  }
+  if (givenUp) return drop(`${after} did not start its run`);
+  return age > STARTING_MS
+    ? wait(
+        `waiting on ${after}, which has not started its run after 5 minutes (it may be stopped at a Claude dialog)`,
+      )
+    : wait();
 };
 
 export type StartQueued = (
@@ -172,12 +281,13 @@ export type StartQueued = (
 // One pass over the queue, oldest first: a run whose run completed starts, one whose run cannot
 // complete any more is dropped with the reason. A start that fails drops the run with its error.
 export const queueTick = async (
-  deps: JudgeDeps & Readonly<{ home: string; log: ILogger }>,
+  deps: JudgeDeps & Readonly<{ home: string; log: ILogger; now?: () => Date }>,
   start: StartQueued,
 ): Promise<void> => {
+  const now = (deps.now?.() ?? new Date()).getTime();
   for (const entry of await queuedRuns(deps.home)) {
     if (entry.dropped !== undefined) continue;
-    const verdict = await judge(entry.after, await queuedRuns(deps.home), deps);
+    const verdict = await judge(entry.after, await queuedRuns(deps.home), deps, now, true);
     const log = deps.log.child({ runId: entry.id, after: entry.after });
     if (verdict.kind === "drop") {
       log.info({ reason: verdict.reason }, "queued run dropped");
@@ -213,11 +323,12 @@ const promptOf = (inputs: JsonObject): string | null => {
 const queuedSummary = async (
   entry: QueuedRun,
   entries: readonly QueuedRun[],
-  deps: JudgeDeps,
+  deps: JudgeDeps & Readonly<{ home: string }>,
   users: UsersById,
 ): Promise<RunSummary> => {
   const cwd = (await deps.storage.projects.find(entry.body.project))?.path ?? "";
-  const verdict = entry.dropped === undefined ? await judge(entry.after, entries, deps) : null;
+  const verdict =
+    entry.dropped === undefined ? await judge(entry.after, entries, deps, Date.now(), false) : null;
   const reason = entry.dropped ?? (verdict?.kind === "wait" ? verdict.reason : null);
   return {
     id: entry.id,
@@ -259,7 +370,7 @@ export const listAllRuns = async (
   if (entries.length === 0) return stored;
   const users = await usersById(storage);
   const queued = await Promise.all(
-    entries.map((entry) => queuedSummary(entry, entries, { storage, host }, users)),
+    entries.map((entry) => queuedSummary(entry, entries, { storage, host, home }, users)),
   );
   return [...queued, ...stored].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 };
@@ -278,6 +389,7 @@ const tickThenWait = (pass: () => Promise<void>, log: ILogger): void => {
 };
 
 export const startQueue = (pass: () => Promise<void>, log: ILogger): void => {
+  queueLog = log;
   running = true;
   tickThenWait(pass, log);
 };

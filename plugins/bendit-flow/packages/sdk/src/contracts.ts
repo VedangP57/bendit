@@ -31,6 +31,13 @@ export const SessionRefSchema = z.strictObject({
   sessionId: NonEmptyStringSchema,
 });
 export const SlugSchema = z.string().regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/);
+// A run id as the server makes one. resume, attach and rm read such an argument as an id, so no
+// run may be named like one.
+export const RUN_ID_PATTERN = /^r-[0-9a-f]{8}$/;
+export const RunNameSchema = SlugSchema.refine(
+  (name) => !RUN_ID_PATTERN.test(name),
+  "a run name may not look like a run id (r- and 8 hex digits); pick another name",
+);
 export const SkillNameSchema = z
   .string()
   .regex(/^(?:[a-z][a-z0-9-]*:)?[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/);

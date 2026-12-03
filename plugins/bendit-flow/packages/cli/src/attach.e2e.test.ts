@@ -108,7 +108,7 @@ describe("bendit-flow attach", () => {
     expect(noTerminal.stderr).toContain("no terminal yet");
   }, 40_000);
 
-  test("takes a run id only through --run-id, and refuses a name and --run-id that disagree", async () => {
+  test("takes a run id through --run-id or as the argument, hints --run-id for an unknown name, and refuses a name and --run-id that disagree", async () => {
     const cwd = makeRepo();
     const home = mkdtempSync(join(tmpdir(), "bendit-flow-attach-home-"));
     await seedRuns(home, [run("r-1a2b3c4d", "fix-login", cwd, "claude-fix-login-3c4d")]);
@@ -120,8 +120,13 @@ describe("bendit-flow attach", () => {
     expect(byId.stdout).toEndWith("attach-session -t =claude-fix-login-3c4d:");
 
     const idAsName = attach(cwd, home, "r-1a2b3c4d");
-    expect(idAsName.code).toBe(1);
-    expect(idAsName.stderr).toContain('no run named "r-1a2b3c4d"');
+    expect(idAsName.code).toBe(0);
+    expect(idAsName.stdout).toEndWith("attach-session -t =claude-fix-login-3c4d:");
+
+    const unknownName = attach(cwd, home, "nope");
+    expect(unknownName.code).toBe(1);
+    expect(unknownName.stderr).toContain('no run named "nope"');
+    expect(unknownName.stderr).toContain("--run-id");
 
     const unknownId = attach(cwd, home, "--run-id", "r-00000000");
     expect(unknownId.code).toBe(1);

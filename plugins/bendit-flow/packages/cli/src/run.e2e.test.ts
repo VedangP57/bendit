@@ -1068,6 +1068,19 @@ describe("bendit-flow run", () => {
 
 describe("bendit-flow resume", () => {
   test(
+    "bendit-flow resume NAME for no such run hints at --run-id",
+    () => {
+      const repo = makeRepo();
+      const { env } = makeEnv();
+      const resumed = benditFlow(repo, env, "resume", "nope", "--no-attach", "--no-open");
+      expect(resumed.code).toBe(1);
+      expect(resumed.stderr).toContain('no run named "nope"');
+      expect(resumed.stderr).toContain("pass --run-id");
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
     "bendit-flow resume --run-id for a run that never ran orchestrate init tells the person to start it again with bendit-flow run",
     () => {
       const repo = makeRepo();
@@ -1711,6 +1724,22 @@ describe("bendit-flow --remote", () => {
       ]);
       expect(retried.stdout).toBe("r-1\nview: https://bendit-flow.example.com/runs/r-1\n");
       expect(hasNoServer(retried.home)).toBe(true);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a remote resume given a bare run id asks the server for that id",
+    async () => {
+      const refused = { code: "not-found", message: "no run with id r-1a2b3c4d" };
+      const server = fakeRemote({
+        "POST /api/runs/resume": () => Response.json({ error: refused }, { status: 404 }),
+      });
+      const resumed = await remoteBenditFlow(server.url, ["resume", "r-1a2b3c4d"]);
+      expect(routeCalls(server.seen)).toEqual([
+        { request: "POST /api/runs/resume", body: { run: { id: "r-1a2b3c4d" } } },
+      ]);
+      expect(resumed.code).toBe(1);
     },
     TIMEOUT_MS,
   );

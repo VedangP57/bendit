@@ -67,8 +67,9 @@ const setup = async () => {
     BENDIT_FLOW_HOME: home,
     BENDIT_FLOW_TMUX_SOCKET: `bendit-flow-rm-${randomUUID()}`,
   };
-  const rm = () => {
-    const result = spawnSync("bun", [CLI, "rm", "fix-login"], { cwd, encoding: "utf8", env });
+  const rm = (...args: string[]) => {
+    const target = args.length === 0 ? ["fix-login"] : args;
+    const result = spawnSync("bun", [CLI, "rm", ...target], { cwd, encoding: "utf8", env });
     return { code: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
   };
   cleanups.push(() => {
@@ -91,5 +92,21 @@ describe("bendit-flow rm", () => {
     const second = rm();
     expect(second.code).toBe(1);
     expect(second.stderr).toContain('no run named "fix-login"');
+    expect(second.stderr).toContain("--run-id");
+  }, 40_000);
+
+  test("bendit-flow rm takes a run id as its argument or through --run-id, from any folder's view", async () => {
+    const { rm, runDir } = await setup();
+
+    const unknown = rm("r-00000000");
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain("no run with id r-00000000");
+
+    const byId = rm("r-1a2b3c4d");
+    expect(byId.stderr).toBe("");
+    expect(byId.stdout).toBe("removed r-1a2b3c4d\n");
+    expect(existsSync(runDir)).toBe(false);
+
+    expect(rm("--run-id", "r-1a2b3c4d").stderr).toContain("no run with id r-1a2b3c4d");
   }, 40_000);
 });

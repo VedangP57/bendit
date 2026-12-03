@@ -69,6 +69,21 @@ describe("runPick", () => {
       { ok: true, value: "demo" },
     ],
     [
+      "a bare run id without --remote, as --run-id",
+      ["r-1a2b3c4d", {}, {}, false],
+      { ok: true, value: { id: "r-1a2b3c4d" } },
+    ],
+    [
+      "a bare run id with --remote, as --run-id, no --project needed",
+      ["r-1a2b3c4d", {}, {}, true],
+      { ok: true, value: { id: "r-1a2b3c4d" } },
+    ],
+    [
+      "a name only shaped near an id (9 hex digits) stays a name",
+      ["r-1a2b3c4d5", {}, {}, false],
+      { ok: true, value: "r-1a2b3c4d5" },
+    ],
+    [
       "nothing at all",
       [undefined, {}, {}, false],
       { ok: false, error: "no run: pass a run name or --run-id" },

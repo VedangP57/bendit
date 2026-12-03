@@ -27,8 +27,10 @@ import {
   commandLog,
   fail,
   isRemote,
+  isRunId,
   openForPerson,
   resolveClient,
+  withIdHint,
 } from "./client.ts";
 import { PROJECT_REQUIRED } from "./project.ts";
 import { writeProjectTypes } from "./types.ts";
@@ -94,6 +96,7 @@ export const runPick = (
   env: Readonly<Record<string, string | undefined>>,
   remote: boolean,
 ): Result<RunPick | string> => {
+  if (flags.runId === undefined && isRunId(name)) return { ok: true, value: { id: name } };
   if (name !== undefined && flags.project === undefined && !remote) {
     return { ok: true, value: name };
   }
@@ -113,7 +116,9 @@ const localPick = async (name: string, id: string | undefined): Promise<Result<R
   const run = await withStorage(benditFlowHome(), (storage) =>
     requireRun({ storage, name, id, env: process.env, cwd: process.cwd() }),
   );
-  return run.ok ? { ok: true, value: { id: run.value.id } } : run;
+  return run.ok
+    ? { ok: true, value: { id: run.value.id } }
+    : { ok: false, error: withIdHint(run.error) };
 };
 
 export const projectAt = async (

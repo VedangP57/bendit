@@ -359,6 +359,11 @@ In plain words, what a review of bendit-flow found and this release closes:
   graded.
 
 ### Fixed
+- **`bendit-flow resume`, `retry`, `attach` and `rm` take a run id as their
+  argument.** An argument shaped like a run id (`r-` and 8 hex digits) is
+  read as `--run-id`; before, `resume r-1a2b3c4d` said "no run named". An
+  unknown name now ends with "to pick a run by its id, pass --run-id ID", and
+  `rm` has `--run-id` too.
 - **`bendit-flow attach` says why it did not attach.** A run whose agent
   session ended before it named the run (as one closed at Claude's trust
   screen) said "Resume it with: bendit-flow resume r-…", which resume then

@@ -10,7 +10,7 @@ import {
 } from "@bendit-flow/sdk";
 import { withStorage } from "@bendit-flow/sdk/internal";
 import { Command } from "@commander-js/extra-typings";
-import { commandLog, fail } from "./client.ts";
+import { commandLog, fail, isRunId, withIdHint } from "./client.ts";
 
 const findById = async (storage: IStorage, id: string): Promise<Result<WorkflowRun>> => {
   const run = await storage.runs.findRun(id);
@@ -51,15 +51,19 @@ const findAttach = async (
 export const attachCommand = () =>
   new Command("attach")
     .description("Attach to a run's terminal")
-    .argument("[name]", "run name in this repo (default: $BENDIT_FLOW_RUN_ID)")
+    .argument("[name]", "run name in this repo, or a run id (default: $BENDIT_FLOW_RUN_ID)")
     .option("--run-id <id>", "attach by run id instead of name")
     .option("--print", "print the attach command instead of running it")
-    .action(async (name, opts) => {
+    .action(async (given, opts) => {
+      // An argument shaped like a run id is one.
+      const byId = opts.runId === undefined && isRunId(given);
+      const name = byId ? undefined : given;
+      const runId = byId ? given : opts.runId;
       // Closed before the session takes the terminal, so a long attach holds no database handle.
       const found = await withStorage(benditFlowHome(), (storage) =>
-        findAttach(storage, name, opts.runId),
+        findAttach(storage, name, runId),
       );
-      if (!found.ok) return fail(found.error);
+      if (!found.ok) return fail(withIdHint(found.error));
       const { run, argv } = found.value;
       if (opts.print === true) {
         console.log(argv.join(" "));

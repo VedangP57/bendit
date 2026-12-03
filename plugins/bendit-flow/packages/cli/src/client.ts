@@ -53,6 +53,16 @@ export const cliLog = (): ILogger => {
   return logger;
 };
 
+// A run id as the server makes one: r- and 8 hex digits. resume, retry, attach and rm read such an
+// argument as --run-id: a run named that way is not one people make.
+const RUN_ID = /^r-[0-9a-f]{8}$/;
+export const isRunId = (text: string | undefined): text is string =>
+  text !== undefined && RUN_ID.test(text);
+
+// Said after "no run named …": the name may be a run's id typed in another shape.
+export const withIdHint = (error: string): string =>
+  error.includes("no run named") ? `${error}; to pick a run by its id, pass --run-id ID` : error;
+
 export const commandLog = (command: string): ILogger =>
   cliLog().child({ component: "cli", command });
 

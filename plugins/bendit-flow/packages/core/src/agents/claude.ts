@@ -92,6 +92,30 @@ export const readClaudeBox = (screen: string): ClaudeScreen => {
     : { kind: "popup" };
 };
 
+// Words only a Claude dialog that waits on a person shows (Claude Code 2.1.3xx): the folder trust
+// screen, --add-dir's trust screen, the read-outside prompt, a tool's permission prompt ("Do you
+// want to proceed?") and the bypass-permissions notice. The question dialog is not one: a
+// question is already recorded on the run.
+const DIALOG_PHRASES: readonly string[] = [
+  "you created or one you trust",
+  "Adding a new directory",
+  "Allow this",
+  "Do you want to",
+  "Yes, I accept",
+];
+const DIALOG_LINE_MAX = 120;
+
+// The first line of the Claude dialog a pane is stopped at, or null for none. Only what is under
+// the lowest plain ─ line is read: above a ready input box that is the transcript, where the same
+// words can be quoted. The pane is only read, never answered.
+export const readClaudeDialog = (screen: string): string | null => {
+  const lines = screen.split("\n");
+  const below = lines.slice(lines.findLastIndex(isPlainRule) + 1);
+  if (!below.some((line) => DIALOG_PHRASES.some((phrase) => line.includes(phrase)))) return null;
+  const first = below.map((line) => line.trim()).find((line) => line !== "") ?? "";
+  return first.length > DIALOG_LINE_MAX ? `${first.slice(0, DIALOG_LINE_MAX - 1)}…` : first;
+};
+
 // Claude shows the queued-messages hint in its input box; the transcript may quote it too.
 export const readClaudeScreen = (screen: string): ClaudeScreen => {
   const box = readClaudeBox(screen);

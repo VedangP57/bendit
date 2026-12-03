@@ -197,6 +197,15 @@ own data.
   self-check "gave no verdict". It now fails with `bendit <version> is older
   than bendit-flow needs (0.6.0 or newer); update bendit: claude plugin update
   bendit@bendit`, and a run still refuses to start.
+- **bendit-flow shows a session stopped at a Claude dialog under "Needs
+  you".** The server reads each live run's terminal every few seconds; once
+  one has sat at a Claude dialog (folder trust, "Adding a new directory",
+  "Allow this read …", a permission prompt "Do you want to …", the
+  bypass-permissions notice) for more than 30 seconds, the dashboard counts
+  the run under Needs you with a banner holding the dialog's first line and
+  the attach command, and `bendit-flow ls` lists it under "Needs you:" below
+  the table (`ls --json` carries it as `dialog`). bendit-flow never answers
+  the dialog.
 - **bendit run from a source folder is called that.** With `claude
   --plugin-dir <checkout>`, or installed from a local-folder marketplace (the
   install is the source folder itself), `/bendit:doctor` said "this window is

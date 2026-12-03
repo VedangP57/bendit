@@ -20,6 +20,7 @@ import { runDirOf, SkipOutputSchema, StateSchema } from "@bendit-flow/sdk";
 import { findRunningLeaf, isRunLive, resolvePolicies, type User } from "@bendit-flow/sdk/internal";
 import * as z from "zod";
 import { isAgentAlive, readStateOrNull } from "./delivery.ts";
+import { type WaitingDialog, waitingDialog } from "./dialogs.ts";
 
 export const RunStatusSchema = z.enum([
   ...StateSchema.shape.status.options,
@@ -51,6 +52,8 @@ export type RunSummary = Readonly<{
   policies: SavedPolicies;
   // who started the run; null for a run with no owner (API, trigger)
   startedBy: StartedBy | null;
+  // the Claude dialog its session has sat at for 30 s or more (dialogs.ts); null for none
+  dialog: WaitingDialog | null;
 }>;
 
 // user is null for a Slack member linked to no bendit-flow user.
@@ -142,6 +145,7 @@ export const summarizeRun = (
   files: RunFiles,
   agentAlive: boolean | null,
   users: UsersById,
+  dialog: WaitingDialog | null = null,
 ): RunSummary => {
   const base = {
     id: run.id,
@@ -161,6 +165,7 @@ export const summarizeRun = (
     pr: null,
     policies: run.policies ?? resolvePolicies({}),
     startedBy: resolveStartedBy(run, users),
+    dialog,
   };
   if (run.name === null) return { ...base, status: "starting" };
   const { state } = files;
@@ -230,7 +235,13 @@ const summarizeLive = async (
 ): Promise<RunSummary> => {
   const files = await readRunFiles(storage, run);
   const live = files.state !== null && isRunLive(files.state.status);
-  return summarizeRun(run, files, live ? await isAgentAlive(run, host) : null, users);
+  return summarizeRun(
+    run,
+    files,
+    live ? await isAgentAlive(run, host) : null,
+    users,
+    waitingDialog(run.id),
+  );
 };
 
 export const listRunSummaries = async (

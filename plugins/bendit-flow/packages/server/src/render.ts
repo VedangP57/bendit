@@ -50,7 +50,9 @@ export const shortTime = (iso: string): string => iso.slice(5, 16).replace("T", 
 export type RunRow = Pick<
   ListedRun,
   "id" | "name" | "project" | "workflow" | "status" | "steps" | "startedAt"
->;
+> &
+  // optional: a server from before the dialog watch sends none
+  Partial<Pick<ListedRun, "dialog">>;
 export type RunList = Readonly<{ runs: readonly RunRow[]; total: number }>;
 // The flags a run list was asked with, as typed.
 export type RunFlags = Readonly<{ project: string | undefined; status: string | undefined }>;
@@ -91,6 +93,19 @@ export const runsReply = (list: RunList, flags: RunFlags): Reply => {
   };
 };
 
+// The runs whose session sits at a Claude dialog, each with the line it shows and how to answer it.
+const needsYouLines = (runs: readonly RunRow[]): readonly string[] => {
+  const waiting = runs.flatMap((run) =>
+    run.dialog == null
+      ? []
+      : [
+          `  ${run.id}  Claude waits at a dialog: "${run.dialog.line}"  answer it with: ${run.dialog.attach}`,
+        ],
+  );
+  return waiting.length === 0 ? [] : ["Needs you:", ...waiting];
+};
+
+// A script reads the plain table, so the Needs you lines are for a terminal only.
 export const renderRuns = (list: RunList, flags: RunFlags, terminal: boolean): string => {
   if (!terminal) return renderTable(runTable(list.runs));
   if (list.total === 0) return emptyText(flags);
@@ -99,6 +114,7 @@ export const renderRuns = (list: RunList, flags: RunFlags, terminal: boolean): s
     countLine(list, flags),
     renderTable(runTable(list.runs)),
     ...(cut ? [MORE_HINT] : []),
+    ...needsYouLines(list.runs),
   ].join("\n");
 };
 

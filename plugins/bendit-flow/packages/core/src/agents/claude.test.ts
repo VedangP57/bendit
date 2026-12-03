@@ -16,6 +16,7 @@ import {
   claudeProvider,
   claudeRunArgs,
   interpretOutput,
+  readClaudeDialog,
   readClaudeScreen,
 } from "./claude.ts";
 import { claudeSettings } from "./claude-hooks.ts";
@@ -935,5 +936,58 @@ describe("readClaudeScreen", () => {
   test("a ❯ line between a search box's ╰──╯ edge and another box's ╭──╮ is not ready", () => {
     const screen = `╰${"─".repeat(20)}╯\n❯\n╭${"─".repeat(20)}╮`;
     expect(readClaudeScreen(screen).kind).not.toBe("ready");
+  });
+});
+
+// A session stopped at a Claude dialog waits on a person, not on bendit-flow: the server shows the
+// dialog's first line under "Needs you". Only the part under the lowest plain ─ line is read, so
+// the same words in the transcript above a ready input box are not a dialog.
+describe("readClaudeDialog", () => {
+  test.each([
+    ["trust", "Accessing workspace:"],
+    ["adddir.synthetic", "Adding a new directory:"],
+    ["perm", "Bash command"],
+  ] as const)("the %s capture is a dialog whose first line is %s", (name, line) => {
+    expect(readClaudeDialog(readFixture(name))).toBe(line);
+  });
+
+  test("the read prompt outside the working directories is a dialog", () => {
+    const screen = [
+      "⏺ Reading the skill",
+      "─".repeat(60),
+      " Read outside the working directories",
+      " Allow this read outside the working directories?",
+      " ❯ 1. Yes, but ask again next time",
+      "   2. No, and ask again next time",
+    ].join("\n");
+    expect(readClaudeDialog(screen)).toBe("Read outside the working directories");
+  });
+
+  test.each(["w50", "w80", "w120", "bg", "cfg", "ask"] as const)(
+    "the %s capture is no dialog",
+    (name) => {
+      expect(readClaudeDialog(readFixture(name))).toBeNull();
+    },
+  );
+
+  test("dialog words in the transcript above a ready input box are no dialog", () => {
+    const rule = "─".repeat(60);
+    const screen = [
+      "⏺ Do you want to proceed? Is this a directory you created or one you trust?",
+      "  Allow this read, said the plan.",
+      rule,
+      "❯ ",
+      rule,
+      "  ⏵⏵ auto mode on",
+    ].join("\n");
+    expect(readClaudeDialog(screen)).toBeNull();
+  });
+
+  test("a blank pane is no dialog, and a long first line is cut", () => {
+    expect(readClaudeDialog("")).toBeNull();
+    const long = `Do you want to ${"x".repeat(300)}`;
+    const line = readClaudeDialog(`${"─".repeat(20)}\n ${long}\n ❯ 1. Yes`);
+    expect(line?.length).toBeLessThanOrEqual(120);
+    expect(line?.startsWith("Do you want to")).toBe(true);
   });
 });

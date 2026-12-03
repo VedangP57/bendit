@@ -24,6 +24,7 @@ import type { Vars } from "./api.ts";
 import { type ApiDeps, createApi } from "./app.ts";
 import { createBenditFlowClient } from "./client.ts";
 import { resumeDeliveries, stopDeliveries } from "./delivery.ts";
+import { startDialogWatch, stopDialogWatch } from "./dialogs.ts";
 import { identityRoutes, missingSignInKeys, requireCaller } from "./identity.ts";
 import { CLONE_TIMEOUT_MS } from "./projects.ts";
 import { isGated, pidPath, portPath, publicOrigin, readPort, serverDomain } from "./protocol.ts";
@@ -215,6 +216,10 @@ export const startServer = async ({
     log: log.child({ component: "session-sync" }),
     read: readSession,
   });
+  startDialogWatch(
+    { storage, host, now: () => Date.now() },
+    log.child({ component: "dialog-watch" }),
+  );
   const root = createRoot({
     storage,
     sessions,
@@ -244,6 +249,7 @@ export const startServer = async ({
     stopDeliveries();
     await stopScheduler();
     await stopSessionSync();
+    await stopDialogWatch();
     await closeSessionReaders();
     // The live streams and terminal sockets never finish on their own; end them first. stop()
     // then resolves once the other in-flight requests finish, so a run still launching gets

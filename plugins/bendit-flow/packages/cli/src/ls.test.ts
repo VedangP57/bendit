@@ -83,3 +83,23 @@ test("SC5004: piped output is the header and two rows, with no count line and no
   expect(lines.join("\n")).not.toContain("Showing");
   expect(lines.join("\n")).not.toContain(HINT);
 });
+
+// A session at a Claude dialog waits on the person: ls says so under the table, with the
+// dialog's first line and the command that attaches to it.
+test("a run waiting at a Claude dialog is listed under 'Needs you' with its first line and attach command; a script's plain table is unchanged", () => {
+  const waiting = {
+    ...run("r-0000000a", "demo"),
+    status: "starting" as const,
+    dialog: { line: "Adding a new directory:", attach: "bendit-flow attach --run-id r-0000000a" },
+  };
+  const list = { runs: [waiting, run("r-1", "demo")], total: 2 };
+  const lines = renderRuns(list, NO_FLAGS, true).split("\n");
+  expect(lines.slice(-2)).toEqual([
+    "Needs you:",
+    '  r-0000000a  Claude waits at a dialog: "Adding a new directory:"  answer it with: bendit-flow attach --run-id r-0000000a',
+  ]);
+  expect(renderRuns(list, NO_FLAGS, false)).not.toContain("Needs you");
+  expect(renderRuns({ runs: [run("r-1", "demo")], total: 1 }, NO_FLAGS, true)).not.toContain(
+    "Needs you",
+  );
+});

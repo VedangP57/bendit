@@ -161,7 +161,12 @@ new ResizeObserver(() => {
   document.documentElement.style.setProperty("--foot-h", `${Math.ceil(bars.foot.getBoundingClientRect().height)}px`);
 }).observe(bars.top);
 
-const statusOf = (run) => ({ ...(STATUS[run.status] ?? UNKNOWN), label: RUN_STATUS_WORDS[run.status] ?? run.status });
+// A session sitting at a Claude dialog (trust, a permission prompt) waits on the person, whatever
+// its status says: it counts under Needs you.
+const AT_DIALOG = { section: "active", tab: "needs", tone: "warn", glyph: "✋", label: "needs you" };
+const statusOf = (run) => run.dialog != null
+  ? AT_DIALOG
+  : { ...(STATUS[run.status] ?? UNKNOWN), label: RUN_STATUS_WORDS[run.status] ?? run.status };
 
 // Active counts every run in the active section, so a blocked run shows under Active and Needs you.
 const inTab = (run, tab) => {
@@ -201,6 +206,7 @@ const matches = (run, query) =>
 const ENDED = new Set(["completed", "failed", "cancelled"]);
 
 const relaunchCommand = (run) => {
+  if (run.dialog != null) return run.dialog.attach;
   if (run.status === "failed") return `bendit-flow retry --run-id ${run.id}`;
   if (ENDED.has(run.status)) return `bendit-flow resume --run-id ${run.id}`;
   return `bendit-flow attach --run-id ${run.id}`;
@@ -254,6 +260,11 @@ const banner = (run) =>
     "✋", openLink(run, ""), span("", `needs you — ${blockerText(run.blocker)}`), copyButton(run),
   ]);
 
+const dialogText = (run) => `Claude waits at a dialog: “${run.dialog.line}” · answer it in the terminal: ${run.dialog.attach}`;
+
+const dialogBanner = (run) =>
+  el("div", { className: "banner" }, ["✋", openLink(run, ""), span("", `needs you — ${dialogText(run)}`), copyButton(run)]);
+
 const prLink = (url) =>
   el("a", { className: "pr", href: url, target: "_blank", rel: "noopener", textContent: `PR #${url.split("/").pop()} ↗` });
 
@@ -274,6 +285,7 @@ const card = (run, now) => {
   node.dataset.status = run.status;
   if (run.prompt !== null) node.append(el("div", { className: "prompt", textContent: `“${run.prompt}”`, title: run.prompt }));
   if (run.blocker !== null) node.append(el("div", { className: "blocker", textContent: blockerText(run.blocker) }));
+  if (run.dialog != null) node.append(el("div", { className: "blocker", textContent: dialogText(run) }));
   if (run.current !== null) {
     const now = [run.current, run.model ?? run.agent, run.tier].filter((part) => part !== null).join(" · ");
     node.append(el("div", { className: "now mono dim", textContent: `now: ${now}` }));
@@ -347,7 +359,10 @@ const render = () => {
   const shown = filtered.filter((run) => inTab(run, view.tab));
   // Banners ignore the tab, the search and Started by: a run that needs the person never drops out
   // of sight.
-  const banners = view.runs.filter((run) => run.status === "blocked" && run.blocker !== null).map(banner);
+  const banners = [
+    ...view.runs.filter((run) => run.status === "blocked" && run.blocker !== null).map(banner),
+    ...view.runs.filter((run) => run.dialog != null).map(dialogBanner),
+  ];
   const active = shown.filter((run) => statusOf(run).section === "active");
   const recent = shown.filter((run) => statusOf(run).section !== "active");
   const parts = [

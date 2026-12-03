@@ -29,6 +29,7 @@ import { websocket } from "hono/bun";
 import { type Browser, chromium, type Page } from "playwright";
 import { createApi } from "./app.ts";
 import { stopDeliveries } from "./delivery.ts";
+import { DIALOG_MS, forgetDialogs, watchDialogs } from "./dialogs.ts";
 import {
   claudeOver,
   EMPTY_BOX,
@@ -1182,6 +1183,66 @@ describe("runs page in a browser", () => {
     } finally {
       await rename("Priya");
     }
+  }, 60000);
+});
+
+// The owner's real run: sessions stopped at Claude's trust screen before init, and the runs page
+// showed them as "starting" with nothing under Needs you.
+describe("runs page: a session at a Claude dialog", () => {
+  let viewer: Readonly<{ origin: string; stop: () => Promise<void> }>;
+  const storage: IStorage = memoryStorage();
+  const TRUST = `${"─".repeat(40)}\n Adding a new directory:\n\n /src/plugins/bendit-flow\n\n Is this a directory you created or one you trust?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit`;
+
+  beforeAll(async () => {
+    const cwd = tempDir();
+    await seedRun(storage, {
+      id: "r-d1a10901",
+      project: "demo",
+      workflow: "task",
+      workflowPath: "/w.yaml",
+      inputs: {},
+      cwd,
+      sessions: [],
+      name: null,
+      terminal: "claude-dialog",
+      config: null,
+      tiers: null,
+      createdAt: new Date().toISOString(),
+    });
+    const { host } = fakeHost(TRUST);
+    // seen 31 s ago, as the server's watch would have
+    await watchDialogs({ storage, host, now: () => Date.now() - DIALOG_MS - 1000 });
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch: viewerRoutes({
+        providerFor: () => claudeOver(host),
+        host,
+        log: noopLogger,
+        now: () => new Date(),
+        storage,
+        stopping: new AbortController().signal,
+        openInEditor: () => ({ ok: true, value: null }),
+      }).fetch,
+    });
+    viewer = { origin: `http://localhost:${server.port}`, stop: () => server.stop(true) };
+  });
+
+  afterAll(() => {
+    forgetDialogs();
+    return viewer.stop();
+  });
+
+  test("the run counts under Needs you and has a banner with the dialog's first line and the attach command", async () => {
+    await page.goto(viewer.origin);
+    await until("document.querySelectorAll('#list .banner').length === 1");
+    const banner = String(await evaluate("document.querySelector('#list .banner').textContent"));
+    expect(banner).toContain("Adding a new directory:");
+    expect(banner).toMatch(/bendit-flow(-dev)? attach --run-id r-d1a10901/);
+    const needs =
+      "[...document.querySelectorAll('#tabs .tab')].find((t) => t.textContent.startsWith('Needs you')).querySelector('.n').textContent";
+    expect(await evaluate(needs)).toBe("1");
   }, 60000);
 });
 

@@ -1,0 +1,12 @@
+────────────────────────────────────────────────────────────────────────────────
+ Adding a new directory:
+
+ /Users/username/src/bendit/plugins/bendit-flow
+
+ Claude Code has not worked here before. Is this a directory you created or one
+ you trust?
+
+ ❯ 1. Yes, I trust this folder
+   2. No, exit
+
+ Enter to confirm · Esc to cancel

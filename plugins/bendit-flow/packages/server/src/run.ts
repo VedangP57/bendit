@@ -6,6 +6,7 @@ import {
   compileRunWorkflow,
   locateWorkflow,
   orchestrateArgv,
+  PluginPathError,
   pickNotifier,
   resolveWorkflowInputs,
   retryFailedSteps,
@@ -305,8 +306,14 @@ export const launchRun = async (
     })
     .catch(async (error: unknown) => {
       await deps.storage.runs.removeRun(id);
+      // a dev checkout path the read rule cannot hold: the start is refused, nothing failed
+      if (error instanceof PluginPathError) return { ok: false as const, error };
       throw error;
     });
+  if (!launched.ok && launched.error instanceof PluginPathError) {
+    runLog.info({ err: launched.error.message }, "run not started: its plugin path is refused");
+    return refused(400, "bad-request", launched.error.message);
+  }
   if (!launched.ok) {
     await deps.storage.runs.removeRun(id);
     runLog.error(
@@ -481,14 +488,18 @@ const queueRun = async (
   const waitsOn = await resolveAfter(deps, project.value, after);
   if (!waitsOn.ok) return refused(409, "conflict", waitsOn.error);
   const id = newRunId();
-  await addQueued(deps.home, {
+  const added = await addQueued(deps.home, {
     id,
     after: waitsOn.value,
     body,
     source: extra.source,
     ...(extra.user === undefined ? {} : { user: extra.user }),
     createdAt: new Date().toISOString(),
-  });
+  }).then(
+    () => null,
+    (error: unknown) => (error instanceof Error ? error.message : String(error)),
+  );
+  if (added !== null) return refused(409, "conflict", added);
   return {
     ok: true,
     value: {
@@ -727,23 +738,31 @@ const relaunchRun = async (
 
   const provider = deps.providerFor(agent.data);
   const { current } = foldModelSwitch(events, state.tiers);
-  const launched = await provider.launch({
-    cwd: run.cwd,
-    prompt: `${provider.skillPrefix}orchestrate --resume ${run.name}`,
-    env: await sessionEnv(
-      deps.storage,
-      checked.value,
-      id,
-      deps.home,
-      writeShim(selfArgv(), deps.home),
-    ),
-    pluginDir: devPluginDir(),
-    orchestrateArgv: orchestrateArgv(),
-    continueSession: { id: session.sessionId, terminalName: run.terminal },
-    ...tierLaunch(current),
-    ...(run.permissionMode === undefined ? {} : { permissionMode: run.permissionMode }),
-    ...launchOptIns(run.policies),
-  });
+  const launched = await provider
+    .launch({
+      cwd: run.cwd,
+      prompt: `${provider.skillPrefix}orchestrate --resume ${run.name}`,
+      env: await sessionEnv(
+        deps.storage,
+        checked.value,
+        id,
+        deps.home,
+        writeShim(selfArgv(), deps.home),
+      ),
+      pluginDir: devPluginDir(),
+      orchestrateArgv: orchestrateArgv(),
+      continueSession: { id: session.sessionId, terminalName: run.terminal },
+      ...tierLaunch(current),
+      ...(run.permissionMode === undefined ? {} : { permissionMode: run.permissionMode }),
+      ...launchOptIns(run.policies),
+    })
+    .catch((error: unknown) => {
+      if (error instanceof PluginPathError) return { ok: false as const, error };
+      throw error;
+    });
+  if (!launched.ok && launched.error instanceof PluginPathError) {
+    return errorResponse(c, 400, "bad-request", launched.error.message);
+  }
   // The run is left as it was: removing it, as a failed start does, would lose it.
   if (!launched.ok) {
     log.error(

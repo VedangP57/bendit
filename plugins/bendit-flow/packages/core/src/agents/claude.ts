@@ -196,9 +196,11 @@ export type ClaudeArgOptions = Readonly<{
 // A path with a pattern character (* ? [ ] { } ( )) would widen or break the rule, so it is
 // refused rather than escaped: Claude's rule escaping is not documented.
 const PATTERN_CHARACTER = /[*?[\]{}()]/;
+// The server answers it as a refused start (400), not as a failed launch.
+export class PluginPathError extends Error {}
 const devReadRule = (pluginDir: string): Readonly<{ allow: readonly string[] }> => {
   if (PATTERN_CHARACTER.test(pluginDir)) {
-    throw new Error(
+    throw new PluginPathError(
       `the bendit-flow checkout path ${pluginDir} holds a character Claude reads as a pattern (* ? [ ] { } ( )); clone bendit to a path without one`,
     );
   }

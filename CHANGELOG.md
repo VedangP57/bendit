@@ -187,8 +187,8 @@ own data.
   `--add-dir`, which stopped every session at Claude's "Adding a new
   directory … trust?" screen before its first step; that flag is gone. A
   release launch allows nothing extra. A checkout path holding a pattern
-  character (`* ? [ ] { } ( )`) is refused with a message, so the rule never
-  reaches past the folder. The doctor's `claude-config`
+  character (`* ? [ ] { } ( )`) is refused (a 400 with the message), so the
+  rule never reaches past the folder. The doctor's `claude-config`
   warning names `bendit-flow-dev plugin install --allow-trust-writes` there,
   and that command now answers Claude's first-run dialogs from source (it
   still installs no plugin; without the flag it refuses as before).
@@ -207,12 +207,16 @@ own data.
   never starts, the queued run does not start and `ls` and the dashboard say
   why ("not started, after r-…"); while that run has lost its session the
   queued run waits and says so. Doubt is not an ending: a session must be
-  seen gone on 3 passes over at least 60 seconds before a run that never
-  named itself counts as ended, and a run with no state, or one that never
-  started or named itself, shows why the queued run waits and gives it up
-  only after a 30-minute grace period. A `queue.json` that does not read is
-  moved aside (`queue.json.bad-<time>`), never overwritten, and the queue
-  starts empty. A run name shaped like a run id (`--name r-1a2b3c4d`) is
+  seen gone on 3 queue passes in a row over at least 60 seconds (counted
+  once per pass however many runs wait, and cleared by any live answer)
+  before a run that never named itself counts as ended. A run with no
+  state, or one that never started its session, shows why the queued run
+  waits and is given up 30 minutes after that is first seen; one whose
+  live session has not named its run (a Claude dialog waiting on a person)
+  is waited on as long as it takes. A `queue.json` or `started-as.json` that
+  is not JSON of the right shape is moved aside (`<file>.bad-<time>`); one
+  that cannot be read at all is left as it is and queuing is refused until
+  it reads. Neither is ever overwritten. A run name shaped like a run id (`--name r-1a2b3c4d`) is
   refused, since resume, attach and rm read that as an id. Queued runs show as "queued, after r-…";
   `bendit-flow rm r-…` takes one out. The README's "Run several tasks" shows
   lanes with `--after`.

@@ -2,6 +2,7 @@ export {
   type ClaudeProviderOptions,
   claudeArgs,
   claudeProvider,
+  PluginPathError,
   readClaudeDialog,
 } from "./agents/claude.ts";
 export { type CodexProviderOptions, codexProvider } from "./agents/codex.ts";

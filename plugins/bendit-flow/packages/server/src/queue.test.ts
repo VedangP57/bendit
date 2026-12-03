@@ -1,16 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadStartEnv, summarize } from "@bendit-flow/core";
+import { loadStartEnv, PluginPathError, summarize } from "@bendit-flow/core";
 import type { IStorage, ITerminalHost, LaunchOptions, State, WorkflowRun } from "@bendit-flow/sdk";
 import { createGit, noopLogger } from "@bendit-flow/sdk";
 import { memorySessionStore, memoryStorage } from "@bendit-flow/sdk/internal";
@@ -50,9 +54,12 @@ const setup = async (alive = true) => {
   const host: { current: ITerminalHost } = { current: fakeHost(EMPTY_BOX, alive).host };
   // the queue loop's clock; the run list's reasons read the real one
   const clock = { ms: Date.now() };
+  // set to make the agent launch throw, as a refused dev plugin path does
+  const launchThrows: { current: Error | null } = { current: null };
   const deps = {
     providerFor: (agent: "claude" | "codex") =>
       fakeProvider(agent, async (options) => {
+        if (launchThrows.current !== null) throw launchThrows.current;
         launches.push(options);
         return {
           ok: true,
@@ -90,7 +97,7 @@ const setup = async (alive = true) => {
       listed.value.runs.map((r) => [r.id, { status: r.status, queued: r.queued }]),
     );
   };
-  return { cwd, storage, deps, host, clock, client, launches, run, tick, statuses };
+  return { cwd, storage, deps, host, clock, client, launches, launchThrows, run, tick, statuses };
 };
 
 // Run ID in project demo at CWD, named NAME, whose state says STATUS; its session is s-ID.
@@ -395,39 +402,125 @@ describe("the queue when the run it waits on is in doubt", () => {
     );
   });
 
-  test.each([
-    [
-      "no terminal: its launch never finished",
-      null,
-      true,
+  test("an unnamed run that never got a terminal shows why, and the grace counts from when that is first seen, not from when it was created", async () => {
+    const { cwd, storage, clock, run, tick, statuses } = await setup();
+    await putUnnamed(storage, cwd, "r-0000000a", null, Date.now() - 120 * MIN);
+    const id = queuedId(await run("second", { after: "r-0000000a" }));
+    expect((await statuses())[id]?.queued?.reason).toBe(
       "waiting on r-0000000a, which never started its agent session",
-      "r-0000000a never started its agent session, so this run did not start",
-    ],
-    [
-      "a live session that has not named its run",
-      "s-a",
-      true,
-      "waiting on r-0000000a, which has not started its run after 5 minutes (it may be stopped at a Claude dialog)",
-      "r-0000000a did not start its run, so this run did not start",
-    ],
-  ] as const)(
-    "an unnamed run 5 minutes old with %s shows why, and after the grace the queued run is not started",
-    async (_label, terminal, alive, waiting, dropped) => {
-      const { cwd, storage, host, clock, run, tick, statuses } = await setup(alive);
-      const created = Date.now() - 6 * MIN;
-      await putUnnamed(storage, cwd, "r-0000000a", terminal, created);
-      host.current = fakeHost(EMPTY_BOX, alive).host;
-      const id = queuedId(await run("second", { after: "r-0000000a" }));
-      expect((await statuses())[id]?.queued?.reason).toBe(waiting);
+    );
 
-      clock.ms = created + 5 * MIN + QUEUE_GRACE_MS - MIN;
+    await tick();
+    clock.ms += QUEUE_GRACE_MS - MIN;
+    await tick();
+    expect((await statuses())[id]?.status).toBe("queued");
+    clock.ms += 2 * MIN;
+    await tick();
+    expect((await statuses())[id]?.queued?.reason).toBe(
+      "r-0000000a never started its agent session, so this run did not start",
+    );
+  });
+
+  test("an unnamed run whose live session has not named its run (a Claude dialog waiting on a person) is waited on, saying why, however long it takes", async () => {
+    const { cwd, storage, clock, run, tick, statuses } = await setup();
+    await putUnnamed(storage, cwd, "r-0000000a", "s-a", Date.now() - 6 * MIN);
+    const id = queuedId(await run("second", { after: "r-0000000a" }));
+
+    await tick();
+    clock.ms += 3 * 60 * MIN;
+    await tick();
+    expect((await statuses())[id]).toEqual({
+      status: "queued",
+      queued: {
+        after: "r-0000000a",
+        reason:
+          "waiting on r-0000000a, which has not started its run after 5 minutes (it may be stopped at a Claude dialog)",
+      },
+    });
+  });
+
+  test("a live answer clears the gone count: gone, alive for 200 s, gone, gone still waits; it takes 3 gone passes in a row over 60 s again", async () => {
+    const { cwd, storage, host, clock, run, tick, statuses } = await setup();
+    await putUnnamed(storage, cwd, "r-0000000a", "s-a", Date.now());
+    const id = queuedId(await run("second", { after: "r-0000000a" }));
+    const dead = fakeHost("", false).host;
+    const alive = fakeHost(EMPTY_BOX, true).host;
+    const pass = async (seconds: number, at: ITerminalHost) => {
+      clock.ms += seconds * 1000;
+      host.current = at;
       await tick();
-      expect((await statuses())[id]?.status).toBe("queued");
-      clock.ms = created + 5 * MIN + QUEUE_GRACE_MS + MIN;
-      await tick();
-      expect((await statuses())[id]?.queued?.reason).toBe(dropped);
-    },
-  );
+    };
+
+    await pass(0, dead);
+    for (let i = 0; i < 40; i++) await pass(5, alive);
+    await pass(5, dead);
+    await pass(5, dead);
+    expect((await statuses())[id]?.status).toBe("queued");
+    await pass(20, dead);
+    expect((await statuses())[id]?.status).toBe("queued");
+    await pass(41, dead);
+    expect((await statuses())[id]?.status).toBe("not-started");
+  });
+
+  test("several runs waiting on one run count its gone passes once per pass, not once each", async () => {
+    const { cwd, storage, host, clock, run, tick, statuses } = await setup();
+    await putUnnamed(storage, cwd, "r-0000000a", "s-a", Date.now());
+    const ids = [
+      queuedId(await run("b", { after: "r-0000000a" })),
+      queuedId(await run("c", { after: "r-0000000a" })),
+      queuedId(await run("d", { after: "r-0000000a" })),
+    ];
+    host.current = fakeHost("", false).host;
+
+    await tick();
+    clock.ms += 61_000;
+    await tick();
+    const listed = await statuses();
+    expect(ids.map((id) => listed[id]?.status)).toEqual(["queued", "queued", "queued"]);
+    clock.ms += 1_000;
+    await tick();
+    const after = await statuses();
+    expect(ids.map((id) => after[id]?.status)).toEqual([
+      "not-started",
+      "not-started",
+      "not-started",
+    ]);
+  });
+
+  test("a state that reads again clears the no-state count: the grace starts over when it is missing again", async () => {
+    const { cwd, storage, clock, run, tick, statuses } = await setup();
+    const named = {
+      id: "r-0000000a",
+      project: "demo",
+      workflow: "ok",
+      workflowPath: join(cwd, "ok.yaml"),
+      inputs: {},
+      cwd,
+      sessions: [],
+      name: "first",
+      terminal: "s-a",
+      config: null,
+      tiers: null,
+      createdAt: new Date().toISOString(),
+    };
+    await seedRun(storage, named);
+    const id = queuedId(await run("second", { after: "r-0000000a" }));
+
+    await tick();
+    clock.ms += 10 * MIN;
+    await putRun(storage, cwd, "r-0000000a", "first", "running");
+    await tick();
+    await storage.runs.removeRun("r-0000000a");
+    await seedRun(storage, named);
+    clock.ms += 25 * MIN;
+    await tick();
+    clock.ms += 25 * MIN;
+    await tick();
+    expect((await statuses())[id]?.status).toBe("queued");
+    clock.ms += 6 * MIN;
+    await tick();
+    expect((await statuses())[id]?.status).toBe("not-started");
+  });
 });
 
 describe("the queue's own files", () => {
@@ -469,6 +562,60 @@ describe("the queue's own files", () => {
       expect(readFileSync(join(deps.home, "queue.json"), "utf8")).toContain(id);
     },
   );
+
+  test("a queue.json that cannot be read (no read permission) is never overwritten: the run list answers and queuing is refused, saying why", async () => {
+    const { cwd, storage, deps, run, statuses } = await setup();
+    const file = join(deps.home, "queue.json");
+    const original = "[]\n";
+    writeFileSync(file, original);
+    chmodSync(file, 0o000);
+    try {
+      await putRun(storage, cwd, "r-0000000a", "first", "running");
+      expect(Object.keys(await statuses())).toEqual(["r-0000000a"]);
+      const queued = await run("second", { after: "r-0000000a" });
+      expect(queued.ok).toBe(false);
+      expect(!queued.ok && queued.error.message).toContain("queue.json");
+    } finally {
+      chmodSync(file, 0o600);
+    }
+    expect(readFileSync(file, "utf8")).toBe(original);
+  });
+
+  test("a started-as.json that cannot be read is left as it is and never fails a start; one that is not JSON is set aside", async () => {
+    const { client, cwd, deps } = await setup();
+    const start = async (name: string): Promise<boolean> =>
+      (await client.run({ project: "demo", workflow: join(cwd, "ok.yaml"), inputs: {}, name })).ok;
+    const names = join(deps.home, "started-as.json");
+
+    mkdirSync(names);
+    expect(await start("lane-a")).toBe(true);
+    expect(statSync(names).isDirectory()).toBe(true);
+
+    rmSync(names, { recursive: true });
+    writeFileSync(names, "{not json");
+    expect(await start("lane-b")).toBe(true);
+    const aside = readdirSync(deps.home).filter((file) => file.startsWith("started-as.json.bad-"));
+    expect(aside).toHaveLength(1);
+    expect(Object.values(JSON.parse(readFileSync(names, "utf8")))).toEqual(["lane-b"]);
+  });
+
+  test("a launch refused for its dev plugin path is a 400 with the message, and records no run", async () => {
+    const { client, cwd, storage, launchThrows } = await setup();
+    launchThrows.current = new PluginPathError(
+      "the bendit-flow checkout path /a*b holds a character Claude reads as a pattern",
+    );
+    const started = await client.run({
+      project: "demo",
+      workflow: join(cwd, "ok.yaml"),
+      inputs: {},
+    });
+    expect(started.ok).toBe(false);
+    expect(!started.ok && started.error).toMatchObject({
+      code: "bad-request",
+      message: expect.stringContaining("holds a character Claude reads as a pattern"),
+    });
+    expect(await storage.runs.listRuns()).toEqual([]);
+  });
 
   test("a run name shaped like a run id is refused, for a start and for a queued start", async () => {
     const { client, cwd, run, storage } = await setup();

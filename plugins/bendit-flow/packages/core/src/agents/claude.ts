@@ -164,6 +164,15 @@ export type ClaudeArgOptions = Readonly<{
 // An unattended launch answers the auto-mode warning, since no one watches the pane. The project
 // .mcp.json prompt is answered yes (every server the repo names starts) only when the run was
 // started with --allow-project-mcp: a repo's MCP server is code from the repo.
+// From source the skills are read in the checkout's plugin folder, outside the run's working
+// directory, and Claude asked "Allow this read outside the working directories?" at each stage.
+// --add-dir fixed that but stopped every session at "Adding a new directory … trust?" instead. A
+// dev launch allows reads under the folder: one Read rule, which Claude applies to Glob and Grep
+// too; "//" starts an absolute path in a rule. It allows nothing else, and a release adds none.
+const devReadRule = (pluginDir: string): Readonly<{ allow: readonly string[] }> => ({
+  allow: [`Read(/${pluginDir.replace(/\/+$/, "")}/**)`],
+});
+
 const sessionSettings = (options: ClaudeArgOptions): Record<string, unknown> => {
   const run =
     options.orchestrateArgv === undefined ? undefined : claudeSettings(options.orchestrateArgv);
@@ -178,6 +187,7 @@ const sessionSettings = (options: ClaudeArgOptions): Record<string, unknown> => 
       : {}),
     ...run,
     ...(Object.keys(enabledPlugins).length > 0 ? { enabledPlugins } : {}),
+    ...(options.pluginDir !== undefined ? { permissions: devReadRule(options.pluginDir) } : {}),
   };
 };
 
@@ -190,12 +200,7 @@ export const claudeArgs = (options: ClaudeArgOptions): string[] => {
     ...(options.systemPrompt !== undefined ? ["--append-system-prompt", options.systemPrompt] : []),
     ...(options.name !== undefined ? ["--name", options.name] : []),
     ...(Object.keys(settings).length > 0 ? ["--settings", JSON.stringify(settings)] : []),
-    // From source the skills are read in the checkout's plugin folder, outside the run's working
-    // directory: --add-dir lets the session read them without a prompt. It takes several folders,
-    // so it goes before --plugin-dir, which ends its list (the prompt is never read as a folder).
-    ...(options.pluginDir !== undefined
-      ? ["--add-dir", options.pluginDir, "--plugin-dir", options.pluginDir]
-      : []),
+    ...(options.pluginDir !== undefined ? ["--plugin-dir", options.pluginDir] : []),
     ...(options.prompt !== undefined ? [options.prompt] : []),
   ];
 };

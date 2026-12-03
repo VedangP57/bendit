@@ -179,10 +179,14 @@ own data.
   feature: `ux-design-laws`, `browser-driver`, `session-brief`) or `BLOCKED`
   (a guard this project turned on: `ls-guard`, `primary-checkout-guard`).
   selfcheck's and prove.sh's exit codes are unchanged.
-- **bendit-flow from source (`bendit-flow-dev`).** Its Claude sessions get
-  the checkout's plugin folder with `--add-dir` as well as `--plugin-dir`, so
-  a stage no longer stops to ask to read the skills outside the working
-  directories (a release launch is unchanged). The doctor's `claude-config`
+- **bendit-flow from source (`bendit-flow-dev`).** Its Claude sessions may
+  read the checkout's plugin folder: the launch's own settings allow
+  `Read(//<plugin folder>/**)` (Claude applies a Read rule to Glob and Grep
+  too) and nothing else, so a stage no longer stops to ask to read the skills
+  outside the working directories. An earlier build passed the folder with
+  `--add-dir`, which stopped every session at Claude's "Adding a new
+  directory … trust?" screen before its first step; that flag is gone. A
+  release launch allows nothing extra. The doctor's `claude-config`
   warning names `bendit-flow-dev plugin install --allow-trust-writes` there,
   and that command now answers Claude's first-run dialogs from source (it
   still installs no plugin; without the flag it refuses as before).

@@ -22,6 +22,8 @@ import { claudeSettings } from "./claude-hooks.ts";
 
 // What an unattended launch always carries; enableAllProjectMcpServers only with --allow-project-mcp.
 const SESSION_KEYS = { skipAutoPermissionPrompt: true };
+// What a dev launch from plugin folder /repo allows: reads under it, nothing else.
+const DEV_READ = { allow: ["Read(//repo/**)"] };
 
 describe("claudeArgs", () => {
   test("SC1: every option present puts the flags in order with prompt last", () => {
@@ -91,43 +93,39 @@ describe("claudeArgs", () => {
     });
   });
 
-  test("SC63: a plugin folder adds --add-dir and --plugin-dir after --settings and before the prompt, and no plugin folder adds no --plugin-dir", () => {
+  test("SC63: a plugin folder adds --plugin-dir after --settings and before the prompt, and no plugin folder adds no --plugin-dir", () => {
     const args = claudeArgs({
       pluginDir: "/repo",
       orchestrateArgv: ["/b", "orchestrate"],
       prompt: "go",
     });
-    expect(args).toEqual([
-      "--settings",
-      expect.any(String),
-      "--add-dir",
-      "/repo",
-      "--plugin-dir",
-      "/repo",
-      "go",
-    ]);
+    expect(args).toEqual(["--settings", expect.any(String), "--plugin-dir", "/repo", "go"]);
     expect(claudeArgs({ prompt: "go" })).not.toContain("--plugin-dir");
   });
 
-  // The owner's local test: in dev every stage prompted "read outside the working directories" for
-  // the checkout's skills. A dev launch adds the plugin folder to the session's directories; it
-  // goes before --plugin-dir, which ends --add-dir's list, so the prompt is never read as a folder.
-  test("a dev launch (a plugin folder) adds it with --add-dir, before --plugin-dir; a release launch adds no --add-dir", () => {
+  // The owner's real run: --add-dir stopped every dev session at Claude's "Adding a new directory …
+  // trust?" screen. A dev launch passes no --add-dir; its one --settings allows reads (Read rules
+  // also cover Glob and Grep) under the plugin folder only, so no stage asks to read the skills.
+  test("a dev launch (a plugin folder) passes no --add-dir and allows reads under the folder in its --settings; a release launch allows nothing", () => {
     const dev = claudeArgs({ pluginDir: "/repo", orchestrateArgv: ["/b", "o"], prompt: "go" });
-    expect(dev.slice(dev.indexOf("--add-dir"))).toEqual([
-      "--add-dir",
-      "/repo",
-      "--plugin-dir",
-      "/repo",
-      "go",
-    ]);
+    expect(dev).not.toContain("--add-dir");
+    const settings = JSON.parse(dev[dev.indexOf("--settings") + 1] ?? "");
+    expect(settings.permissions).toEqual({ allow: ["Read(//repo/**)"] });
     for (const release of [
       claudeArgs({ orchestrateArgv: ["/b", "o"], prompt: "go", unattended: true }),
       claudeArgs({ prompt: "go" }),
       claudeArgs({}),
     ]) {
       expect(release).not.toContain("--add-dir");
+      const at = release.indexOf("--settings");
+      if (at !== -1) expect(JSON.parse(release[at + 1] ?? "")).not.toHaveProperty("permissions");
     }
+  });
+
+  test("the dev read rule only allows: nothing is denied, asked, or opened for writing", () => {
+    const args = claudeArgs({ pluginDir: "/a/b/plugins/bendit-flow", unattended: true });
+    const { permissions } = JSON.parse(args[args.indexOf("--settings") + 1] ?? "");
+    expect(permissions).toEqual({ allow: ["Read(//a/b/plugins/bendit-flow/**)"] });
   });
 
   test("SC63: a plugin folder turns the installed bendit-flow@bendit off in the one --settings, so only the folder's copy loads", () => {
@@ -137,12 +135,15 @@ describe("claudeArgs", () => {
       ...SESSION_KEYS,
       ...claudeSettings(orchestrateArgv),
       enabledPlugins: { "bendit@bendit": true, "bendit-flow@bendit": false },
+      permissions: DEV_READ,
     });
     expect(claudeArgs({ pluginDir: "/repo", unattended: true })).toEqual([
       "--settings",
-      JSON.stringify({ ...SESSION_KEYS, enabledPlugins: { "bendit-flow@bendit": false } }),
-      "--add-dir",
-      "/repo",
+      JSON.stringify({
+        ...SESSION_KEYS,
+        enabledPlugins: { "bendit-flow@bendit": false },
+        permissions: DEV_READ,
+      }),
       "--plugin-dir",
       "/repo",
     ]);
@@ -158,7 +159,7 @@ describe("claudeArgs", () => {
     }
   });
 
-  test("SC707: hooks, the plugin switch and both session keys share exactly one --settings, followed by --add-dir /repo, --plugin-dir /repo and go", () => {
+  test("SC707: hooks, the plugin switch and both session keys share exactly one --settings, followed by --plugin-dir /repo and go", () => {
     const orchestrateArgv = ["/b", "orchestrate"];
     const args = claudeArgs({
       orchestrateArgv,
@@ -166,19 +167,12 @@ describe("claudeArgs", () => {
       prompt: "go",
       unattended: true,
     });
-    expect(args).toEqual([
-      "--settings",
-      expect.any(String),
-      "--add-dir",
-      "/repo",
-      "--plugin-dir",
-      "/repo",
-      "go",
-    ]);
+    expect(args).toEqual(["--settings", expect.any(String), "--plugin-dir", "/repo", "go"]);
     expect(JSON.parse(args[1] ?? "")).toEqual({
       ...SESSION_KEYS,
       ...claudeSettings(orchestrateArgv),
       enabledPlugins: { "bendit@bendit": true, "bendit-flow@bendit": false },
+      permissions: DEV_READ,
     });
   });
 });

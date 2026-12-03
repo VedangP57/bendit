@@ -33,7 +33,7 @@ const openAgent = (agent: "claude" | "codex", args: readonly string[]) => {
 };
 
 describe("bendit-flow claude|codex", () => {
-  test("SC68: bendit-flow claude --resume abc --help opens Claude with a shim under BENDIT_FLOW_HOME/shims first on PATH, the repo as --add-dir and --plugin-dir, the user's arguments, and its exit code", () => {
+  test("SC68: bendit-flow claude --resume abc --help opens Claude with a shim under BENDIT_FLOW_HOME/shims first on PATH, the repo as --plugin-dir with reads under it allowed (no --add-dir), the user's arguments, and its exit code", () => {
     const ran = openAgent("claude", ["--resume", "abc", "--help"]);
     expect(ran.code).toBe(3);
     expect(dirname(ran.firstPath)).toBe(join(ran.home, "shims"));
@@ -41,9 +41,8 @@ describe("bendit-flow claude|codex", () => {
       "--settings",
       JSON.stringify({
         enabledPlugins: { "bendit-flow@bendit": false },
+        permissions: { allow: [`Read(/${realpathSync(REPO_ROOT)}/**)`] },
       }),
-      "--add-dir",
-      realpathSync(REPO_ROOT),
       "--plugin-dir",
       realpathSync(REPO_ROOT),
       "--resume",

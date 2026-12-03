@@ -232,6 +232,10 @@ export const runCommand = () => {
     .option("--no-attach", "do not attach to the session's terminal once it starts")
     .option("--config <file>", "orchestrate config file the run reads (default: the checkout's)")
     .option("--no-open", "do not open the run's page in the browser")
+    .option(
+      "--after <run>",
+      "queue the run: start it only once this run (an id, or a run name in the project) completes",
+    )
     .action(async (workflowArg, opts, command) => {
       const log = commandLog("run");
       const cwd = process.cwd();
@@ -246,7 +250,7 @@ export const runCommand = () => {
       const target = typed ?? (await localTarget(client, { workflow: workflowArg, opts, cwd }));
       if (!target.ok) return fail(target.error);
 
-      const result = await client.run({
+      const body = {
         ...target.value,
         inputs: {
           ...(opts.prompt === undefined ? {} : { prompt: opts.prompt }),
@@ -255,7 +259,19 @@ export const runCommand = () => {
         // Nobody sits at a remote run's terminal, so by default no stage waits for an answer.
         policies: remote ? { interaction: false, ...cliPolicies.value } : cliPolicies.value,
         ...(opts.name === undefined ? {} : { name: opts.name }),
-      });
+      };
+      // A queued run has no session yet: nothing to attach to or open.
+      if (opts.after !== undefined) {
+        const queued = await client.queue({ ...body, after: opts.after });
+        if (!queued.ok) return fail(startError(queued.error));
+        const { run, queued: waits, view } = queued.value;
+        log.info({ runId: run.id, after: waits.after }, "run queued");
+        console.log(
+          `${run.id}\nqueued, after ${waits.after}: it starts when that run completes\nview: ${view}`,
+        );
+        return;
+      }
+      const result = await client.run(body);
       if (!result.ok) return fail(startError(result.error));
       const { run } = result.value;
       const { terminal } = run;

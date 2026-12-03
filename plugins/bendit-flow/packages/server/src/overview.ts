@@ -25,6 +25,10 @@ import { type WaitingDialog, waitingDialog } from "./dialogs.ts";
 export const RunStatusSchema = z.enum([
   ...StateSchema.shape.status.options,
   "starting",
+  // waiting in the queue for the run it was started --after (queue.ts)
+  "queued",
+  // dropped from the queue: the run it waited on did not complete
+  "not-started",
   "gone",
   "missing",
   "unreadable",
@@ -54,6 +58,8 @@ export type RunSummary = Readonly<{
   startedBy: StartedBy | null;
   // the Claude dialog its session has sat at for 30 s or more (dialogs.ts); null for none
   dialog: WaitingDialog | null;
+  // a run started --after another: the run it waits on, and why it waits or did not start
+  queued: Readonly<{ after: string; reason: string | null }> | null;
 }>;
 
 // user is null for a Slack member linked to no bendit-flow user.
@@ -110,13 +116,16 @@ const UNLINKED: StartedBy = {
   email: null,
 };
 
-type UsersById = Readonly<Record<string, User>>;
+export type UsersById = Readonly<Record<string, User>>;
 
 export const usersById = async (storage: IStorage): Promise<UsersById> =>
   Object.fromEntries(await storage.users.list());
 
 // A user removed since still shows by id, so the run keeps an owner.
-const resolveStartedBy = (run: WorkflowRun, users: UsersById): StartedBy | null => {
+export const resolveStartedBy = (
+  run: Pick<WorkflowRun, "source" | "user">,
+  users: UsersById,
+): StartedBy | null => {
   const { user } = run;
   if (user === undefined) return run.source === "slack" ? UNLINKED : null;
   const found = users[user];
@@ -166,6 +175,7 @@ export const summarizeRun = (
     policies: run.policies ?? resolvePolicies({}),
     startedBy: resolveStartedBy(run, users),
     dialog,
+    queued: null,
   };
   // A run names itself at init; a session gone before that (closed at a Claude dialog, say)
   // never will, so the run is gone rather than starting for good.

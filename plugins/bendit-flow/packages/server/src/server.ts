@@ -28,6 +28,8 @@ import { startDialogWatch, stopDialogWatch } from "./dialogs.ts";
 import { identityRoutes, missingSignInKeys, requireCaller } from "./identity.ts";
 import { CLONE_TIMEOUT_MS } from "./projects.ts";
 import { isGated, pidPath, portPath, publicOrigin, readPort, serverDomain } from "./protocol.ts";
+import { startQueue, stopQueue } from "./queue.ts";
+import { runQueue } from "./run.ts";
 import { startSessionSync, stopSessionSync } from "./session-sync.ts";
 import { slackHookRoutes } from "./slack.ts";
 import { startScheduler, stopScheduler } from "./trigger.ts";
@@ -216,6 +218,20 @@ export const startServer = async ({
     log: log.child({ component: "session-sync" }),
     read: readSession,
   });
+  startQueue(
+    () =>
+      runQueue({
+        storage,
+        providerFor,
+        host,
+        home,
+        publicOrigin: origin,
+        checkCheckout,
+        git,
+        log,
+      }),
+    log.child({ component: "queue" }),
+  );
   startDialogWatch(
     { storage, host, now: () => Date.now() },
     log.child({ component: "dialog-watch" }),
@@ -250,6 +266,7 @@ export const startServer = async ({
     await stopScheduler();
     await stopSessionSync();
     await stopDialogWatch();
+    await stopQueue();
     await closeSessionReaders();
     // The live streams and terminal sockets never finish on their own; end them first. stop()
     // then resolves once the other in-flight requests finish, so a run still launching gets

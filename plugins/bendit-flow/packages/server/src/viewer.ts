@@ -38,7 +38,6 @@ import AUDITS_HTML from "./audits.html" with { type: "text" };
 import { isAgentAlive, lastDelivery, readStateOrNull, scheduleDelivery } from "./delivery.ts";
 import { waitingDialog } from "./dialogs.ts";
 import {
-  listRunSummaries,
   listSteps,
   type RunFiles,
   readRunFiles,
@@ -49,6 +48,7 @@ import {
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
 import SHARED_SOURCE from "./page-shared.ts" with { type: "text" };
 import { publicOrigin } from "./protocol.ts";
+import { listAllRuns } from "./queue.ts";
 import RUNS_HTML from "./runs.html" with { type: "text" };
 import VIEWER_HTML from "./viewer.html" with { type: "text" };
 
@@ -72,6 +72,8 @@ export type ViewerDeps = Readonly<{
   now: () => Date;
   // Aborted when the server stops, so the live streams end instead of holding it open.
   stopping: AbortSignal;
+  // the server's home, where queued runs wait (queue.ts); without one the list has none
+  home?: string;
 }>;
 export type FileType = "md" | "html" | "image" | "text" | "binary";
 export type ArtifactEntry = Readonly<{
@@ -528,7 +530,7 @@ const streamRuns = async (stream: SSEStreamingApi, deps: ViewerDeps): Promise<vo
   let sent = "";
   while (!stream.aborted && !deps.stopping.aborted) {
     const json = JSON.stringify({
-      runs: await listRunSummaries(deps.storage, deps.host),
+      runs: await listAllRuns(deps.storage, deps.host, deps.home),
     });
     if (json !== sent) {
       sent = json;
@@ -542,7 +544,9 @@ const streamRuns = async (stream: SSEStreamingApi, deps: ViewerDeps): Promise<vo
 export const viewerRoutes = (deps: ViewerDeps) =>
   new Hono()
     .get("/", (c) => c.html(RUNS_PAGE))
-    .get("/runs", async (c) => c.json({ runs: await listRunSummaries(deps.storage, deps.host) }))
+    .get("/runs", async (c) =>
+      c.json({ runs: await listAllRuns(deps.storage, deps.host, deps.home) }),
+    )
     .get("/audits", (c) => c.html(AUDITS_PAGE))
     .get("/stream", (c) => streamSSE(c, (stream) => streamRuns(stream, deps)))
     .get("/runs/:id", (c) => c.html(VIEWER_PAGE))

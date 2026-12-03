@@ -197,6 +197,16 @@ own data.
   self-check "gave no verdict". It now fails with `bendit <version> is older
   than bendit-flow needs (0.6.0 or newer); update bendit: claude plugin update
   bendit@bendit`, and a run still refuses to start.
+- **bendit-flow runs tasks one after another: `bendit-flow run … --after
+  RUN`.** The run is queued (in the server's home, `queue.json`) and the
+  server starts it once the run it names (an id, or a run name in the
+  project, queued or just started) completes. Several runs may wait on one,
+  and chains work (A → B → C). If that run fails, is cancelled, is removed or
+  never starts, the queued run does not start and `ls` and the dashboard say
+  why ("not started, after r-…"); while that run has lost its session the
+  queued run waits and says so. Queued runs show as "queued, after r-…";
+  `bendit-flow rm r-…` takes one out. The README's "Run several tasks" shows
+  lanes with `--after`.
 - **bendit-flow shows a session stopped at a Claude dialog under "Needs
   you".** The server reads each live run's terminal every few seconds; once
   one has sat at a Claude dialog (folder trust, "Adding a new directory",

@@ -1066,6 +1066,51 @@ describe("bendit-flow run", () => {
   );
 });
 
+describe("bendit-flow run --after", () => {
+  test(
+    "queues the run after one by id; ls shows it queued after that run; an unknown run is refused and nothing is queued",
+    () => {
+      const repo = makeRepo();
+      const { env } = makeEnv();
+      const first = benditFlow(
+        repo,
+        env,
+        "run",
+        "ok.yaml",
+        "--prompt",
+        "a",
+        "--no-attach",
+        "--no-open",
+      );
+      expect(first.code).toBe(0);
+      const firstId = first.stdout.trim().split("\n")[0] ?? "";
+
+      const queued = benditFlow(repo, env, "run", "ok.yaml", "--prompt", "b", "--after", firstId);
+      expect(queued.stderr).toBe("");
+      expect(queued.code).toBe(0);
+      const [queuedId = "", line] = queued.stdout.trim().split("\n");
+      expect(queuedId).toMatch(/^r-[0-9a-f]{8}$/);
+      expect(line).toBe(`queued, after ${firstId}: it starts when that run completes`);
+
+      const listed = JSON.parse(benditFlow(repo, env, "ls", "--json").stdout) as {
+        runs: { id: string; status: string; queued: { after: string } | null }[];
+      };
+      expect(listed.runs.find((r) => r.id === queuedId)).toMatchObject({
+        status: "queued",
+        queued: { after: firstId },
+      });
+
+      const unknown = benditFlow(repo, env, "run", "ok.yaml", "--prompt", "c", "--after", "nope");
+      expect(unknown.code).toBe(1);
+      expect(unknown.stderr).toContain('no run named "nope"');
+      const after = JSON.parse(benditFlow(repo, env, "ls", "--json").stdout) as { total: number };
+      expect(after.total).toBe(2);
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+});
+
 describe("bendit-flow resume", () => {
   test(
     "bendit-flow resume NAME for no such run hints at --run-id",
@@ -1612,6 +1657,46 @@ describe("bendit-flow --remote", () => {
         ].join("\n"),
       );
       expect(status.stderr.trim()).toBe(warning);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a remote run --after queues it on the server and prints its id, the run it waits on and the dashboard",
+    async () => {
+      const server = fakeRemote({
+        "POST /api/runs/queue": () =>
+          Response.json(
+            {
+              run: { id: "r-2", terminal: null },
+              attach: [],
+              view: "https://bendit-flow.example.com/",
+              queued: { after: "r-1a2b3c4d" },
+            },
+            { status: 201 },
+          ),
+      });
+      const args = ["run", "task", "--project", "web", "--prompt", "next", "--after", "fix-login"];
+
+      const run = await remoteBenditFlow(server.url, args);
+
+      expect(run.stderr).toBe("");
+      expect(run.code).toBe(0);
+      expect(routeCalls(server.seen)).toEqual([
+        {
+          request: "POST /api/runs/queue",
+          body: {
+            project: "web",
+            workflow: "task",
+            inputs: { prompt: "next" },
+            policies: { interaction: false },
+            after: "fix-login",
+          },
+        },
+      ]);
+      expect(run.stdout).toBe(
+        "r-2\nqueued, after r-1a2b3c4d: it starts when that run completes\nview: https://bendit-flow.example.com/\n",
+      );
     },
     TIMEOUT_MS,
   );

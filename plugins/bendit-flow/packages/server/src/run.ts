@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import {
@@ -67,13 +66,15 @@ import { Hono } from "hono";
 import { compress } from "hono/compress";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
 import { isAgentAlive, readStateOrNull, scheduleDelivery } from "./delivery.ts";
-import { forgetFinishedRun, type ListedRun, listRunSummaries, ownerMatches } from "./overview.ts";
+import { forgetFinishedRun, type ListedRun, ownerMatches } from "./overview.ts";
 import { deleteRun, holdsCheckout, pickProject, refuseBody } from "./projects.ts";
 import {
   type DoctorBody,
   DoctorBodySchema,
   isGated,
   ListRunsQuerySchema,
+  type QueueRunBody,
+  QueueRunBodySchema,
   type ResumeRunBody,
   ResumeRunBodySchema,
   type RetryRunBody,
@@ -83,6 +84,16 @@ import {
   type StartRunBody,
   StartRunBodySchema,
 } from "./protocol.ts";
+import {
+  addQueued,
+  listAllRuns,
+  newRunId,
+  queuedRuns,
+  queueTick,
+  rememberStartedName,
+  removeQueued,
+  startedNames,
+} from "./queue.ts";
 // A type import only: server.ts imports app.ts, which imports this file.
 import type { CheckCheckout } from "./server.ts";
 
@@ -180,6 +191,8 @@ export type LaunchError = Readonly<{
 }>;
 
 export type LaunchRequest = Readonly<{
+  // the id a queued run was given when it was queued; a new one otherwise
+  id?: string;
   plan: WorkflowPlan;
   workflowPath: string;
   // the project the run belongs to; cwd is that project's folder
@@ -242,7 +255,7 @@ export const launchRun = async (
   const threaded = threadEnv(request.thread, notifier);
 
   const provider = deps.providerFor(agent);
-  const id = `r-${randomBytes(4).toString("hex")}`;
+  const id = request.id ?? newRunId();
   const runLog = log.child({ runId: id });
   // Saved before the agent starts: its first step is `orchestrate init`, which must find the run.
   const pending: RunDraft = {
@@ -305,6 +318,12 @@ export const launchRun = async (
 
   const { terminalName, terminal } = launched.value;
   await deps.storage.runs.setTerminal(id, terminalName);
+  if (name !== undefined) {
+    const unnamed = new Set(
+      (await deps.storage.runs.listRuns()).filter((r) => r.name === null).map((r) => r.id),
+    );
+    await rememberStartedName(deps.home, id, name, (known) => unnamed.has(known));
+  }
   const run = (await deps.storage.runs.findRun(id)) ?? { ...pending, cwd, terminal: terminalName };
   runLog.info({ workflow, cwd, agent, terminalName }, "run started");
   return {
@@ -323,6 +342,8 @@ export const launchRun = async (
 export type RunSource = NonNullable<WorkflowRun["source"]>;
 
 export type StartExtra = Readonly<{
+  // a queued run's id, kept when it starts
+  id?: string;
   source: RunSource;
   permissionMode?: PermissionMode;
   thread?: ChatThread;
@@ -370,9 +391,10 @@ export const startProjectRun = async (
   const config = body.config === undefined ? null : resolve(cwd, body.config);
   const compiled = await compileWorkflow(body.workflow, cwd, config);
   if (!compiled.ok) return refused(400, "bad-request", compiled.error);
-  const { permissionMode, stillWanted, thread, source, user } = extra;
+  const { permissionMode, stillWanted, thread, source, user, id } = extra;
   return launchRun(
     {
+      ...(id === undefined ? {} : { id }),
       ...compiled.value,
       project: project.value.name,
       cwd,
@@ -403,14 +425,94 @@ export const startProjectRun = async (
   );
 };
 
-const startRun = async (
+// The run AFTER names: a run id, stored or queued, or a run name in the project: a named run's
+// first, then one started with that name and not named yet, then a queued run's.
+const resolveAfter = async (
+  deps: RunDeps,
+  project: Readonly<{ name: string; path: string }>,
+  after: string,
+): Promise<Result<string>> => {
+  const queued = await queuedRuns(deps.home);
+  if (queued.some((entry) => entry.id === after)) return { ok: true, value: after };
+  if ((await deps.storage.runs.findRun(after)) !== undefined) return { ok: true, value: after };
+  // the project's run of that name; its folder may be gone, it still ended one way or another
+  const named = (await deps.storage.runs.findRunsByName(after)).find(
+    (run) => run.project === project.name,
+  );
+  if (named !== undefined) return { ok: true, value: named.id };
+  const startedAs = await startedNames(deps.home);
+  const starting = (await deps.storage.runs.listRuns()).find(
+    (run) => run.project === project.name && run.name === null && startedAs[run.id] === after,
+  );
+  if (starting !== undefined) return { ok: true, value: starting.id };
+  const byName = queued.find(
+    (entry) => entry.body.project === project.name && entry.body.name === after,
+  );
+  if (byName !== undefined) return { ok: true, value: byName.id };
+  return {
+    ok: false,
+    error: `no run named "${after}" in project ${project.name}, no run with that id, and no queued run by that name`,
+  };
+};
+
+type QueueReply = Readonly<{
+  run: Readonly<{ id: string; terminal: null }>;
+  attach: readonly string[];
+  view: string;
+  queued: Readonly<{ after: string }>;
+}>;
+
+// bendit-flow run --after: the start is checked as far as it can be now (the project, the
+// workflow) and queued; the queue loop starts it once the run it names completes.
+const queueRun = async (
+  { after, ...body }: QueueRunBody,
+  deps: RunDeps,
+  extra: Readonly<{ source: RunSource; user?: string }>,
+): Promise<Result<QueueReply, LaunchError>> => {
+  const project = await pickProject(deps.storage, deps.home, body.project);
+  if (!project.ok) return refused(400, "bad-request", project.error);
+  const config = body.config === undefined ? null : resolve(project.value.path, body.config);
+  const compiled = await compileWorkflow(body.workflow, project.value.path, config);
+  if (!compiled.ok) return refused(400, "bad-request", compiled.error);
+  const waitsOn = await resolveAfter(deps, project.value, after);
+  if (!waitsOn.ok) return refused(409, "conflict", waitsOn.error);
+  const id = newRunId();
+  await addQueued(deps.home, {
+    id,
+    after: waitsOn.value,
+    body,
+    source: extra.source,
+    ...(extra.user === undefined ? {} : { user: extra.user }),
+    createdAt: new Date().toISOString(),
+  });
+  return {
+    ok: true,
+    value: {
+      run: { id, terminal: null },
+      attach: [],
+      view: `${deps.publicOrigin}/`,
+      queued: { after: waitsOn.value },
+    },
+  };
+};
+
+// One pass of the queue: runs whose run completed start as POST /runs would start them.
+export const runQueue = (deps: RunDeps & GitDeps & Readonly<{ log: ILogger }>): Promise<void> => {
+  const log = deps.log.child({ component: "queue" });
+  return queueTick({ ...deps, log }, async (body, extra) => {
+    const started = await startProjectRun(body, deps, log, extra);
+    return started.ok ? started : { ok: false, error: { message: started.error.message } };
+  });
+};
+
+// THE OPT-IN KEY (sdk policies.ts): on a server with no sign-in, any local caller -- the agent
+// included -- reaches the start routes, so an opt-in it turns on needs the person's key or their
+// home's ALLOW_API_OPT_INS=true. A gated server has already checked who is calling.
+const optInRefusal = (
   c: Context<{ Variables: Vars }>,
-  deps: RunDeps & GitDeps,
-  body: StartRunBody,
+  deps: RunDeps,
+  body: Pick<StartRunBody, "policies">,
 ) => {
-  // THE OPT-IN KEY (sdk policies.ts): on a server with no sign-in, any local caller -- the agent
-  // included -- reaches this route, so an opt-in it turns on needs the person's key or their
-  // home's ALLOW_API_OPT_INS=true. A gated server has already checked who is calling.
   const asked = optInsTurnedOn(body.policies);
   if (
     asked.length > 0 &&
@@ -426,6 +528,35 @@ const startRun = async (
         `(run it yourself in a terminal) or with ${API_OPT_INS_KEY}=true in your bendit-flow home's .env`,
     );
   }
+  return null;
+};
+
+const postQueue = async (c: Context<{ Variables: Vars }>, deps: RunDeps, body: QueueRunBody) => {
+  // The same key as a start: the queue starts the run later with these policies.
+  const forbidden = optInRefusal(c, deps, body);
+  if (forbidden !== null) return forbidden;
+  const user = c.get("caller")?.userId;
+  const queued = await queueRun(body, deps, {
+    source: "api",
+    ...(user === undefined ? {} : { user }),
+  });
+  if (!queued.ok) {
+    const { status, code, message } = queued.error;
+    return errorResponse(c, status, code, message);
+  }
+  c.get("log")
+    .child({ component: "runs", runId: queued.value.run.id })
+    .info({ after: queued.value.queued.after }, "run queued");
+  return c.json(queued.value, 201);
+};
+
+const startRun = async (
+  c: Context<{ Variables: Vars }>,
+  deps: RunDeps & GitDeps,
+  body: StartRunBody,
+) => {
+  const forbidden = optInRefusal(c, deps, body);
+  if (forbidden !== null) return forbidden;
   const user = c.get("caller")?.userId;
   const launched = await startProjectRun(body, deps, c.get("log").child({ component: "runs" }), {
     source: "api",
@@ -646,7 +777,7 @@ const listRuns = async (c: Context<{ Variables: Vars }>, deps: RunDeps, query: R
   }
   const projectAt = (cwd: string): string | null =>
     projects.find(([, project]) => project.path === cwd)?.[0] ?? null;
-  const listed: readonly ListedRun[] = (await listRunSummaries(deps.storage, deps.host)).map(
+  const listed: readonly ListedRun[] = (await listAllRuns(deps.storage, deps.host, deps.home)).map(
     (run) => ({ ...run, project: projectAt(run.cwd) }),
   );
   const matched = listed.filter(
@@ -666,7 +797,14 @@ const removeRun = async (
   id: string,
 ) => {
   const run = await deps.storage.runs.findRun(id);
-  if (run === undefined) return errorResponse(c, 404, "not-found", `no run with id ${id}`);
+  if (run === undefined) {
+    // A queued run has nothing yet but its place in the queue.
+    if (await removeQueued(deps.home, id)) {
+      c.get("log").child({ component: "runs", runId: id }).info({}, "queued run removed");
+      return c.json({ removed: id }, 200);
+    }
+    return errorResponse(c, 404, "not-found", `no run with id ${id}`);
+  }
   if (await holdsCheckout(deps.storage, run, deps.host)) {
     return conflict(
       c,
@@ -687,6 +825,13 @@ export const runRoutes = (deps: RunDeps & GitDeps & SessionDeps) =>
         result.success ? undefined : refuseBody(c, result.error),
       ),
       (c) => startRun(c, deps, c.req.valid("json")),
+    )
+    .post(
+      "/queue",
+      zValidator("json", QueueRunBodySchema, (result, c) =>
+        result.success ? undefined : refuseBody(c, result.error),
+      ),
+      (c) => postQueue(c, deps, c.req.valid("json")),
     )
     .post("/resume", jsonBody(ResumeRunBodySchema), (c) =>
       relaunchRun(c, deps, c.req.valid("json")),

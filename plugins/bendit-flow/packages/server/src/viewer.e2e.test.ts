@@ -1188,9 +1188,10 @@ describe("runs page in a browser", () => {
 
 // The owner's real run: sessions stopped at Claude's trust screen before init, and the runs page
 // showed them as "starting" with nothing under Needs you.
-describe("runs page: a session at a Claude dialog", () => {
+describe("runs page: a session at a Claude dialog, and a run queued after it", () => {
   let viewer: Readonly<{ origin: string; stop: () => Promise<void> }>;
   const storage: IStorage = memoryStorage();
+  const home = tempDir();
   const TRUST = `${"─".repeat(40)}\n Adding a new directory:\n\n /src/plugins/bendit-flow\n\n Is this a directory you created or one you trust?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit`;
 
   beforeAll(async () => {
@@ -1212,6 +1213,15 @@ describe("runs page: a session at a Claude dialog", () => {
     const { host } = fakeHost(TRUST);
     // seen 31 s ago, as the server's watch would have
     await watchDialogs({ storage, host, now: () => Date.now() - DIALOG_MS - 1000 });
+    // and a run queued after it, as bendit-flow run --after r-d1a10901 leaves one
+    const queued = {
+      id: "r-0e0e0e0e",
+      after: "r-d1a10901",
+      body: { project: "demo", workflow: "/w.yaml", inputs: { prompt: "next" } },
+      source: "api",
+      createdAt: new Date().toISOString(),
+    };
+    writeFileSync(join(home, "queue.json"), JSON.stringify([queued]));
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -1224,6 +1234,7 @@ describe("runs page: a session at a Claude dialog", () => {
         storage,
         stopping: new AbortController().signal,
         openInEditor: () => ({ ok: true, value: null }),
+        home,
       }).fetch,
     });
     viewer = { origin: `http://localhost:${server.port}`, stop: () => server.stop(true) };
@@ -1243,6 +1254,19 @@ describe("runs page: a session at a Claude dialog", () => {
     const needs =
       "[...document.querySelectorAll('#tabs .tab')].find((t) => t.textContent.startsWith('Needs you')).querySelector('.n').textContent";
     expect(await evaluate(needs)).toBe("1");
+  }, 60000);
+
+  test("the queued run shows as a card that says which run it waits on, with no link to a page it does not have yet", async () => {
+    await page.goto(viewer.origin);
+    await until(
+      "[...document.querySelectorAll('#list .card')].some((c) => c.textContent.includes('queued, after r-d1a10901'))",
+    );
+    const card =
+      "[...document.querySelectorAll('#list .card')].find((c) => c.textContent.includes('queued, after'))";
+    expect(await evaluate(`${card}.querySelector('a.open')`)).toBeNull();
+    expect(String(await evaluate(`${card}.querySelector('button.copy').title`))).toBe(
+      "bendit-flow rm r-0e0e0e0e",
+    );
   }, 60000);
 });
 

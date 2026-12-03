@@ -103,3 +103,25 @@ test("a run waiting at a Claude dialog is listed under 'Needs you' with its firs
     "Needs you",
   );
 });
+
+test("a queued run's status names the run it waits on, and a run that did not start says why under the table", () => {
+  const waiting = {
+    ...run("r-0000000b", "demo"),
+    status: "queued" as const,
+    queued: { after: "r-0000000a", reason: null },
+  };
+  const dropped = {
+    ...run("r-0000000c", "demo"),
+    status: "not-started" as const,
+    queued: { after: "r-0000000a", reason: "r-0000000a failed, so this run did not start" },
+  };
+  const list = { runs: [waiting, dropped], total: 2 };
+  const plain = renderRuns(list, NO_FLAGS, false).split("\n");
+  expect(plain[1]?.split(/\s{2,}/)[4]).toBe("queued, after r-0000000a");
+  expect(plain[2]?.split(/\s{2,}/)[4]).toBe("not started, after r-0000000a");
+  const lines = renderRuns(list, NO_FLAGS, true).split("\n");
+  expect(lines.slice(-2)).toEqual([
+    "Queued:",
+    "  r-0000000c  r-0000000a failed, so this run did not start",
+  ]);
+});

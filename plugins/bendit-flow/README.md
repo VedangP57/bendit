@@ -178,6 +178,27 @@ bendit-flow view RUN_NAME      # reopen the run's page in the browser
 
 [One task, end to end](./docs/guide/05-one-task-end-to-end.md) follows a real run hop by hop and names the code behind each one.
 
+## Run several tasks
+
+Runs started together run side by side, each in its own session and worktree. To run tasks one after another instead, start each later one with `--after`: it is queued, and the server starts it only once the run it names completes. `--after` takes a run id or the name of a run in the same project, queued or not.
+
+Two lanes, each one task after another:
+
+```bash
+# lane 1
+bendit-flow run task --name issue-101 --prompt "Fix issue #101" --no-attach
+bendit-flow run task --name issue-102 --prompt "Fix issue #102" --after issue-101
+bendit-flow run task --name issue-103 --prompt "Fix issue #103" --after issue-102
+
+# lane 2, beside lane 1
+bendit-flow run task --name issue-201 --prompt "Fix issue #201" --no-attach
+bendit-flow run task --name issue-202 --prompt "Fix issue #202" --after issue-201
+```
+
+A queued run prints its id and `queued, after r-…`, and shows that way in `bendit-flow ls` and on the dashboard. Several runs may wait on the same run. If the run it waits on fails, is cancelled, is removed or never starts, the queued run does not start, and `ls` and the dashboard say why; every run queued after it stops the same way. While the run it waits on has lost its agent session, the queued run keeps waiting and says so: resume that run and the lane goes on. Take a queued run out of the queue with `bendit-flow rm r-…`.
+
+A run whose agent session sits at one of Claude's dialogs (a trust screen, a permission prompt) for more than 30 seconds shows under the dashboard's Needs you tab and in `bendit-flow ls`, with the dialog's first line and the attach command. bendit-flow never answers a dialog; attach and answer it yourself.
+
 ## Workflows
 
 A workflow is a YAML file of nodes. bendit-flow ships seven, `task`, `quick`, `regression`, `skill`, `pr-fix`, `test-audit`, the weekly unattended test audit, and `test-audit-apply`, which applies the audit fixes people accept. A bare name runs a shipped one, else one from the folder your config's `workflowPath` names; a path, or a name ending in `.yaml` or `.yml`, runs a file from your project. `bendit-flow orchestrate workflows` lists them all with their descriptions.
@@ -310,8 +331,8 @@ bendit-flow run task --prompt "…" --config /tmp/bendit-flow-local.yaml
 
 | Command | What it does |
 |---|---|
-| `bendit-flow run WORKFLOW` | Start a run. `--prompt TEXT` (when the workflow takes one), `--name`, `--input KEY=VALUE` (repeatable), `--config FILE`, `--no-attach`, `--no-open` |
-| `bendit-flow attach [NAME]` | Attach to a run's agent terminal. `--run-id ID`, `--print` |
+| `bendit-flow run WORKFLOW` | Start a run. `--prompt TEXT` (when the workflow takes one), `--name`, `--input KEY=VALUE` (repeatable), `--config FILE`, `--no-attach`, `--no-open`, `--after RUN` (queue it until that run completes) |
+| `bendit-flow attach [NAME]` | Attach to a run's agent terminal. `--run-id ID` (or the id as NAME), `--print` |
 | `bendit-flow view [NAME]` | Open a run's page in the browser. `--run-id ID`, `--print` |
 | `bendit-flow pack [NAME]` | Zip a run's `.bendit-flow/NAME` folder into `.bendit-flow/NAME.zip` and print the zip's path. `--run-id ID` |
 | `bendit-flow ls` | List runs, newest 20 first, across every project. `--limit N`, `--all`, `--project NAME`, `--status S1,S2`, `--json`; works with `--remote` |

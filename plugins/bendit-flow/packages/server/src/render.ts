@@ -52,7 +52,7 @@ export type RunRow = Pick<
   "id" | "name" | "project" | "workflow" | "status" | "steps" | "startedAt"
 > &
   // optional: a server from before the dialog watch sends none
-  Partial<Pick<ListedRun, "dialog">>;
+  Partial<Pick<ListedRun, "dialog" | "queued">>;
 export type RunList = Readonly<{ runs: readonly RunRow[]; total: number }>;
 // The flags a run list was asked with, as typed.
 export type RunFlags = Readonly<{ project: string | undefined; status: string | undefined }>;
@@ -61,6 +61,12 @@ const NO_RUNS = "No runs yet. Start one with bendit-flow run";
 const NO_MATCH = "No runs match";
 const MORE_HINT = "Use --limit N or --all to see more";
 
+// A queued run's status names the run it waits on: "queued, after r-…".
+const statusCell = (run: RunRow): string =>
+  run.queued == null
+    ? run.status
+    : `${run.status === "queued" ? "queued" : "not started"}, after ${run.queued.after}`;
+
 export const runTable = (runs: readonly RunRow[]): Table => ({
   headers: ["ID", "NAME", "PROJECT", "WORKFLOW", "STATUS", "STEPS", "STARTED (UTC)"],
   rows: runs.map((run) => [
@@ -68,7 +74,7 @@ export const runTable = (runs: readonly RunRow[]): Table => ({
     run.name ?? "-",
     run.project ?? "-",
     run.workflow,
-    run.status,
+    statusCell(run),
     `${run.steps.done}/${run.steps.total ?? "?"}`,
     shortTime(run.startedAt),
   ]),
@@ -105,6 +111,14 @@ const needsYouLines = (runs: readonly RunRow[]): readonly string[] => {
   return waiting.length === 0 ? [] : ["Needs you:", ...waiting];
 };
 
+// Why a queued run waits, or did not start, when there is a reason to give.
+const queuedLines = (runs: readonly RunRow[]): readonly string[] => {
+  const reasons = runs.flatMap((run) =>
+    run.queued?.reason == null ? [] : [`  ${run.id}  ${run.queued.reason}`],
+  );
+  return reasons.length === 0 ? [] : ["Queued:", ...reasons];
+};
+
 // A script reads the plain table, so the Needs you lines are for a terminal only.
 export const renderRuns = (list: RunList, flags: RunFlags, terminal: boolean): string => {
   if (!terminal) return renderTable(runTable(list.runs));
@@ -115,6 +129,7 @@ export const renderRuns = (list: RunList, flags: RunFlags, terminal: boolean): s
     renderTable(runTable(list.runs)),
     ...(cut ? [MORE_HINT] : []),
     ...needsYouLines(list.runs),
+    ...queuedLines(list.runs),
   ].join("\n");
 };
 

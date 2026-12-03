@@ -139,6 +139,8 @@ import { checkSignedIn, formatDuration, RUN_STATUS_WORDS } from "/assets/shared.
 // tab: the status tab that counts the run. An unknown status falls back to UNKNOWN.
 const STATUS = {
   starting: { section: "active", tab: "active", tone: "muted", glyph: "○" },
+  queued: { section: "active", tab: "active", tone: "muted", glyph: "…" },
+  "not-started": { section: "recent", tab: "failed", tone: "del", glyph: "⊘" },
   running: { section: "active", tab: "active", tone: "info", glyph: "●" },
   blocked: { section: "active", tab: "needs", tone: "warn", glyph: "✋" },
   completed: { section: "recent", tab: "done", tone: "ok", glyph: "✓" },
@@ -209,6 +211,8 @@ const relaunchCommand = (run) => {
   if (run.dialog != null) return run.dialog.attach;
   // gone before init: nothing to attach to or resume, only to remove (or start again)
   if (run.status === "gone" && run.name === null) return `bendit-flow rm ${run.id}`;
+  // a queued run has no session yet; it can only be taken out of the queue
+  if (run.queued != null) return `bendit-flow rm ${run.id}`;
   if (run.status === "failed") return `bendit-flow retry --run-id ${run.id}`;
   if (ENDED.has(run.status)) return `bendit-flow resume --run-id ${run.id}`;
   return `bendit-flow attach --run-id ${run.id}`;
@@ -228,8 +232,14 @@ const copyButton = (run) => {
   return button;
 };
 
+// A queued run has no page until it starts.
 const openLink = (run, className = "open") =>
-  el("a", { className, href: `/runs/${encodeURIComponent(run.id)}`, textContent: displayName(run) });
+  run.queued != null
+    ? el("span", { className, textContent: displayName(run) })
+    : el("a", { className, href: `/runs/${encodeURIComponent(run.id)}`, textContent: displayName(run) });
+
+const queuedText = (run) =>
+  `${run.status === "queued" ? "queued" : "not started"}, after ${run.queued.after}${run.queued.reason === null ? "" : ` — ${run.queued.reason}`}`;
 
 const statusMark = (run) => {
   const status = statusOf(run);
@@ -288,6 +298,7 @@ const card = (run, now) => {
   if (run.prompt !== null) node.append(el("div", { className: "prompt", textContent: `“${run.prompt}”`, title: run.prompt }));
   if (run.blocker !== null) node.append(el("div", { className: "blocker", textContent: blockerText(run.blocker) }));
   if (run.dialog != null) node.append(el("div", { className: "blocker", textContent: dialogText(run) }));
+  if (run.queued != null) node.append(el("div", { className: "now mono dim", textContent: queuedText(run) }));
   if (run.current !== null) {
     const now = [run.current, run.model ?? run.agent, run.tier].filter((part) => part !== null).join(" · ");
     node.append(el("div", { className: "now mono dim", textContent: `now: ${now}` }));
@@ -297,6 +308,11 @@ const card = (run, now) => {
 
 const resultCell = (run) => {
   if (run.pr?.startsWith("https://")) return el("span", { className: "wide" }, [prLink(run.pr)]);
+  if (run.queued != null) {
+    const queued = span("wide", queuedText(run));
+    queued.dataset.tone = statusOf(run).tone;
+    return queued;
+  }
   const cell = span("wide", run.status === "completed" ? "" : statusOf(run).label);
   cell.dataset.tone = statusOf(run).tone;
   return cell;

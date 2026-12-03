@@ -9,6 +9,8 @@ import type { AuditEventBody } from "./protocol.ts";
 
 export const RUN_STATUS_WORDS: Readonly<Record<RunStatus, string>> = {
   starting: "starting",
+  queued: "queued",
+  "not-started": "not started",
   running: "running",
   blocked: "needs you",
   completed: "done",

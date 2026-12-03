@@ -133,6 +133,11 @@ export const StartRunBodySchema = z.strictObject({
 });
 export type StartRunBody = z.infer<typeof StartRunBodySchema>;
 
+// POST /runs/queue: a start that waits until the run AFTER (a run id, or a run name in the
+// project) completes.
+export const QueueRunBodySchema = StartRunBodySchema.extend({ after: NonEmptyStringSchema });
+export type QueueRunBody = z.infer<typeof QueueRunBodySchema>;
+
 export const DoctorBodySchema = z.strictObject({
   project: SlugSchema,
   // a shipped workflow's name, or a workflow file resolved against the project's checkout

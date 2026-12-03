@@ -809,6 +809,20 @@ const sseReader = (res: Response) => {
 };
 
 describe("run stream", () => {
+  test("an unnamed run whose session is gone reads gone in the stream's summary, not starting", async () => {
+    const { app, storage, cwd } = await setup(undefined, false);
+    await seedRun(storage, { ...runRecord("r-closed", cwd, null), terminal: "claude-closed" });
+    const res = await app.request("/runs/r-closed/stream", { headers: { host: "localhost:4000" } });
+    const sse = sseReader(res);
+    try {
+      await sse.waitFor(
+        (e) => e.event === "summary" && (e.data as { status: string }).status === "gone",
+      );
+    } finally {
+      await sse.close();
+    }
+  });
+
   test("SC321 (SC30): the stream sends the run's state at once and again when something changes", async () => {
     const { app, storage, cwd } = await setup();
     await seedRun(storage, runRecord("r-late", cwd, null));

@@ -167,7 +167,9 @@ export const summarizeRun = (
     startedBy: resolveStartedBy(run, users),
     dialog,
   };
-  if (run.name === null) return { ...base, status: "starting" };
+  // A run names itself at init; a session gone before that (closed at a Claude dialog, say)
+  // never will, so the run is gone rather than starting for good.
+  if (run.name === null) return { ...base, status: agentAlive === false ? "gone" : "starting" };
   const { state } = files;
   if (state === null) return { ...base, status: files.hasRunDir ? "unreadable" : "missing" };
   const finished = Object.values(state.nodeRuns).filter((node) => node.status !== "running");
@@ -226,7 +228,8 @@ export const readRunFiles = async (storage: IStorage, run: WorkflowRun): Promise
   return files;
 };
 
-// Only a live run asks tmux, so a long history costs no terminal calls.
+// Only a live run, or one not named yet whose session started, asks tmux, so a long history costs
+// no terminal calls.
 const summarizeLive = async (
   storage: IStorage,
   run: WorkflowRun,
@@ -234,7 +237,9 @@ const summarizeLive = async (
   users: UsersById,
 ): Promise<RunSummary> => {
   const files = await readRunFiles(storage, run);
-  const live = files.state !== null && isRunLive(files.state.status);
+  const live =
+    (files.state !== null && isRunLive(files.state.status)) ||
+    (run.name === null && run.terminal !== null);
   return summarizeRun(
     run,
     files,

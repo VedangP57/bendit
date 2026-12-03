@@ -359,6 +359,11 @@ In plain words, what a review of bendit-flow found and this release closes:
   graded.
 
 ### Fixed
+- **A bendit-flow run whose session ended before it started reads "gone".**
+  A run whose agent session closed before `orchestrate init` named it (for
+  example at Claude's trust screen) stayed "starting" for good in `ls` and on
+  the dashboard. The server now asks tmux about such a run: a dead session
+  reads `gone` (dashboard: "agent gone", copy button `bendit-flow rm r-…`).
 - **`bendit-flow resume`, `retry`, `attach` and `rm` take a run id as their
   argument.** An argument shaped like a run id (`r-` and 8 hex digits) is
   read as `--run-id`; before, `resume r-1a2b3c4d` said "no run named". An

@@ -36,6 +36,7 @@ import * as z from "zod";
 import ANCHOR_SOURCE from "./anchor.ts" with { type: "text" };
 import AUDITS_HTML from "./audits.html" with { type: "text" };
 import { isAgentAlive, lastDelivery, readStateOrNull, scheduleDelivery } from "./delivery.ts";
+import { waitingDialog } from "./dialogs.ts";
 import {
   listRunSummaries,
   listSteps,
@@ -500,11 +501,22 @@ const streamRun = async (stream: SSEStreamingApi, deps: ViewerDeps, id: string):
       stamps = now;
       await sendChanged(stream, sent, "steps", stepsBody(runFiles));
     }
+    // A run not named yet whose session started is asked about too: gone before init is gone.
+    const unnamedAlive =
+      page.kind === "starting" && page.run.terminal !== null
+        ? await isAgentAlive(page.run, deps.host)
+        : null;
     await sendChanged(
       stream,
       sent,
       "summary",
-      summarizeRun(page.run, runFiles, agentAlive, await usersById(deps.storage)),
+      summarizeRun(
+        page.run,
+        runFiles,
+        agentAlive ?? unnamedAlive,
+        await usersById(deps.storage),
+        waitingDialog(page.run.id),
+      ),
     );
     await sendChanged(stream, sent, "agent", agentStatus(page.run.id, agentAlive));
     await sendChanged(stream, sent, "comments", await commentsBody(deps, page));

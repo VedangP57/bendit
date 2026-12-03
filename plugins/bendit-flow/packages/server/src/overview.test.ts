@@ -6,7 +6,14 @@ import { type Workflow, WorkflowSchema } from "@bendit-flow/core";
 import type { Blocker, NodeRun, SavedPolicies, State, WorkflowRun } from "@bendit-flow/sdk";
 import { runDirOf } from "@bendit-flow/sdk";
 import { memoryStorage } from "@bendit-flow/sdk/internal";
-import { listSteps, ownerMatches, readRunFiles, summarizeRun } from "./overview.ts";
+import { fakeHost } from "./fake-host.ts";
+import {
+  listRunSummaries,
+  listSteps,
+  ownerMatches,
+  readRunFiles,
+  summarizeRun,
+} from "./overview.ts";
 
 const runRecord = (overrides: Partial<WorkflowRun> = {}): WorkflowRun => ({
   id: "r-1",
@@ -217,6 +224,35 @@ describe("summarizeRun PR link", () => {
 });
 
 describe("summarizeRun before or without a state", () => {
+  // The owner's real run: sessions closed at Claude's trust screen never named their runs, which
+  // then read "starting" for good.
+  test("an unnamed run whose session is gone is gone; one whose session is alive, or not asked about, is starting", () => {
+    const none = { state: null, workflow: null, hasRunDir: false };
+    const unnamed = runRecord({ name: null, terminal: "claude-x" });
+    expect(summarizeRun(unnamed, none, false, {}).status).toBe("gone");
+    expect(summarizeRun(unnamed, none, true, {}).status).toBe("starting");
+    expect(summarizeRun(unnamed, none, null, {}).status).toBe("starting");
+  });
+
+  test("the run list asks tmux about an unnamed run: a dead session reads gone, a live one starting, and one with no terminal yet starting", async () => {
+    const storage = memoryStorage();
+    const project = await storage.projects.findOrAddFolder("/x/acme");
+    const draft = { ...runRecord({ name: null }), project };
+    const { cwd: _cwd, ...base } = draft;
+    await storage.runs.addRun({ ...base, id: "r-dead", terminal: "dead" });
+    await storage.runs.addRun({ ...base, id: "r-live", terminal: "live" });
+    await storage.runs.addRun({ ...base, id: "r-new", terminal: null });
+    const pane = (alive: boolean) => ({ ...fakeHost("", alive).host.find("x") });
+    const host = {
+      ...fakeHost("").host,
+      find: (name: string) => pane(name === "live"),
+    };
+    const statuses = Object.fromEntries(
+      (await listRunSummaries(storage, host)).map((run) => [run.id, run.status]),
+    );
+    expect(statuses).toEqual({ "r-dead": "gone", "r-live": "starting", "r-new": "starting" });
+  });
+
   test("SC104: an unnamed run is starting and a named run with no readable files is missing, both with no step total and the registry's start", () => {
     const none = { state: null, workflow: null, hasRunDir: false };
     const starting = summarizeRun(runRecord({ name: null }), none, null, {});

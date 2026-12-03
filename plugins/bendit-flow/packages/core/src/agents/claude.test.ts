@@ -129,6 +129,20 @@ describe("claudeArgs", () => {
     expect(permissions).toEqual({ allow: ["Read(//a/b/plugins/bendit-flow/**)"] });
   });
 
+  test("a plugin folder whose path holds a glob character is refused with a clear message, so the read rule never covers more than the folder", () => {
+    for (const path of [
+      "/a*b/plugins/bendit-flow",
+      "/src/x[1]/bf",
+      "/a{b,c}/bf",
+      "/a(b)/bf",
+      "/a?b/bf",
+    ]) {
+      expect(() => claudeArgs({ pluginDir: path, prompt: "go" })).toThrow(
+        `the bendit-flow checkout path ${path} holds a character Claude reads as a pattern`,
+      );
+    }
+  });
+
   test("SC63: a plugin folder turns the installed bendit-flow@bendit off in the one --settings, so only the folder's copy loads", () => {
     const orchestrateArgv = ["/b", "orchestrate"];
     const withHooks = claudeArgs({ pluginDir: "/repo", orchestrateArgv, unattended: true });

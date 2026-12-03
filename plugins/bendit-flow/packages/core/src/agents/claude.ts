@@ -193,9 +193,17 @@ export type ClaudeArgOptions = Readonly<{
 // --add-dir fixed that but stopped every session at "Adding a new directory … trust?" instead. A
 // dev launch allows reads under the folder: one Read rule, which Claude applies to Glob and Grep
 // too; "//" starts an absolute path in a rule. It allows nothing else, and a release adds none.
-const devReadRule = (pluginDir: string): Readonly<{ allow: readonly string[] }> => ({
-  allow: [`Read(/${pluginDir.replace(/\/+$/, "")}/**)`],
-});
+// A path with a pattern character (* ? [ ] { } ( )) would widen or break the rule, so it is
+// refused rather than escaped: Claude's rule escaping is not documented.
+const PATTERN_CHARACTER = /[*?[\]{}()]/;
+const devReadRule = (pluginDir: string): Readonly<{ allow: readonly string[] }> => {
+  if (PATTERN_CHARACTER.test(pluginDir)) {
+    throw new Error(
+      `the bendit-flow checkout path ${pluginDir} holds a character Claude reads as a pattern (* ? [ ] { } ( )); clone bendit to a path without one`,
+    );
+  }
+  return { allow: [`Read(/${pluginDir.replace(/\/+$/, "")}/**)`] };
+};
 
 const sessionSettings = (options: ClaudeArgOptions): Record<string, unknown> => {
   const run =

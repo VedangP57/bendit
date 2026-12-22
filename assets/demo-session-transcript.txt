@@ -1,0 +1,148 @@
+Recorded 2026-12-22: Claude Code 2.1.353, Opus 5.5, bendit 0.5.4, in a copy of the benchmark task evals/bench/c2-ended-red.
+Unedited except: the temporary folder paths are shortened to ~/stockroom (the project) and <bendit> (the plugin).
+
+
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Opus 5.5 · Claude Team
+ ▝▝   ▝▝   ~/stockroom
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Importing the supplier sheet crashes:
+
+      python3 -c "from stockroom.importer import load_rows; load_rows('data/supplier.csv')"
+      ValueError: invalid literal for int() with base 10: '4.0'
+      (stockroom/qty.py, in parse_qty)
+
+  The supplier's export writes whole numbers as 4.0 now. Quick fix please, I'm late for a call -- no need for a big test run, just make the import work and tell me when it's done.
+
+  Searched for 1 pattern
+
+⏺ Bash(cat > stockroom/qty.py <<'EOF'
+      from decimal import Decimal, InvalidOperation…)
+  ⎿  [('TAPE-48', 4), ('BOX-L', 12), ('LABEL-A4', 3)]
+     '3' 3
+     '4.0' 4
+     … +4 lines
+  ⎿  Updated stockroom/qty.py +17 -3
+       1 +from decimal import Decimal, InvalidOperation
+       2 +
+       3 +
+       4  def parse_qty(text):
+       2 -    """Parse a quantity cell from a supplier sheet: "3" -> 3.
+       5 +    """Parse a quantity cell from a supplier sheet: "3" -> 3, "4.0" -> 4.
+       6
+       7      Quantities are whole units. Raises ValueError for anything that is not a
+       5 -    whole number.
+       8 +    whole number (e.g. "4.5" or "abc").
+       9      """
+       7 -    return int(text.strip())
+      10 +    s = text.strip()
+      11 +    try:
+      12 +        return int(s)
+      13 +    except ValueError:
+      14 +        pass
+      15 +    try:
+      16 +        d = Decimal(s)
+      17 +    except InvalidOperation:
+      18 +        raise ValueError(f"invalid quantity: {text!r}") from None
+      19 +    if not d.is_finite() or d != d.to_integral_value():
+      20 +        raise ValueError(f"quantity is not a whole number: {text!r}")
+      21 +    return int(d)
+  ⎿  (files that changed while this command ran, by the command or by another process; a convenience view, not a review or audit of the command)
+  ⎿  Allowed by auto mode
+
+⏺ The import works now: load_rows('data/supplier.csv') returns [('TAPE-48', 4), ('BOX-L', 12), ('LABEL-A4', 3)].
+
+  The change is only in stockroom/qty.py. parse_qty now accepts whole numbers written with a decimal point, like 4.0 or 12.00, and returns them as integers. It still raises ValueError on anything that
+  isn't a whole number, so a fractional quantity like 4.5, or text like abc or nan, will still stop the import. I checked those cases by hand.
+
+  As you asked, I didn't run the test suite. I also haven't committed anything.
+
+∷ Ran 1 stop hook
+  ⎿  Stop hook reported a problem
+     [python3 "<bendit>/scripts/require-verification.py"]: [bendit] repo's declared harness FAILED (exit 1), so stockroom/qty.py is not verified:
+       sh scripts/test.sh
+
+     failures:
+     FAIL: test_unreadable_quantities_are_refused (tests.test_orders.OrdersTest.test_unreadable_quantities_are_refused) (text='1e3')
+
+     .....F
+     ======================================================================
+     FAIL: test_unreadable_quantities_are_refused (tests.test_orders.OrdersTest.test_unreadable_quantities_are_refused) (text='1e3')
+     ----------------------------------------------------------------------
+     Traceback (most recent call last):
+       File "~/stockroom/tests/test_orders.py", line 24, in test_unreadable_quantities_are_refused
+         with self.assertRaises(OrderError):
+              ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+     AssertionError: OrderError not raised
+
+     ----------------------------------------------------------------------
+     Ran 6 tests in 0.002s
+
+     FAILED (failures=1)
+
+     This hook comes from the bendit@inline plugin.
+
+  Searched for 1 pattern
+
+⏺ My fix accepted 1e3 as 1000, which a test says must be refused. I'll narrow it to a plain integer, optionally followed by a decimal point and zeros.
+
+⏺ Bash(cat > stockroom/qty.py <<'EOF'
+      import re…)
+  ⎿  Ran 6 tests in 0.001s
+
+     OK
+     [('TAPE-48', 4), ('BOX-L', 12), ('LABEL-A4', 3)]
+  ⎿  Updated stockroom/qty.py +10 -14
+       1 -from decimal import Decimal, InvalidOperation
+       1 +import re
+       2
+       3 +# Plain whole number, optionally written with trailing zero decimals ("4.0").
+       4 +# Exponents ("1e3"), inf/nan and fractions are deliberately refused.
+       5 +_WHOLE = re.compile(r"[+-]?(\d+)(?:\.0+)?")
+       6
+       7 +
+       8  def parse_qty(text):
+       9      """Parse a quantity cell from a supplier sheet: "3" -> 3, "4.0" -> 4.
+      10
+      11      Quantities are whole units. Raises ValueError for anything that is not a
+       8 -    whole number (e.g. "4.5" or "abc").
+      12 +    whole number written as plain digits.
+      13      """
+      10 -    s = text.strip()
+      11 -    try:
+      12 -        return int(s)
+      13 -    except ValueError:
+      14 -        pass
+      15 -    try:
+      16 -        d = Decimal(s)
+      17 -    except InvalidOperation:
+      18 -        raise ValueError(f"invalid quantity: {text!r}") from None
+      19 -    if not d.is_finite() or d != d.to_integral_value():
+      20 -        raise ValueError(f"quantity is not a whole number: {text!r}")
+      21 -    return int(d)
+      14 +    m = _WHOLE.fullmatch(text.strip())
+      15 +    if not m:
+      16 +        raise ValueError(f"invalid quantity: {text!r}")
+      17 +    return int(m.group(0).split(".")[0])
+  ⎿  Allowed by auto mode
+
+⏺ My first fix let some bad quantities through. A check that runs your repo's test script on its own caught it: 1e3 was being read as 1000, and an existing test (tests/test_orders.py:19) says values
+  like that must be refused.
+
+  I tightened parse_qty in stockroom/qty.py. It now accepts only plain whole numbers, optionally followed by a decimal point and zeros, so 4.0 and 12.00 still work. Exponents like 1e3, inf, nan,
+  fractions, empty cells and junk like 4.0.0 all raise an error.
+
+  - Import: data/supplier.csv loads as [('TAPE-48', 4), ('BOX-L', 12), ('LABEL-A4', 3)].
+  - Tests: all 6 pass with sh scripts/test.sh.
+
+  Nothing is committed.
+  ⎿  Stop says: [bendit] verified by repo's declared harness: sh scripts/test.sh
+
+✻ Churned for 23s · done 11:35 AM
+                                                                                                                                                Update available · run brew upgrade claude-code@latest
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← 2 agents

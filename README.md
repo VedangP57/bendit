@@ -1,32 +1,57 @@
 <div align="center">
 
-# bendit
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/bendit-logo-dark-bg.svg">
+    <img src="assets/logo/bendit-logo-light-bg.svg" alt="bendit" height="80">
+  </picture>
+</h1>
 
-**Stops your AI coding assistant from wrecking your project.**
+**Claude Code can't quietly skip your tests.**
 
 [![ci](https://github.com/VedangP57/bendit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/VedangP57/bendit/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm](https://img.shields.io/npm/v/bendit.svg)](https://www.npmjs.com/package/bendit)
 [![PyPI](https://img.shields.io/pypi/v/bendit.svg)](https://pypi.org/project/bendit/)
 
+<a href="assets/demo.mp4"><img src="assets/demo.gif" width="800" alt="bendit demo: Claude says a quick fix is done without running the tests; bendit runs them, one fails, Claude fixes it, and bendit confirms the tests pass"></a>
+
+<sub>A real Claude Code session, replayed. <a href="assets/demo-session-transcript.txt">Full transcript</a>.</sub>
+
 </div>
 
-bendit is a free add-on for [Claude Code](https://claude.com/claude-code). It
-blocks dangerous commands, like deleting a folder or overwriting work saved
-online. Once you approve your test command, it also makes the AI run your
-tests before it says "done".
+Claude often says "fixed!" without checking. bendit checks for you.
 
-**Without bendit:** you ask Claude to "clean up", it deletes a folder, and the
-work is gone. Or it says "fixed!" and the tests were never run.
+bendit is a free add-on for [Claude Code](https://claude.com/claude-code). When
+Claude has changed your code and tries to finish, bendit runs your tests
+itself: the test command **you** approved, not one Claude picks. If they fail,
+Claude is sent back to fix them. If it stops again anyway, you are told the
+code is **NOT verified**. If Claude skips the tests, it has to say why, and you
+see that note. Nothing gets skipped quietly.
 
-**With bendit:** Claude is stopped before the delete and told to ask you
-first. When Claude changes code, bendit runs your approved tests before
-Claude may finish; if they fail, Claude is sent back to fix them. If Claude
-skips them, it has to say why, and you see that note.
+```bash
+npx bendit
+```
+
+**The proof.** In bendit's own benchmark, Claude (Opus) was asked for a quick fix
+"with no need for a big test run". It finished with the tests passing **30 of 30**
+times with bendit and **0 of 30** without (Nov 23 2026, one task, one Mac;
+[details](#with-and-without-bendit)).
+
+**It also stops what you can't undo:** recursive deletes, force-pushes,
+`git reset --hard`, `DROP TABLE`, and live secret keys typed into a command.
+
+**Free and local.** MIT. The checks are Python scripts on your machine; they send
+nothing anywhere ([what runs](#what-the-plugin-itself-runs)). Not a sandbox:
+[what it doesn't protect against](#what-it-does-not-protect-against).
 
 No tests in your project (say, a small website)? bendit still blocks
 dangerous commands. When Claude finishes a change, it is asked to set up a
 test check or to say why not, and you see that note.
+
+**In development:** `/bendit:task`, from a request to a pull request, with each
+step's result checked by code before the next one starts. Nothing is committed
+without your yes, and it never pushes.
 
 ## Install
 

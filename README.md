@@ -2,6 +2,11 @@
 
 <h1>
   <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/bendit-icon-dark.svg">
+    <img src="assets/logo/bendit-icon-light.svg" alt="" height="80">
+  </picture>
+  &nbsp;
+  <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo/bendit-logo-dark-bg.svg">
     <img src="assets/logo/bendit-logo-light-bg.svg" alt="bendit" height="80">
   </picture>

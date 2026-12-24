@@ -1,0 +1,133 @@
+# Starts a bendit-flow run from a pull request comment.
+#
+# DISABLED in this repo: it runs only by hand (workflow_dispatch), where its `if:` never matches, so it
+# starts nothing here. It is shipped as a template: to use it in another repo, copy it to the same
+# path there, put back the issue_comment / pull_request_review triggers, then set these under that
+# repo's Settings > Secrets and variables > Actions:
+#   variable  BENDIT_FLOW_SERVER_URL  the bendit-flow server's address, such as https://bendit-flow.example.com
+#   variable  BENDIT_FLOW_PROJECT     the repo's project name on that server
+#                             (bendit-flow --remote project add NAME --git URL)
+#   secret    BENDIT_FLOW_TOKEN       a bendit-flow CLI token, sent as Authorization: Bearer. Sign in to the
+#                             server in a browser, open /settings, create a token named for this
+#                             repo, and copy it at once: the server shows it only that once.
+#                             A CI job has no browser, so it holds the token and calls the server's
+#                             API directly. Revoke it in /settings to cut the job off.
+#
+# Comment `/bendit-flow WHAT TO DO` on a pull request to run pr-fix on it, or
+# `/bendit-flow --workflow NAME WHAT TO DO` for any workflow that takes a prompt. The prompt ends with a
+# "Pull request: URL" line, so the run works on that pull request's own branch, and an
+# "Asked in URL" line with the comment's link, so it knows which thread "this" means. The comment
+# can be in the conversation, in a review thread, or in a review's summary. A review starts one
+# run for its summary and one for each of its line comments that starts with /bendit-flow, so put /bendit-flow in
+# the summary or on the lines, not both. /bendit-flow matches in any case, and a prompt wrapped whole in
+# quotes, such as /bendit-flow "fix CI", loses the quotes.
+# Only people with write access to the repo start runs: the job asks GitHub for the commenter's
+# permission, because the event labels a member whose org membership is private CONTRIBUTOR.
+# Once the run starts, the job replies where /bendit-flow was typed with a link to the run's page, as
+# github-actions[bot]; the run itself pushes and replies with the bendit-flow server's own GitHub login.
+name: bendit-flow
+
+# Disabled here: no comment or review trigger, so nothing starts it on this repo's pull requests.
+on:
+  workflow_dispatch:
+
+# contents: read lets the job's token look up the commenter's permission; issues and
+# pull-requests: write let it post the run's link on the conversation or in a review thread.
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  start:
+    if: >-
+      startsWith(github.event.comment.body || github.event.review.body, '/bendit-flow')
+      && (github.event_name != 'issue_comment' || github.event.issue.pull_request)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start a bendit-flow run
+        env:
+          BODY: ${{ github.event.comment.body || github.event.review.body }}
+          COMMENTER: ${{ github.event.comment.user.login || github.event.review.user.login }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.issue.pull_request.html_url || github.event.pull_request.html_url }}
+          LINK: ${{ github.event.comment.html_url || github.event.review.html_url }}
+          BENDIT_FLOW_SERVER_URL: ${{ vars.BENDIT_FLOW_SERVER_URL }}
+          BENDIT_FLOW_PROJECT: ${{ vars.BENDIT_FLOW_PROJECT }}
+          BENDIT_FLOW_TOKEN: ${{ secrets.BENDIT_FLOW_TOKEN }}
+        run: |
+          set -euo pipefail
+          permission=$(gh api "repos/$REPO/collaborators/$COMMENTER/permission" --jq .permission 2>/dev/null) || permission=none
+          case "$permission" in
+            admin|write) ;;
+            *) echo "Ignored: $COMMENTER has $permission access to $REPO and cannot start bendit-flow runs."; exit 0 ;;
+          esac
+          # /bendit-flow in any case: GitHub's startsWith in the job's if: ignores case too.
+          if [[ ! "${BODY,,}" =~ ^/bendit-flow([[:space:]]|$) ]]; then
+            echo "Ignored: the comment does not start with /bendit-flow."
+            exit 0
+          fi
+          for name in BENDIT_FLOW_SERVER_URL BENDIT_FLOW_PROJECT BENDIT_FLOW_TOKEN; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::$name is not set: add it under Settings > Secrets and variables > Actions."
+              exit 1
+            fi
+          done
+          trim() {
+            local text="$1"
+            text="${text#"${text%%[![:space:]]*}"}"
+            printf '%s' "${text%"${text##*[![:space:]]}"}"
+          }
+          text=$(trim "${BODY:12}")
+          workflow=pr-fix
+          if [[ "$text" =~ ^--workflow([[:space:]]|$) ]]; then
+            text=$(trim "${text#--workflow}")
+            workflow="${text%%[[:space:]]*}"
+            text=$(trim "${text#"$workflow"}")
+            if [ -z "$workflow" ]; then
+              echo "::error::--workflow needs a workflow name."
+              exit 1
+            fi
+          fi
+          # A prompt wrapped whole in one pair of "…" or '…' loses that pair. "a" and "b" is not
+          # one pair, so it stays as typed, and so do quotes inside the prompt.
+          first="${text:0:1}"
+          if [ ${#text} -ge 2 ] && [[ "$first" == '"' || "$first" == "'" ]]; then
+            inner="${text:1:${#text}-2}"
+            if [ "${text: -1}" = "$first" ] && [[ "$inner" != *"$first"* ]]; then
+              text=$(trim "$inner")
+            fi
+          fi
+          if [ -z "$text" ]; then
+            echo "::error::Say what to do after /bendit-flow."
+            exit 1
+          fi
+          text="$text"$'\n\n'"Pull request: $PR_URL"
+          if [ -n "${LINK:-}" ]; then
+            text="$text"$'\n'"Asked in $LINK"
+          fi
+          body=$(jq -n --arg project "$BENDIT_FLOW_PROJECT" --arg workflow "$workflow" --arg prompt "$text" \
+            '{project: $project, workflow: $workflow, inputs: {prompt: $prompt},
+              policies: {interaction: false}}')
+          reply=$(mktemp)
+          status=$(curl -sS -o "$reply" -w '%{http_code}' -H "Authorization: Bearer $BENDIT_FLOW_TOKEN" \
+            -H 'Content-Type: application/json' --data "$body" "${BENDIT_FLOW_SERVER_URL%/}/api/runs")
+          if [ "$status" = 201 ]; then
+            view=$(jq -r .view "$reply")
+            echo "Started: $view"
+            # The marker is the line pr-triage reads to leave bendit-flow's own replies out of the work.
+            note=$(printf '<!-- bendit-flow:pr-reply -->\nStarted a bendit-flow run on this: %s' "$view")
+            if [[ "${LINK:-}" =~ \#discussion_r([0-9]+)$ ]]; then
+              gh api "repos/$REPO/pulls/${PR_URL##*/}/comments/${BASH_REMATCH[1]}/replies" \
+                -f body="$note" --silent ||
+                echo "::warning::The run started, but its link could not be posted in the thread."
+            else
+              gh pr comment "$PR_URL" --body "$note" ||
+                echo "::warning::The run started, but its link could not be posted on the pull request."
+            fi
+            exit 0
+          fi
+          message=$(jq -r '.error | "\(.code): \(.message)"' "$reply" 2>/dev/null || cat "$reply")
+          echo "::error::bendit-flow did not start the run (HTTP $status): $message"
+          exit 1

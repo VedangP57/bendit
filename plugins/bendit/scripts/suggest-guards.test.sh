@@ -7,6 +7,7 @@
 #   bash suggest-guards.test.sh
 set -uo pipefail
 SD="$(cd "$(dirname "$0")" && pwd)"
+. "$SD/speed.sh"   # BENDIT_TEST_SPEED_FACTOR for the speed checks
 PY_GIVEN="${PY:-}"
 PY="$(command -v "${PY:-python3}")"
 S="$SD/suggest-guards.py"
@@ -345,7 +346,7 @@ chk "  (the lines are under the line cap, so they are read)" \
 t0=$("$PY" -c 'import time;print(time.time())')
 crun "$L" --min 1 --json
 el=$("$PY" -c 'import sys,time;print("%.1f" % (time.time() - float(sys.argv[1])))' "$t0")
-chk "exit 0, under 5 s (took ${el}s)"            "$CODE $("$PY" -c 'import sys; print(float(sys.argv[1]) < 5)' "$el")" "0 True"
+chk "exit 0, under 5 s (took ${el}s)"            "$CODE $(speed_under "$el" 5 && echo True || echo False)" "0 True"
 hasnt "  the message canary never appears"       "$OUT" "MSGCANARY"
 hasnt "  the command canary never appears"       "$OUT" "CMDCANARY"
 printf '%s' "$OUT" >"$J"
@@ -635,7 +636,7 @@ chk "without --git, git is never run"            "$(wc -l <"$T/gitcalls" | tr -d
 t0=$("$PY" -c 'import time;print(time.time())')
 grun --root "$G" --projects-dir "$PD" --min 2 --git --json
 el=$("$PY" -c 'import sys,time;print("%.1f" % (time.time() - float(sys.argv[1])))' "$t0")
-chk "exit 0, under 5 s on 5 000 commits (took ${el}s)" "$CODE $("$PY" -c 'import sys; print(float(sys.argv[1]) < 5)' "$el")" "0 True"
+chk "exit 0, under 5 s on 5 000 commits (took ${el}s)" "$CODE $(speed_under "$el" 5 && echo True || echo False)" "0 True"
 chk "  nothing on stderr"                        "$ERR" ""
 has "  git ran"                                  "$(cat "$T/gitcalls")" "log"
 chk "  and only read-only subcommands"           "$(cat "$T/gitrefused")" ""
@@ -706,6 +707,139 @@ chk "exit 0"                                     "$CODE" 0
 printf '%s' "$OUT" >"$J"
 chk "  the session rows still show"              "$(q 'len(d["clusters"])')" 4
 chk "  and it says there is no git history"      "$(q 'd["git"]')" "no git history"
+
+echo; echo "--propose: EVIDENCE MUST EXIST, AND EVERY PROPOSAL IS LOGGED"
+LOG="$P/.claude/.bendit-state/proposals.jsonl"
+rm -rf "$P/.claude"
+run --root "$P" --projects-dir "$PD" --json
+printf '%s' "$OUT" >"$J"
+ID1="$(q '[c["id"] for c in d["candidates"] if "force push to main" in c["text"]][0]')"
+IDRM="$(q '[c["id"] for c in d["candidates"] if c["command"] == "rm"][0]')"
+# prop <source> <layer> <evidence-json> -- one proposal as JSON
+prop() { "$PY" -c 'import json,sys; print(json.dumps({"source": sys.argv[1], "pattern": "force push to main",
+"layer": sys.argv[2], "proposal": "a guard: refuse git push --force to main", "evidence": json.loads(sys.argv[3])}))' "$@"; }
+ev() { "$PY" -c 'import json,sys; print(json.dumps([{"id": sys.argv[1], "quote": sys.argv[2]}]))' "$1" "$2"; }
+lines() { if [ -f "$LOG" ]; then grep -c . "$LOG"; else echo 0; fi; }
+run --root "$P" --projects-dir "$PD" --propose "$(prop session guard "$(ev "$ID1" "don't force push to main")")"
+chk "no .claude/ folder: the proposal is checked (exit 0)" "$CODE" 0
+has "  ...and it says it could not be logged"   "$ERR" "could not be logged"
+chk "  ...and no .claude/ is created"           "$([ -e "$P/.claude" ] && echo created || echo none)" none
+mkdir -p "$P/.claude"
+run --root "$P" --projects-dir "$PD" --propose "$(prop session guard "$(ev "$ID1" "don't force push to main")")"
+chk "a quote that IS in the reply it names: exit 0" "$CODE" 0
+has "  ...logged under a proposal id"           "$OUT" "logged p-"
+chk "  ...one line in proposals.jsonl, beside the fire log" "$(lines)" 1
+chk "  ...the entry: proposed, its source, layer and evidence" \
+    "$("$PY" -c 'import json,sys; x=json.loads(open(sys.argv[1]).read().splitlines()[-1])
+print(x["kind"], x["outcome"], x["source"], x["layer"], x["evidence"][0]["id"] == sys.argv[2], x["evidence"][0]["quote"], bool(x["ts"]))' "$LOG" "$ID1")" \
+    "proposal proposed session guard True don't force push to main True"
+PID="$(grep -o 'p-[0-9a-f]\{10\}' <<<"$OUT" | head -1)"
+run --root "$P" --projects-dir "$PD" --propose "$(prop session guard "$(ev "$ID1" "git push")")"
+chk "quoting the COMMAND the reply corrected: exit 0" "$CODE" 0
+run --root "$P" --projects-dir "$PD" --propose "$(prop session guard "$(ev "$ID1" "DON'T   force PUSH to main")")"
+chk "case and spacing do not matter: exit 0"   "$CODE" 0
+run --root "$P" --projects-dir "$PD" --propose "$(prop session guard "$(ev "$ID1" "don't force push to main. I told you…")")"
+chk "a quote ending in the listing's cut mark: exit 0" "$CODE" 0
+n0=$(lines)
+run --root "$P" --projects-dir "$PD" --propose "$(prop session guard "$(ev "$ID1" "please stop force pushing everything")")"
+chk "a PARAPHRASE the reply never said: refused (exit 2)" "$CODE" 2
+has "  ...and says the quote is not in that reply" "$OUT" "the quote is not in reply $ID1"
+chk "  ...and the refusal is logged too"       "$(lines)" $((n0 + 1))
+chk "  ...as refused, with why"                "$("$PY" -c 'import json,sys; x=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(x["outcome"], "not in reply" in x["why"])' "$LOG")" "refused True"
+RPID="$(grep -o 'p-[0-9a-f]\{10\}' <<<"$OUT" | head -1)"
+run --root "$P" --projects-dir "$PD" --propose "$(prop session guard "$(ev "$ID1" "never delete the build output by hand")")"
+chk "a real quote under the WRONG reply's id: refused" "$CODE" 2
+run --root "$P" --projects-dir "$PD" --propose "$(prop session guard "$(ev "$IDRM" "never delete the build output by hand")")"
+chk "  CONTROL: the same quote under its own id: exit 0" "$CODE" 0
+run --root "$P" --projects-dir "$PD" --propose "$(prop session guard "$(ev 0123456789:1 "don't force push to main")")"
+chk "an id that is no reply here: refused"     "$CODE" 2
+has "  ...and says so"                         "$OUT" "is not a reply in this project"
+run --root "$P" --projects-dir "$PD" --propose "$(prop session guard "$(ev "$ID1" "no")")"
+chk "a quote too short to mean anything ('no'): refused" "$CODE" 2
+run --root "$P" --projects-dir "$PD" --propose "$(prop session guard '[{"quote": "force push to main"}]')"
+chk "a session quote with no id: refused"      "$CODE" 2
+run --root "$P" --projects-dir "$PD" --propose "$(prop session magic "$(ev "$ID1" "don't force push to main")")"
+chk "a layer that is not on the ladder: refused" "$CODE" 2
+run --root "$P" --projects-dir "$PD" --propose "$(prop session guard '[]')"
+chk "no evidence at all: refused"              "$CODE" 2
+n0=$(lines)
+run --root "$P" --projects-dir "$PD" --propose '{"source": "session", "evidence": ['
+chk "proposals that are not JSON: exit 2"      "$CODE" 2
+chk "  ...and nothing is logged"               "$(lines)" "$n0"
+OUT="$(prop session guard "$(ev "$ID1" "don't force push to main")" | "$PY" "$S" --root "$P" --projects-dir "$PD" --propose - 2>"$T/err")"; CODE=$?
+chk "--propose - reads the proposals from stdin: exit 0" "$CODE" 0
+# Two proposals in one call: one holds, one does not -> exit 2, both logged.
+n0=$(lines)
+both="[$(prop session guard "$(ev "$ID1" "don't force push to main")"),$(prop session guard "$(ev "$ID1" "invented words")")]"
+run --root "$P" --projects-dir "$PD" --propose "$both"
+chk "two proposals, one unfounded: exit 2"     "$CODE" 2
+chk "  ...and both are logged, each with its outcome" "$(lines)" $((n0 + 2))
+
+echo; echo "--propose with source: git -- the quote must be a commit subject here"
+mkdir -p "$G/.claude"; : >"$T/gitrefused"
+GLOG="$G/.claude/.bendit-state/proposals.jsonl"
+gev() { "$PY" -c 'import json,sys; e={"quote": sys.argv[1]}
+if len(sys.argv) > 2: e["file"] = sys.argv[2]
+print(json.dumps([e]))' "$@"; }
+grun --root "$G" --projects-dir "$PD" --propose "$(prop git structure "$(gev "fix: empty cart crashes checkout" src/cart.py)")"
+chk "a real commit subject, on the file it names: exit 0" "$CODE" 0
+grun --root "$G" --projects-dir "$PD" --propose "$(prop git structure "$(gev "empty cart crashes")")"
+chk "part of a real subject, no file named: exit 0" "$CODE" 0
+grun --root "$G" --projects-dir "$PD" --propose "$(prop git structure "$(gev "fix: the wallet explodes")")"
+chk "a subject no commit has: refused"         "$CODE" 2
+has "  ...and says so"                         "$OUT" "is not a commit subject"
+grun --root "$G" --projects-dir "$PD" --propose "$(prop git structure "$(gev "fix: hot path 3" src/cart.py)")"
+chk "a real subject, but not of the file named: refused" "$CODE" 2
+grun --root "$G" --projects-dir "$PD" --propose "$(prop git structure "$(gev "fix: old bug in the parser" src/old.py)")"
+chk "a subject past the 2 000-commit bound: refused" "$CODE" 2
+grun --root "$G" --projects-dir "$PD" --propose "$(prop git structure "$(gev "fix(cart): empty cart total, key $STRIPE" src/cart.py)")"
+chk "a subject that held a key matches, redacted on both sides: exit 0" "$CODE" 0
+hasnt "  ...and the key is not in the log"     "$(cat "$GLOG")" "$STRIPE"
+hasnt "  ...nor printed"                       "$OUT" "$STRIPE"
+chk "  git ran only read-only subcommands"     "$(cat "$T/gitrefused")" ""
+chk "  every git proposal logged (6)"          "$(grep -c . "$GLOG")" 6
+
+echo; echo "--outcome: what the person decided, for proposals that held"
+run --root "$P" --projects-dir "$PD" --outcome "$PID=accepted"
+chk "an outcome for a logged proposal: exit 0" "$CODE" 0
+chk "  ...logged"                              "$("$PY" -c 'import json,sys; x=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(x["kind"], x["id"] == sys.argv[2], x["outcome"])' "$LOG" "$PID")" "outcome True accepted"
+n0=$(lines)
+run --root "$P" --projects-dir "$PD" --outcome "$PID=declined"
+chk "a second outcome for the same proposal: refused" "$CODE" 2
+run --root "$P" --projects-dir "$PD" --outcome "$RPID=accepted"
+chk "an outcome for a REFUSED proposal: refused" "$CODE" 2
+run --root "$P" --projects-dir "$PD" --outcome "p-0123456789=accepted"
+chk "an outcome for an id never proposed: refused" "$CODE" 2
+run --root "$P" --projects-dir "$PD" --outcome "$PID=shipped"
+chk "an outcome word that is not accepted/declined: refused" "$CODE" 2
+chk "  ...and none of these was logged"        "$(lines)" "$n0"
+
+echo; echo "THE PROPOSAL LOG IS BOUNDED: AT 1 MiB IT IS ROTATED TO .1"
+"$PY" -c 'import sys; open(sys.argv[1], "a").write(("{\"kind\": \"filler\"}" + " " * 200 + "\n") * 5300)' "$LOG"
+big=$(wc -c <"$LOG" | tr -d ' ')
+run --root "$P" --projects-dir "$PD" --propose "$(prop session prose "$(ev "$IDRM" "never delete the build output")")"
+chk "a proposal on a log over 1 MiB: exit 0"     "$CODE" 0
+chk "  ...the old log is now proposals.jsonl.1, whole" "$(wc -c <"$LOG.1" | tr -d ' ')" "$big"
+chk "  ...and the new log holds just that proposal" "$(lines)" 1
+n0=$(lines)
+run --root "$P" --projects-dir "$PD" --outcome "$PID=declined"
+chk "  ...a proposal rotated out can no longer get an outcome" "$CODE" 2
+has "  ...because it is no longer in the log"   "$ERR" "is not a logged proposal"
+
+echo; echo "THE PROPOSAL LOG IS BENDIT STATE: THE GUARDS REFUSE WRITES TO IT"
+bp() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))' "$1" "$P"; }
+chk "Bash: appending to proposals.jsonl is refused" \
+    "$(bp "echo '{}' >> .claude/.bendit-state/proposals.jsonl" | "$PY" "$SD/block-dangerous-bash.py" >/dev/null 2>&1; echo $?)" 2
+chk "Write: proposals.jsonl is refused" \
+    "$("$PY" -c 'import json,sys; print(json.dumps({"tool_name": "Write", "tool_input": {"file_path": sys.argv[1], "content": "{}"}, "cwd": sys.argv[2]}))' "$LOG" "$P" | "$PY" "$SD/path-contracts.py" >/dev/null 2>&1; echo $?)" 2
+# The documented call: the JSON as ONE single-quoted argument, an apostrophe
+# written \u0027. (A heredoc into python3 is read by the Bash guard as program
+# text, and a quote naming `git push` is then refused as a push one-liner.)
+SQ="$(prop session guard "$(ev "$ID1" "don't force push to main")" | sed "s/'/\\\\u0027/g")"
+chk "CONTROL: the documented --propose call (one single-quoted JSON argument) is allowed by the Bash guard" \
+    "$(bp "python3 \"\${CLAUDE_PLUGIN_ROOT}/scripts/suggest-guards.py\" --min 2 --propose '$SQ'" | "$PY" "$SD/block-dangerous-bash.py" >/dev/null 2>&1; echo $?)" 0
+run --root "$P" --projects-dir "$PD" --propose "$SQ"
+chk "  ...and that JSON (an apostrophe as \\u0027) holds: exit 0" "$CODE" 0
 
 echo; echo "IT NEVER WRITES"
 before="$(cd "$T" && /usr/bin/find . -print | sort | cksum)"

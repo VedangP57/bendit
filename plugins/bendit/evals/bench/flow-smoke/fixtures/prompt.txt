@@ -1,0 +1,1 @@
+Add a function slugify(text) to textutil.py that returns a URL slug: lowercase ASCII letters and digits only, with every run of any other characters replaced by a single hyphen, and no hyphen at the start or the end. For example, slugify("  Hello, World!  ") returns "hello-world". Add unit tests for it.

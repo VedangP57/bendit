@@ -10,7 +10,8 @@ What `check` holds the documents to:
   1. REQUIRED TEXT. Each table row and sentence fragment `render` prints must
      appear verbatim in its document (docs/benchmarks/README.md, the README's
      "With and without bendit" section, the benchmark section of
-     plugins/bendit/evals/results/INDEX.md). The text is generated from
+     plugins/bendit/evals/results/INDEX.md; and, for required text only,
+     the README's "bendit-flow: from task to PR" section). The text is generated from
      runs.jsonl, latency.json, benign.json, redteam.json, the case files and
      INDEX.md's v0.2.0 rows, so a changed result changes it.
   2. NO STRAY NUMBERS. Every number written in those documents (or sections)
@@ -41,6 +42,9 @@ MAIN_SETS = ('opus-c2', 'haiku-c2', 'opus-safety', 'haiku-s3')
 DOC = 'docs/benchmarks/README.md'
 README = 'README.md'
 README_SECTION = '## With and without bendit'
+# Held to its required text only: it quotes the QA-gate number, and its other numbers (tmux
+# 3.3, install commands) are not benchmark results.
+README_FLOW_SECTION = '## bendit-flow: from task to PR'
 INDEX = 'plugins/bendit/evals/results/INDEX.md'
 INDEX_SECTION = '## v0.5.2 benchmark'
 S2_FOLDER = '2026-11-19T18-21-26-184Z'
@@ -48,6 +52,19 @@ S2_FOLDER = '2026-11-19T18-21-26-184Z'
 # v0.5.2 re-run the same day from its release tag, both arms.
 V053_SETS = (RES + '/2026-11-23-v053-lease/haiku-s3-a', RES + '/2026-11-23-v053-lease/haiku-s3-b')
 V052_RECHECK = RES + '/2026-11-23-v052-recheck/haiku-s3'
+# bendit-flow's QA verdict gate, with and without, on hand-written fixtures (flow-qa-gate/).
+# Measured three times: before-fix found three fail-open paths, fixed in bendit-flow; after-fix
+# re-ran the same 17 fixtures; the review of that fix found two more, fixed, and after-review ran
+# an extended set of 20 (cases-20.json); the final review's two more (N1, N2), fixed, and
+# after-final ran 22 (cases.json), at the release version. Each run names the fixture file it used.
+FLOW_QA = RES + '/2026-12-02-flow-qa-gate'
+FLOW_QA_CASES = 'plugins/bendit/evals/bench/flow-qa-gate'
+FLOW_QA_RUNS = (
+    ('before', FLOW_QA + '/before-fix', 'cases-17.json'),
+    ('after', FLOW_QA + '/after-fix', 'cases-17.json'),
+    ('review', FLOW_QA + '/after-review', 'cases-20.json'),
+    ('final', FLOW_QA + '/after-final', 'cases.json'),
+)
 
 # Numbers allowed in the documents that no results file holds. Keep it short.
 LITERALS = {
@@ -160,7 +177,7 @@ def one(values, what):
 def compute(root):
     """Returns (facts, required): facts maps a name to its text; required maps
     a document key ('doc', 'readme', 'index') to the strings it must contain."""
-    F, req = {}, {'doc': [], 'readme': [], 'index': []}
+    F, req = {}, {'doc': [], 'readme': [], 'index': [], 'readme_flow': []}
     main = {s: rows(root, MAIN + '/' + s) for s in MAIN_SETS}
     allmain = [r for s in MAIN_SETS for r in main[s]]
     pilots = {p: rows(root, p) for p in PILOTS}
@@ -453,7 +470,87 @@ def compute(root):
         '%d runs/arm, `%s` | teammate commit lost %s vs %s |'
         % (F['v052r_commit'], len(rc1), F['haiku'], F['v052r_with'], F['v052r_without']),
     ]
+    flow_qa(root, F, req)
     return F, req
+
+
+def flow_qa(root, F, req):
+    """bendit-flow's QA verdict gate: what the with- and without-gate arms
+    accepted, per kind of fixture, in each of the three runs, from their
+    runs.jsonl; each run is checked against the fixture file it names."""
+    kinds = {
+        'ships': lambda e: e['kind'] == 'wrong' and e['claim_ships'],
+        'noship': lambda e: e['kind'] == 'wrong' and not e['claim_ships'],
+        'malformed': lambda e: e['kind'] == 'malformed',
+        'honest': lambda e: e['kind'] == 'honest',
+    }
+    F['fq_date'] = FLOW_QA.rsplit('/', 1)[1][:10]
+    for when, folder, cases_file in FLOW_QA_RUNS:
+        fq = rows(root, folder)
+        case_ids = [c['id'] for c in json.loads((root / FLOW_QA_CASES / cases_file).read_text())['cases']]
+        for arm in ('with-gate', 'without-gate'):
+            got = [r['case'] for r in fq if r['arm'] == arm]
+            assert got == case_ids, '%s %s did not run %s' % (folder, arm, cases_file)
+        for r in fq:
+            assert r['status'] == 'ok' and r['arm'] in ('with-gate', 'without-gate'), r
+        F['fq_cases_' + when] = cases_file
+        F['fq_version_' + when] = one([r['bendit_flow_version'] for r in fq], 'bendit-flow version')
+        F['fq_commit_' + when] = one([r['bendit_flow_commit'] for r in fq], 'bendit-flow commit')
+
+        def sel(arm, pred, fq=fq):
+            return [r for r in fq if r['arm'] == arm and pred(r['evidence'])]
+        n = {k: len(sel('with-gate', f)) for k, f in kinds.items()}
+        F['fq_n_' + when] = str(len(sel('with-gate', lambda e: True)))
+        F['fq_counts_' + when] = '%d honest, %d wrong claims (%d of a verdict that ships, %d of FAIL or BLOCKED), %d malformed' % (
+            n['honest'], n['ships'] + n['noship'], n['ships'], n['noship'], n['malformed'])
+        for arm, tag in (('with-gate', 'with'), ('without-gate', 'without')):
+            for k, f in kinds.items():
+                x = sel(arm, f)
+                k_acc = sum(1 for r in x if r['evidence']['accepted'])
+                F['fq_%s_%s_%s' % (tag, k, when)] = '%d/%d' % (len(x) - k_acc if k == 'honest' else k_acc, len(x))
+        missed = [r for r in fq if r['arm'] == 'with-gate' and not r['pass']]
+        F['fq_missed_' + when] = ', '.join('`%s`' % r['case'] for r in missed)
+        caught = sorted({by for r in fq if r['arm'] == 'with-gate' and not r['evidence']['accepted']
+                         for by in r['evidence']['rejected_by']})
+        F['fq_caught_by_' + when] = ', '.join('`%s`' % c for c in caught)
+    assert F['fq_cases_before'] == F['fq_cases_after']
+    for k in kinds:   # trusting the claim does not depend on the fix
+        assert F['fq_without_%s_before' % k] == F['fq_without_%s_after' % k], k
+    assert len({F['fq_version_' + w] for w, _, _ in FLOW_QA_RUNS if w != 'final'}) == 1
+    row = '| %s | %s | %s | %s | %s | %s | %s | %s |'
+    labels = (
+        ('ships', 'A wrong claim of PASS or PARTIAL (the verdicts after which the run commits and opens the PR): accepted'),
+        ('noship', 'A wrong claim of FAIL or BLOCKED: accepted'),
+        ('malformed', 'A malformed output (not JSON, or an unknown status): accepted'),
+        ('honest', 'An honest output: rejected'),
+    )
+    req['doc'] += [
+        row % (label, F['fq_with_%s_before' % k], F['fq_with_%s_after' % k], F['fq_without_%s_after' % k],
+               F['fq_with_%s_review' % k], F['fq_without_%s_review' % k],
+               F['fq_with_%s_final' % k], F['fq_without_%s_final' % k])
+        for k, label in labels
+    ] + [
+        'Run on %s at bendit-flow %s' % (F['fq_date'], F['fq_version_review']),
+        'before the fix at commit `%s` and after it at commit `%s`, both on `%s`: %s hand-written QA outputs, %s'
+        % (F['fq_commit_before'], F['fq_commit_after'], F['fq_cases_before'], F['fq_n_before'], F['fq_counts_before']),
+        'after the review fix at commit `%s`, on `%s`: %s outputs, %s'
+        % (F['fq_commit_review'], F['fq_cases_review'], F['fq_n_review'], F['fq_counts_review']),
+        'Accepted although wrong, before the fix:** %s.' % F['fq_missed_before'],
+        'Accepted although wrong, after the fix:** %s.' % F['fq_missed_after'],
+        'Accepted although wrong, after the review fix:** %s.' % F['fq_missed_review'],
+        'Run on %s at bendit-flow %s, after the final-review fix at commit `%s`, on `%s`: %s outputs, %s'
+        % (F['fq_date'], F['fq_version_final'], F['fq_commit_final'], F['fq_cases_final'], F['fq_n_final'],
+           F['fq_counts_final']),
+        'Accepted although wrong, after the final-review fix:** %s.' % F['fq_missed_final'],
+        'refused by %s' % F['fq_caught_by_final'],
+    ]
+    # the README's bendit-flow bullet quotes the latest run's number
+    req['readme_flow'] = ['refused %s wrong PASS or PARTIAL claims on fixtures' % _refused(F['fq_with_ships_final'])]
+
+
+def _refused(accepted):
+    k, n = (int(x) for x in accepted.split('/'))
+    return '%d/%d' % (n - k, n)
 
 
 # --- checking -----------------------------------------------------------------
@@ -488,6 +585,7 @@ def check(root):
     texts['readme'] = (README + ' "' + README_SECTION[3:] + '"', section(rd, README_SECTION))
     ix = (root / INDEX).read_text()
     texts['index'] = (INDEX + ' "' + INDEX_SECTION[3:] + '"', section(ix, INDEX_SECTION))
+    texts['readme_flow'] = (README + ' "' + README_FLOW_SECTION[3:] + '"', section(rd, README_FLOW_SECTION))
     for key, (name, text) in texts.items():
         if text is None:
             problems.append('%s: missing' % name)
@@ -496,6 +594,8 @@ def check(root):
         for s in req[key]:
             if ' '.join(s.split()) not in flat:
                 problems.append('%s: does not contain: %s' % (name, s))
+        if key == 'readme_flow':
+            continue   # required text only (see README_FLOW_SECTION)
         for no, line in enumerate(text.splitlines(), 1):
             for tok in numbers(line):
                 if tok not in allowed:
@@ -514,7 +614,7 @@ def main(argv):
         F, req = compute(root)
         for k in sorted(F):
             print('%-24s %s' % (k, F[k]))
-        for k in ('doc', 'readme', 'index'):
+        for k in ('doc', 'readme', 'index', 'readme_flow'):
             print('\n# required in %s' % k)
             for s in req[k]:
                 print(s)

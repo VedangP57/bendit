@@ -73,8 +73,9 @@ gate in this kit fails closed and refuses to report success on empty input.
   liveness probes of the hosts and ports a project's `brief` config lists
   (none by default). Hook timeouts in seconds, each script must finish well
   inside its `hooks.json` timeout.
-- Skill listing budget: total name+description of all skills and commands
-  <= 2800 chars (scripts/skill-budget.py enforces it).
+- Skill listing budget: per plugin, total name+description of its listed skills and
+  commands <= 2800 chars (scripts/skill-budget.py enforces it; it also prints all
+  plugins together, as a note, not a gate).
 - Every behaviour has a shell test suite using scripts/expect.sh snapshots;
   `.github/workflows/ci.sh` runs them all and fails if any stage ran nothing.
 
@@ -87,7 +88,7 @@ bendit/
   packages/npm, packages/pypi       `npx bendit`, `pipx run bendit` wrappers (packages/sync.sh copies install.sh)
   LICENSE                           MIT, "Bendit contributors"
   .claude-plugin/marketplace.json
-  .github/workflows/ci.yml, ci.sh   stages: shell imports privacy validate, over every plugins/*/
+  .github/workflows/ci.yml, ci.sh   stages: shell imports privacy validate flow (flow: plugins/bendit-flow)
   docs/design.md                    this file
   docs/ladder.md                    the method + generic failure classes F1..F12
   docs/reference.md                 installer, every guard, Stop gate, features, evals, state
@@ -102,7 +103,7 @@ bendit/
       warn-suppressed-stderr.py     PostToolUse Bash
       path-contracts.py             PreToolUse Write|Edit|MultiEdit (.hot.* / .gen.*)
       post-edit-review.py           Pre/PostToolUse writes, band-aid patterns
-      require-verification.py       PostToolUse --mark + Stop gate
+      require-verification.py       PostToolUse(+Failure) --mark + Stop gate
       expect.sh                     snapshot test helper
       skill-budget.py               listing budget
       eval-freeze.py                freeze/verify eval inputs

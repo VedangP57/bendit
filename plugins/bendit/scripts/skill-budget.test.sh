@@ -90,6 +90,47 @@ printf -- '---\nname: s\ndescription: a\n---\n' > "$T/x/skills/s/SKILL.md"
 row="$("$PY" "$B" --dir "$T/x/skills" --commands "$T/no-commands" 2>&1 | awk '/xy:s$|bendit:s$/ {print $1, $2}')"
 chk "the prefix is the measured plugin's own name (xy:s, 4+1 chars)" "$row" "5 xy:s"
 
+# disable-model-invocation: true keeps a skill out of the listing, so it is not
+# counted. Ten skills of 300 fail (above); with four of them switched off, the
+# six that are listed pass. The flag must be `true`: `false` still counts.
+rm -r "$T"; T=$(mktemp -d)
+for i in 1 2 3 4 5 6 7 8 9 10; do skill "s$i" "$LONG"; done
+for i in 7 8 9 10; do
+  printf -- '---\nname: s%s\ndescription: %s\ndisable-model-invocation: true\n---\n# x\n' "$i" "$LONG" > "$T/s$i/SKILL.md"
+done
+chk "four of ten switched off: the six listed are under the cap" "$(run)" "0"
+case "$("$PY" "$B" --dir "$T" --commands "$T/no-commands" 2>&1)" in
+  *"not listed"*"s7"*) printf '  ok    %s\n' "a switched-off skill is printed as not listed"; pass=$((pass+1));;
+  *) printf '  FAIL  %s\n' "a switched-off skill is printed as not listed"; fail=$((fail+1));; esac
+for i in 7 8 9 10; do
+  printf -- '---\nname: s%s\ndescription: %s\ndisable-model-invocation: false\n---\n# x\n' "$i" "$LONG" > "$T/s$i/SKILL.md"
+done
+chk "disable-model-invocation: false still counts -> fails" "$(run)" "1"
+for i in 7 8 9 10; do
+  printf -- '---\nname: s%s\ndisable-model-invocation: true\n---\n# x\n' "$i" > "$T/s$i/SKILL.md"
+done
+chk "a switched-off skill with no description is still unmeasured, exit 2" "$(run)" "2"
+
+# The cap is per plugin: CI runs this once per plugins/*/. The output says so, and
+# also prints every plugin in the repo together, as a note that never fails the run.
+# Two plugins of 6 x 300 each are each under the cap, together over it -> still 0.
+rm -r "$T"; T=$(mktemp -d)
+for p in pa pb; do
+  mkdir -p "$T/plugins/$p/.claude-plugin"
+  printf '{"name":"%s","version":"0.0.1"}\n' "$p" > "$T/plugins/$p/.claude-plugin/plugin.json"
+  for i in 1 2 3 4 5 6; do
+    mkdir -p "$T/plugins/$p/skills/s$i"
+    printf -- '---\nname: s%s\ndescription: %s\n---\n' "$i" "$LONG" > "$T/plugins/$p/skills/s$i/SKILL.md"
+  done
+done
+out=$("$PY" "$B" --dir "$T/plugins/pa/skills" --commands "$T/no-commands" 2>&1); rc=$?
+chk "a plugin under its cap passes though the repo's plugins together are over it" "$rc" "0"
+case "$out" in *"TOTAL"*"(cap 2800 per plugin)"*) chk "the total line says the cap is per plugin" ok ok ;;
+  *) chk "the total line says the cap is per plugin" "$out" ok ;; esac
+# pa:sN is 5 chars + 300 = 305 per skill, pb the same: 12 x 305 = 3660.
+case "$out" in *"all 2 plugins in this repo together list 3660 characters"*"not a gate"*) chk "the combined total of every plugin is printed as a note" ok ok ;;
+  *) chk "the combined total of every plugin is printed as a note" "$out" ok ;; esac
+
 # The real suite must be under budget, or CI is red for a reason nobody chose.
 chk "the SHIPPED skills are within budget" \
     "$("$PY" "$B" >/dev/null 2>&1; echo $?)" "0"

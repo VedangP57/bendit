@@ -47,6 +47,12 @@ import re
 import socket
 import subprocess
 import sys
+# Never read compiled code (final re-review 2, N-2): a .pyc in the plugin's
+# __pycache__ or any cache folder is not covered by the hash of bendit's own
+# files, so one planted with the source's mtime and size ran in place of it.
+# Every module imported from here on is compiled from its (hashed) source.
+sys.dont_write_bytecode = True
+sys.pycache_prefix = '/dev/null/bendit'
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -86,11 +92,20 @@ def _unknown(reason):
 TIMED_OUT = "timed out"
 
 
+def _safe_git():
+    """Every hook git call is hardened (safe_git; final security review, C1).
+    Imported at the call, like features.py: a missing file is an error the
+    caller reports, never a traceback at session start."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import safe_git
+    return safe_git
+
+
 def git(cwd, *args, timeout=1.5):
     """Run git in cwd. Stdout is returned unstripped: -z output is NUL-framed."""
     try:
-        r = subprocess.run(["git", "--no-optional-locks", *args], cwd=cwd,
-                           capture_output=True, timeout=timeout)
+        r = subprocess.run(_safe_git().argv("--no-optional-locks", *args, cwd=cwd), cwd=cwd,
+                           capture_output=True, timeout=timeout, env=_safe_git().env())
     except subprocess.TimeoutExpired:
         return _unknown(TIMED_OUT)
     except OSError as e:  # git missing, or cwd is not a directory
@@ -159,9 +174,9 @@ def parse_status_v2(z):
 def on_remote(cwd, branch):
     """Whether origin has the branch, independent of any configured upstream."""
     try:
-        r = subprocess.run(["git", "--no-optional-locks", "show-ref", "--verify",
-                            "--quiet", f"refs/remotes/origin/{branch}"],
-                           cwd=cwd, capture_output=True, timeout=1.5)
+        r = subprocess.run(_safe_git().argv("--no-optional-locks", "show-ref", "--verify",
+                                         "--quiet", f"refs/remotes/origin/{branch}"),
+                           cwd=cwd, capture_output=True, timeout=1.5, env=_safe_git().env())
     except subprocess.TimeoutExpired:
         return _unknown(TIMED_OUT)
     except OSError as e:
@@ -641,6 +656,43 @@ def sec_docs(cwd, root, pattern, end, why=None):
     return {6: [line]}
 
 
+# THE UNVERIFIED-TURN COUNTER. The Stop gate (require-verification.py) appends
+# one line, "<local time>\t<why>", to .claude/.bendit-state/let-through-<session>
+# each time a turn ends with code NOT verified: let through after its refusals,
+# or with the pending list removed by hand. It prunes state older than 7 days,
+# so that is the window counted here. Said as an alarm (it reaches the toast);
+# nothing is said when there are none, and an unreadable file is unknown.
+UNVERIFIED_WINDOW = 7 * 24 * 60 * 60
+
+
+def sec_unverified(root, end):
+    d = os.path.join(root, ".claude", ".bendit-state")
+    if not os.path.isdir(d):
+        return {}
+    now = time.time()
+    n = 0
+    try:
+        names = sorted(x for x in os.listdir(d) if x.startswith("let-through-"))
+        for name in names:
+            with open(os.path.join(d, name), encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    stamp = line.split("\t", 1)[0].strip()
+                    try:
+                        t = time.mktime(time.strptime(stamp, "%Y-%m-%dT%H:%M:%S"))
+                    except (ValueError, OverflowError):
+                        continue
+                    if 0 <= now - t <= UNVERIFIED_WINDOW:
+                        n += 1
+    except OSError as e:
+        return {"alarms": [_alarm("[bendit]", f"Unverified turns: unknown (could not read {d}: {type(e).__name__})",
+                                  "unverified turns unknown")]}
+    if not n:
+        return {}
+    return {"alarms": [_alarm("[bendit]", f"{_plural(n, 'turn')} ended with code NOT verified in the last 7 days: "
+                                          "the Stop gate let them through (.claude/.bendit-state/let-through-*).",
+                              f"{_plural(n, 'unverified turn')}")]}
+
+
 def _cut_to_cap(head, parts):
     """Drop whole sections, docs first, until the text fits; 1 and 2 are kept."""
     kept = dict(parts)
@@ -695,6 +747,8 @@ def build(cwd, config, budget):
     # No repo root, no env files or docs to read: those sections say unknown.
     root = top.value.strip() if top.state == "ok" else None
     jobs = [("[git]", "Branch and uncommitted files", sec_here, (cwd, end))]
+    if root is not None:
+        jobs.append(("[bendit]", "Unverified turns", sec_unverified, (root, end)))
     for var in cfg["probe_env_vars"]:
         jobs.append(("[probe]", var, sec_env_probe, (root, cfg["env_files"], var, end, top.reason)))
     for port in cfg["local_ports"]:

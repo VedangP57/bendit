@@ -67,6 +67,8 @@ import re
 import signal
 import stat
 import subprocess
+import sys
+import time
 
 PREVIEW_MAX = 120
 LOG_NAME = 'fires.jsonl'
@@ -210,8 +212,10 @@ def project_root(payload):
     if not start or not os.path.isdir(start):
         return None
     try:
-        out = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=start,
-                             capture_output=True, text=True, timeout=1)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import safe_git     # every hook git call is hardened (final security review, C1)
+        out = subprocess.run(safe_git.argv('rev-parse', '--show-toplevel', cwd=start), cwd=start,
+                             capture_output=True, text=True, timeout=1, env=safe_git.env())
     except Exception:
         return None
     top = out.stdout.strip()
@@ -242,11 +246,13 @@ def _ignored(state: int) -> bool:
     return True
 
 
-def _write(project_root: str, line: bytes) -> None:
-    """Append `line`, never through a symlink and only into folders and a file
-    this user owns. Each step is opened relative to the last (dir_fd), so a
-    folder swapped for a link between a check and the write is not followed.
-    Any failure raises, and record() swallows it."""
+def _write(project_root: str, line: bytes, name: str = LOG_NAME, rotate_at=None) -> bool:
+    """Append `line` to <project>/.claude/.bendit-state/<name>, never through a
+    symlink and only into folders and a file this user owns. Each step is
+    opened relative to the last (dir_fd), so a folder swapped for a link
+    between a check and the write is not followed. True once written; False
+    when there is no usable place for it. Any failure raises, and record()
+    swallows it."""
     nofollow = os.O_NOFOLLOW            # no O_NOFOLLOW, no logging (AttributeError)
     dirflags = os.O_RDONLY | os.O_DIRECTORY | nofollow
     fds = []
@@ -254,10 +260,10 @@ def _write(project_root: str, line: bytes) -> None:
         try:
             claude = os.open(os.path.join(project_root, '.claude'), dirflags)
         except FileNotFoundError:
-            return   # never create .claude/ where there is none
+            return False   # never create .claude/ where there is none
         fds.append(claude)
         if not _mine(claude, stat.S_ISDIR):
-            return
+            return False
         try:
             os.mkdir('.bendit-state', 0o755, dir_fd=claude)
         except FileExistsError:
@@ -265,17 +271,42 @@ def _write(project_root: str, line: bytes) -> None:
         state = os.open('.bendit-state', dirflags, dir_fd=claude)
         fds.append(state)
         if not _mine(state, stat.S_ISDIR) or not _ignored(state):
-            return
+            return False
+        if rotate_at:
+            # Over the bound: the log becomes <name>.1 (replacing an older .1)
+            # and a new one starts. rename() moves a link itself, never its
+            # target, and a non-regular file there is left for the open below
+            # to refuse.
+            try:
+                st = os.stat(name, dir_fd=state, follow_symlinks=False)
+                if stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and st.st_size >= rotate_at:
+                    os.replace(name, name + '.1', src_dir_fd=state, dst_dir_fd=state)
+            except FileNotFoundError:
+                pass
         # O_NONBLOCK: a FIFO with no reader fails at once instead of blocking.
-        log = os.open(LOG_NAME, os.O_WRONLY | os.O_APPEND | os.O_CREAT | nofollow
+        log = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | nofollow
                       | getattr(os, 'O_NONBLOCK', 0), 0o600, dir_fd=state)
         fds.append(log)
         if not _mine(log, stat.S_ISREG):
-            return
+            return False
         os.write(log, line)   # one write of one short line: appends stay whole
+        return True
     finally:
         for fd in fds:
             os.close(fd)
+
+
+def append(project_root: str, name: str, line: bytes, rotate_at=None) -> bool:
+    """Append one line to another log beside fires.jsonl (suggest-guards'
+    proposals.jsonl), by the same rules: never through a link, never creating
+    .claude/, owner-only; with `rotate_at`, a log of that many bytes or more is
+    first renamed to <name>.1. True once written; never raises."""
+    if not project_root or os.sep in name or name in ('', '.', '..'):
+        return False
+    try:
+        return bool(_write(str(project_root), line, name, rotate_at))
+    except Exception:
+        return False
 
 
 PROBE_TARGET = 'bendit-probe'
@@ -304,6 +335,45 @@ def _on_alarm(_signum, _frame):
     raise _Timeout()
 
 
+def _index_dir() -> str:
+    """The Stop gate's session index (require-verification.py index_dir())."""
+    override = os.environ.get('BENDIT_VERIFY_INDEX')
+    if override:
+        return override
+    cache = os.environ.get('XDG_CACHE_HOME') or os.path.join(os.path.expanduser('~'), '.cache')
+    return os.path.join(cache, 'bendit', 'verify-sessions')
+
+
+def _safe(text, cap: int) -> str:
+    return ''.join(c for c in text if c.isalnum() or c in '-_')[:cap] if isinstance(text, str) else ''
+
+
+def record_denied(payload) -> None:
+    """A bendit guard REFUSED this Bash call: note its tool_use_id in the
+    session index (denied/<session>), so the Stop gate knows the call never
+    ran. Its --pre snapshot then counts as resolved-without-running instead
+    of "a call that never reported back" (require-verification.py, THE TAMPER
+    CHECK). Same session and id spelling as the gate. Swallows everything."""
+    try:
+        if isinstance(payload, (str, bytes)):
+            payload = json.loads(payload)
+        if not isinstance(payload, dict):
+            return
+        tid = _safe(payload.get('tool_use_id'), 96)
+        if not tid:
+            return
+        sid = _safe(payload.get('session_id'), 64) or 'nosession'
+        d = os.path.join(_index_dir(), 'denied')
+        os.makedirs(d, exist_ok=True)
+        fd = os.open(os.path.join(d, sid), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            os.write(fd, (tid + '\n').encode('ascii', 'replace'))
+        finally:
+            os.close(fd)
+    except BaseException:
+        pass
+
+
 def record(project_root, guard: str, rule: str, command_preview: str) -> None:
     """Append one refusal to the project's fires.jsonl. Swallows every
     exception, never prints, gives up after 1.5 s. Writes nothing for
@@ -315,11 +385,15 @@ def record(project_root, guard: str, rule: str, command_preview: str) -> None:
             return
     except BaseException:
         pass
-    old = None
+    old, prev, t0 = None, 0.0, time.monotonic()
     try:
         if hasattr(signal, 'setitimer'):
+            # Keep the hooks.json wrapper's pending wall clock (R-3): this
+            # timer never cancels it, and it is re-armed afterwards.
             old = signal.signal(signal.SIGALRM, _on_alarm)
-            signal.setitimer(signal.ITIMER_REAL, 1.5)
+            prev = signal.setitimer(signal.ITIMER_REAL, 1.5)[0]
+            if 0 < prev < 1.5:
+                signal.setitimer(signal.ITIMER_REAL, prev)
         entry = {
             'ts': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
             'guard': str(guard),
@@ -335,5 +409,7 @@ def record(project_root, guard: str, rule: str, command_preview: str) -> None:
             try:
                 signal.setitimer(signal.ITIMER_REAL, 0)
                 signal.signal(signal.SIGALRM, old)
+                if prev > 0:
+                    signal.setitimer(signal.ITIMER_REAL, max(prev - (time.monotonic() - t0), 0.001))
             except BaseException:
                 pass

@@ -1,0 +1,26 @@
+#!/bin/bash
+# A stand-in for the GitHub CLI, first on PATH in every test run (scripts/test-preload.ts): the
+# real `gh auth status` reads the person's GitHub token from their keychain. It records each
+# call's arguments in argv.log under $BENDIT_FLOW_FAKE_KEYCHAIN and answers from fixtures:
+#   --version                -- a fake version;
+#   auth status / auth token -- signed in as fake-user with a fake token;
+#   api ...                  -- the contents of $BENDIT_FLOW_FAKE_GH_API, or {} when unset.
+# Anything else exits 1 with a message, never reaching GitHub. A test that needs other answers
+# puts its own fake gh earlier on PATH.
+store="${BENDIT_FLOW_FAKE_KEYCHAIN:-${TMPDIR:-/tmp}/bendit-flow-fake-keychain}"
+mkdir -p "$store"
+echo "gh $*" >> "$store/argv.log"
+# $FAKE_LOG, set for every test run (scripts/test-env.sh, scripts/test-preload.ts), gathers every
+# call of the whole run, with the test file it came from.
+[ -n "${FAKE_LOG:-}" ] && echo "${BENDIT_FLOW_TEST_FILE:-?}: gh $*" >> "$FAKE_LOG"
+case "$1 ${2:-}" in
+  "--version "*) echo "gh version 2.0.0 (fake)"; exit 0 ;;
+  "auth status") echo "github.com: Logged in to github.com account fake-user (fake gh)"; exit 0 ;;
+  "auth token") echo "gho_faketesttoken0000000000000000000000"; exit 0 ;;
+esac
+if [ "$1" = api ]; then
+  if [ -n "${BENDIT_FLOW_FAKE_GH_API:-}" ]; then cat "$BENDIT_FLOW_FAKE_GH_API"; else echo '{}'; fi
+  exit 0
+fi
+echo "fake gh: unsupported in tests: gh $*" >&2
+exit 1

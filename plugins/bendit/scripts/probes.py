@@ -31,10 +31,19 @@ import features  # noqa: E402
 
 PREFIXES = ('[bendit]', 'BLOCKED by bendit')
 
-# `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/x.py" --flag` -> ('x.py', ('--flag',)).
-# A trailing `|| <fallback>` (the SessionStart entry has one, so it can still
-# speak when python3 cannot start) is not part of what runs the script.
-_CMD = re.compile(r'/scripts/([\w.-]+)"?((?:\s+--?[\w-]+)*)\s*(?:\|\|.*)?$', re.S)
+# Every hooks.json command runs hooks/run-hook.sh (after checking its hash) as
+# `/bin/sh -c "$s" bendit <mode> <seconds> <script> [--flag...]`:
+# `... bendit guard 8 x.py;; ...` -> ('x.py', ()), `... plain 8 x.py --pre;;` ->
+# ('x.py', ('--pre',)). The tail after `;;` is the loader's refusal, not args.
+_CMD = re.compile(r'"\$s" bendit (?:guard|plain|stop|start) \d+ ([\w.-]+\.py)((?: --?[\w-]+)*);;')
+_RUN = re.compile(r'"\$s" bendit (guard|plain|stop|start) (\d+) ([\w.-]+\.py)((?: --?[\w-]+)*);;')
+
+
+def hook_run(command):
+    """(mode, seconds, script, args) a hooks.json command hands run-hook.sh,
+    or None when it cannot be read."""
+    m = _RUN.search(command or '')
+    return (m.group(1), int(m.group(2)), m.group(3), tuple(m.group(4).split())) if m else None
 
 
 def hook_key(command):
@@ -58,6 +67,33 @@ def hook_entries(kit):
     return out
 
 
+# bendit's OWN FILES (final re-review, R-2). The session-start hook records a
+# hash of the plugin's hook scripts, their data files, hooks.json and
+# hooks/run-hook.sh; run-hook.sh re-hashes them in the shell before each guard
+# and the Stop gate and refuses on a change. PLUGIN_HASH_SH is that shell code,
+# verbatim (guard-startup.test.sh checks run-hook.sh carries it): a probe session gets the record a real
+# session start writes by running the same text, so the two cannot drift --
+# not even for a file the hash cannot read.
+PLUGIN_HASH_SH = ('h=$(cd "$R" && { sha256sum hooks/hooks.json hooks/run-hook.sh scripts/*.py scripts/*.json'
+                  ' 2>/dev/null || shasum -a 256 hooks/hooks.json hooks/run-hook.sh scripts/*.py scripts/*.json'
+                  ' 2>/dev/null; } | LC_ALL=C sort'
+                  ' | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64); ')
+
+
+def plugin_digest(kit):
+    import subprocess
+    p = subprocess.run(['/bin/sh', '-c', 'R="$1"; ' + PLUGIN_HASH_SH + 'printf "%s" "$h"', 'sh', kit],
+                       capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+    return p.stdout.strip()
+
+
+def plugin_record(index, sid, kit):
+    """Where the session-start hook keeps session `sid`'s record for `kit`."""
+    import hashlib
+    k = hashlib.sha256(kit.encode()).hexdigest()[:16]
+    return os.path.join(index, 'plugin-files', f'{sid}-{k}')
+
+
 def prepare(w):
     """Make the probe and temp dirs under w; return (probe_dir, env). Guards
     may keep state (post-edit-review's pre-edit snapshot, the Stop gate's
@@ -76,6 +112,13 @@ def prepare(w):
                BENDIT_LIVE_DIR=os.path.join(w, 'live'),
                GIT_CEILING_DIRECTORIES=w, PYTHONDONTWRITEBYTECODE='1',
                CLAUDE_PROJECT_DIR=probe)
+    # The record of bendit's own files a real session start writes, for the
+    # probe session (R-2): without it every wrapped guard refuses.
+    kit = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    rec = plugin_record(env['BENDIT_VERIFY_INDEX'], 'bendit-prove', kit)
+    os.makedirs(os.path.dirname(rec), exist_ok=True)
+    with open(rec, 'w') as fh:
+        fh.write(plugin_digest(kit) + '\n')
     return probe, env
 
 
@@ -209,6 +252,14 @@ PROBES = {
               primary_checkout('main'), env=OWN_PROJECT),
         Probe('allows', 'block-primary-checkout: allows one on another branch',
               primary_checkout('feature'), env=OWN_PROJECT),
+    ],
+    # BENDIT_FLOW_HOME is the probe dir, so the probe names no real home.
+    ('block-flow-home.py', ()): [
+        Probe('refuses', 'block-flow-home: refuses a Read of the bendit-flow home\'s token.key',
+              lambda d: payload(d, 'PreToolUse', 'Read', {'file_path': os.path.join(d, 'token.key')}),
+              env={'BENDIT_FLOW_HOME': HERE}),
+        Probe('allows', 'block-flow-home: allows a Read of a project file',
+              lambda d: payload(d, 'PreToolUse', 'Read', {'file_path': os.path.join(d, 'x.ts')})),
     ],
     ('path-contracts.py', ()): [
         Probe('refuses', 'path-contracts: refuses a write to x.gen.ts', writing('x.gen.ts', 'export const a = 1')),

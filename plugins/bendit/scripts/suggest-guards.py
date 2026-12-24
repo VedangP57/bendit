@@ -3,6 +3,8 @@
 
     suggest-guards.py [--root DIR] [--projects-dir DIR] [--json] [--git] [--min 2]
                       [--confirm 'ID,ID,...' | 'label=ID,ID;label=ID']
+    suggest-guards.py [--root DIR] [--projects-dir DIR] --propose 'JSON' | -
+    suggest-guards.py [--root DIR] --outcome 'p-ID=accepted|declined,...'
 
 TWO STEPS. The script does only deterministic work; a person's meaning is
 read by Claude, never guessed from keywords.
@@ -17,6 +19,10 @@ read by Claude, never guessed from keywords.
      cluster per label. An id that is not one of this project's replies, or
      one named in two groups, is refused (exit 2): nothing unconfirmed can
      count, and nothing counts twice.
+  3. `--propose` checks each proposal Claude makes from those clusters: every
+     quote it cites must be found in the source it names (THE PROPOSAL LOG,
+     below), or the proposal is refused (exit 2). Held or refused, it is
+     logged; `--outcome` later logs what the person decided.
 
 Adapted from the `ruminate` idea in poteto's brainmaxxing (mine old
 transcripts for repeated corrections, keep patterns, drop incidents). Here it
@@ -92,8 +98,9 @@ WHAT IT PRINTS. Listing: each reply's id, tool, command head and text, folded,
 redacted and cut to 160 characters. --confirm: each cluster of confirmed
 replies seen at least --min times, with its source, a pattern label, the
 count, the tool and command (or the file), and EVERY example, each cut to
-160 characters. Nothing else from any transcript is printed. It never writes
-anything (not even bytecode for its helper). Exit 0 on success, 2 on a usage
+160 characters. Nothing else from any transcript is printed. Listing and
+--confirm never write anything (not even bytecode for its helper); only
+--propose and --outcome append, and only to the proposal log. Exit 0 on success, 2 on a usage
 error or a refused --confirm id, 1 on an internal error, whose message names
 only the error type.
 """
@@ -101,6 +108,7 @@ import sys
 sys.dont_write_bytecode = True   # set before any import: this script writes nothing, not even a .pyc
 
 import argparse  # noqa: E402
+import datetime  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
@@ -111,6 +119,7 @@ import subprocess  # noqa: E402
 from collections import Counter  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fire_log  # noqa: E402
 from fire_log import redact  # noqa: E402
 
 LINE_CAP = 1 << 20        # bytes per transcript line; longer lines are skipped
@@ -740,6 +749,266 @@ def print_git(args, state, commits_read, n_candidates, rows):
         print(f'{len(rows) - GIT_SHOWN} more git rows (--json for all).')
 
 
+# ---- --propose / --outcome: THE PROPOSAL LOG ------------------------------
+# Every guard (or other layer) /bendit:suggest-guards proposes is LOGGED, with
+# what became of it, next to the fire log: <project>/.claude/.bendit-state/
+# proposals.jsonl. guard-report says which rules fire; this says which were
+# proposed, on what evidence, and whether the person took them.
+#
+# EVIDENCE MUST EXIST. A proposal quotes its evidence -- the correction the
+# person typed, or the command it corrected, or a commit subject -- and names
+# where it came from: `source: session` with the reply's id, or `source: git`
+# (optionally with the file). Each quote is looked up in THAT source, the same
+# way the listing read it (redacted, whitespace folded, any case); a quote that
+# is not there refuses the proposal (exit 2), which is logged as refused.
+#
+# WHAT THAT CHECKS, EXACTLY: that each quote's text occurs in the source it
+# names -- for a session quote, in the words of the reply whose id it gives, or
+# in the command head that reply followed (`git push`); for a git quote, in a
+# commit subject (of the file it names). It refuses a paraphrase, words the
+# named reply does not hold, an id that is not one of this project's replies,
+# and a subject no commit has. It does NOT check that the reply corrects
+# anything (the listing includes replies that do not), and a session quote of
+# the command head alone holds under any reply that followed that command --
+# so a proposal can rest on no word the person said. Claude's judgement of
+# which replies are corrections is still what decides that.
+#
+# BOUNDED. When the log is over PROPOSAL_LOG_MAX bytes it is rotated to
+# proposals.jsonl.1 (one old copy kept, the older one dropped) before the next
+# line is written; --outcome reads the current file only, so a proposal rotated
+# out can no longer get an outcome.
+#
+# The log is bendit state: the Edit/Write guard and the Bash guard refuse a
+# write to it; only this script appends. It never creates `.claude/` where
+# there is none (fire_log's rule), and says when it could not log.
+PROPOSAL_INPUT_MAX = 64 * 1024     # bytes of proposal JSON read
+PROPOSALS_MAX = 20                 # proposals per call
+EVIDENCE_MAX = 20                  # evidence items per proposal
+QUOTE_MIN = 8                      # characters: a shorter quote matches anything
+LAYERS = ('delete', 'structure', 'guard', 'prose')
+OUTCOMES = ('accepted', 'declined')
+PROPOSAL_LOG = 'proposals.jsonl'
+PROPOSAL_LOG_MAX = 1 << 20         # bytes before the log is rotated to .1
+_PID = re.compile(r'p-[0-9a-f]{10}')
+
+
+def _fold(text: str) -> str:
+    """Redacted, whitespace folded, any case: how a quote and its source are
+    compared. A trailing ellipsis (the listing's cut mark) and surrounding
+    quotes are not part of the quote."""
+    text = ' '.join(redact(text[:MSG_CAP]).split()).casefold()
+    return text.strip('"“”\'').rstrip('…').rstrip('.').strip()
+
+
+def _quote_found(quote: str, haystacks) -> bool:
+    q = _fold(quote)
+    if not q:
+        return False
+    for h in haystacks:
+        h = _fold(h)
+        if q == h or (len(q) >= QUOTE_MIN and q in h):
+            return True
+    return False
+
+
+def read_proposals(spec: str):
+    """The proposals in `spec` (JSON, or `-` for stdin): a list of dicts."""
+    raw = sys.stdin.buffer.read(PROPOSAL_INPUT_MAX + 1).decode('utf-8', 'replace') if spec == '-' else spec
+    if len(raw.encode('utf-8', 'replace')) > PROPOSAL_INPUT_MAX:
+        raise Refused(f'the proposals are over {PROPOSAL_INPUT_MAX // 1024} KiB')
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise Refused('the proposals are not JSON')
+    items = data if isinstance(data, list) else [data]
+    if not items or len(items) > PROPOSALS_MAX or not all(isinstance(x, dict) for x in items):
+        raise Refused(f'give 1 to {PROPOSALS_MAX} proposals, each a JSON object')
+    return items
+
+
+def judge_proposal(p, replies, alias, commits):
+    """(entry for the log, refusal reason or None). Never raises on bad
+    input: a malformed proposal is refused like one whose evidence is not
+    there. `commits` is git_log()'s list, or a reason string."""
+    known = {r['id']: r for r in replies}
+    src = p.get('source')
+    layer = p.get('layer')
+    ev = p.get('evidence')
+    entry = {'kind': 'proposal',
+             'source': src if src in ('session', 'git') else '?',
+             'layer': layer if layer in LAYERS else '?',
+             'pattern': safe(clean_label(str(p.get('pattern') or ''))) if p.get('pattern') else '',
+             'proposal': safe(example_of(str(p.get('proposal') or ''))),
+             'evidence': []}
+
+    def refuse(why):
+        return entry, why
+    if src not in ('session', 'git'):
+        return refuse('source must be "session" or "git"')
+    if layer not in LAYERS:
+        return refuse('layer must be one of ' + ', '.join(LAYERS))
+    if not entry['pattern'] or not entry['proposal']:
+        return refuse('a proposal needs a pattern and a proposal')
+    if not isinstance(ev, list) or not ev or len(ev) > EVIDENCE_MAX:
+        return refuse(f'evidence must list 1 to {EVIDENCE_MAX} quotes')
+    for e in ev:
+        if not isinstance(e, dict) or not isinstance(e.get('quote'), str) or not e['quote'].strip():
+            return refuse('each evidence item needs a quote')
+        quote = e['quote'][:CMD_CAP]
+        shown = {'quote': safe(example_of(quote))}
+        if src == 'session':
+            rid = e.get('id')
+            if not isinstance(rid, str) or not _ID.fullmatch(rid):
+                entry['evidence'].append(shown)
+                return refuse('a session quote needs the id of the reply it quotes (0123456789:42)')
+            shown = {'id': rid, **shown}
+            entry['evidence'].append(shown)
+            if rid not in alias:
+                return refuse(f"{rid} is not a reply in this project's sessions")
+            r = known[alias[rid]]
+            tool, command = r['key']
+            if not _quote_found(quote, [r['text'], command, f'{tool} {command}']):
+                return refuse(f'the quote is not in reply {rid} (quote its words, or the command it corrected)')
+        else:
+            f = e.get('file')
+            f = f if isinstance(f, str) and f else None
+            if f:
+                shown = {'file': safe(redact(f[:CMD_CAP])), **shown}
+            entry['evidence'].append(shown)
+            if isinstance(commits, str):
+                return refuse(f'the git history could not be read ({commits})')
+            subjects = [s for _t, s, files in commits
+                        if f is None or any(x == f or x.endswith('/' + f) for x in files)]
+            if not _quote_found(quote, subjects):
+                return refuse('the quote is not a commit subject in this repo\'s last %d commits%s'
+                              % (GIT_MAX, ' touching that file' if f else ''))
+    return entry, None
+
+
+def proposal_id(entry) -> str:
+    body = json.dumps({k: entry[k] for k in ('source', 'layer', 'pattern', 'proposal', 'evidence')},
+                      sort_keys=True, ensure_ascii=False)
+    return 'p-' + hashlib.sha1(body.encode('utf-8', 'replace')).hexdigest()[:10]
+
+
+def log_root(root: str) -> str:
+    """The project the log belongs to: the git top level of --root, else --root."""
+    git = shutil.which('git')
+    if git:
+        try:
+            p = subprocess.run([git, '-C', root, 'rev-parse', '--show-toplevel'], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=GIT_TIMEOUT)
+            top = p.stdout.decode('utf-8', 'surrogateescape').strip()
+            if p.returncode == 0 and top:
+                return top
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return root
+
+
+def read_log(root: str):
+    """Every entry of the proposal log, oldest first; [] when there is none."""
+    path = os.path.join(root, '.claude', '.bendit-state', PROPOSAL_LOG)
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+    except FileNotFoundError:
+        return []
+    out = []
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return []
+        with os.fdopen(fd, 'rb', closefd=False) as fh:
+            for line in fh:
+                try:
+                    x = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(x, dict):
+                    out.append(x)
+    finally:
+        os.close(fd)
+    return out
+
+
+def append_log(root: str, entry: dict) -> bool:
+    entry = dict(entry, ts=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
+    line = (json.dumps(entry, ensure_ascii=False) + '\n').encode('utf-8', 'replace')
+    return fire_log.append(root, PROPOSAL_LOG, line, rotate_at=PROPOSAL_LOG_MAX)
+
+
+def run_propose(args) -> int:
+    root = args.root
+    roots = sorted({os.path.realpath(root), os.path.abspath(root)})
+    try:
+        items = read_proposals(args.propose)
+    except Refused as e:
+        print(safe(f'suggest-guards: refused: {e}. Nothing was logged.'), file=sys.stderr)
+        return 2
+    replies, alias = [], {}
+    if any(p.get('source') == 'session' for p in items):
+        folder = session_dir(root, args.projects_dir)
+        if os.path.isdir(folder) and not os.path.islink(folder):
+            replies, alias = collect(folder, roots, Counter())
+    commits = git_log(root) if any(p.get('source') == 'git' for p in items) else []
+    where = log_root(root)
+    refused = 0
+    unlogged = 0
+    for p in items:
+        entry, why = judge_proposal(p, replies, alias, commits)
+        entry['id'] = proposal_id(entry)
+        entry['outcome'] = 'refused' if why else 'proposed'
+        if why:
+            entry['why'] = safe(why)
+            refused += 1
+        if not append_log(where, entry):
+            unlogged += 1
+        if why:
+            print(safe(f"refused {entry['id']} ({entry['pattern'] or '?'}): {why}. "
+                       'Quote only what the listing printed, under the id it printed.'))
+        else:
+            print(safe(f"logged {entry['id']} ({entry['pattern']}, {entry['layer']}): "
+                       f"{len(entry['evidence'])} quote(s) found in the {entry['source']} source."))
+    if unlogged:
+        print(safe(f'suggest-guards: {unlogged} proposal(s) could not be logged: {where} has no '
+                   'usable .claude/ folder (bendit never creates one there).'), file=sys.stderr)
+    return 2 if refused else 0
+
+
+def run_outcome(args) -> int:
+    where = log_root(args.root)
+    pairs = []
+    for seg in args.outcome.split(','):
+        if not seg.strip():
+            continue
+        pid, _, what = seg.strip().partition('=')
+        if not _PID.fullmatch(pid) or what not in OUTCOMES:
+            print(safe(f'suggest-guards: refused: write id=outcome, the outcome one of '
+                       f'{", ".join(OUTCOMES)}. Nothing was logged.'), file=sys.stderr)
+            return 2
+        pairs.append((pid, what))
+    if not pairs:
+        print('suggest-guards: refused: no id=outcome given. Nothing was logged.', file=sys.stderr)
+        return 2
+    log = read_log(where)
+    proposed = {x.get('id') for x in log if x.get('kind') == 'proposal' and x.get('outcome') == 'proposed'}
+    decided = {x.get('id') for x in log if x.get('kind') == 'outcome'}
+    for pid, _what in pairs:
+        if pid not in proposed:
+            print(safe(f'suggest-guards: refused: {pid} is not a logged proposal that passed its '
+                       'evidence check. Nothing was logged.'), file=sys.stderr)
+            return 2
+        if pid in decided:
+            print(safe(f'suggest-guards: refused: {pid} already has an outcome. Nothing was logged.'),
+                  file=sys.stderr)
+            return 2
+    for pid, what in pairs:
+        if not append_log(where, {'kind': 'outcome', 'id': pid, 'outcome': what}):
+            print(safe(f'suggest-guards: could not log the outcome of {pid}.'), file=sys.stderr)
+            return 1
+        print(f'logged {pid}: {what}')
+    return 0
+
+
 def run(args) -> int:
     root = args.root
     roots = sorted({os.path.realpath(root), os.path.abspath(root)})
@@ -852,10 +1121,22 @@ def main(argv=None) -> int:
     ap.add_argument('--json', action='store_true', help='print JSON')
     ap.add_argument('--git', action='store_true',
                     help="also mine this repo's last %d commits (fix, revert and quick follow-up commits)" % GIT_MAX)
+    ap.add_argument('--propose', metavar='JSON|-',
+                    help='check a proposal\'s quoted evidence against the source it names, and log it '
+                         '(and its outcome) in .claude/.bendit-state/proposals.jsonl; refused (exit 2) '
+                         'when a quote is not there')
+    ap.add_argument('--outcome', metavar='ID=accepted|declined,...',
+                    help='log what the person decided about logged proposals')
     args = ap.parse_args(argv)
     if args.min < 1:
         ap.error('--min must be at least 1')
+    if sum(x is not None for x in (args.confirm, args.propose, args.outcome)) > 1:
+        ap.error('--confirm, --propose and --outcome are separate steps; give one')
     try:
+        if args.propose is not None:
+            return run_propose(args)
+        if args.outcome is not None:
+            return run_outcome(args)
         return run(args)
     except Exception as e:
         # The type only: an exception's message can quote transcript text.

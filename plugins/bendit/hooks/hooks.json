@@ -6,22 +6,22 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-dangerous-bash.py\"",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit guard 8 block-dangerous-bash.py;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-zsh-wordsplit.py\"",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit guard 8 block-zsh-wordsplit.py;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-ls-parsing.py\"",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit guard 8 block-ls-parsing.py;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/require-verification.py\" --pre",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit plain 8 require-verification.py --pre;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
             "timeout": 10
           }
         ]
@@ -31,12 +31,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/path-contracts.py\"",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit guard 8 path-contracts.py;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/post-edit-review.py\" --pre",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit plain 8 post-edit-review.py --pre;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
             "timeout": 10
           }
         ]
@@ -46,7 +46,32 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/block-primary-checkout.py\"",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit guard 8 block-primary-checkout.py;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit guard 8 block-flow-home.py;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit guard 8 path-contracts.py;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Read|Grep|Glob|NotebookRead",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit guard 8 block-flow-home.py;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
             "timeout": 10
           }
         ]
@@ -58,7 +83,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/post-edit-review.py\"",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit plain 8 post-edit-review.py;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
             "timeout": 10
           }
         ]
@@ -68,7 +93,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/require-verification.py\" --mark",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit plain 8 require-verification.py --mark;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
             "timeout": 10
           }
         ]
@@ -78,7 +103,19 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/warn-suppressed-stderr.py\"",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit plain 8 warn-suppressed-stderr.py;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Edit|Write|MultiEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit plain 8 require-verification.py --mark;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
             "timeout": 10
           }
         ]
@@ -89,7 +126,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/require-verification.py\"",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit stop 350 require-verification.py;; *) grep -q 'active\": *true' && { echo '{\"systemMessage\": \"[bendit] hooks/run-hook.sh changed or unreadable, so whether this turn'\"'\"'s code was verified is UNKNOWN: it is NOT verified. To fix: reinstall bendit (claude plugin install bendit@bendit), then start a new session, and run /bendit:doctor.\"}'; exit 0; }; echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
             "timeout": 360
           }
         ]
@@ -101,7 +138,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/selfcheck.py\" --hook || echo '{\"systemMessage\": \"bendit: its session-start self-check could not run, so EVERY bendit guard is probably OFF (a hook that cannot start refuses nothing). Likely fix: put python3 (3.9+) on the PATH Claude Code runs with; on macOS, if the plugin folder became unreadable, give your terminal app Full Disk Access (System Settings > Privacy & Security), then restart it; otherwise reinstall: claude plugin install bendit@bendit. Then run /bendit:doctor.\", \"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"bendit self-check could not run at session start, so its guards (refusing destructive commands, the verification Stop gate) are probably OFF this session. Tell the user in your first reply, and act as if no bendit guard protects this session: run nothing destructive without their explicit go-ahead. Likely cause: python3 not on PATH, or the plugin folder unreadable (macOS: Full Disk Access for the terminal app). /bendit:doctor re-checks.\"}}'",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit start 9 selfcheck.py --hook;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
             "timeout": 10
           }
         ]
@@ -111,7 +148,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/session-brief.py\" --hook",
+            "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case $(printf %s \"$s\" | { sha256sum || shasum -a 256; } 2>/dev/null) in 256461bf0759608a*) /bin/sh -c \"$s\" bendit plain 9 session-brief.py --hook;; *) echo \"[bendit] could not start: hooks/run-hook.sh changed or unreadable. Run /bendit:doctor.\" >&2; exit 2;; esac",
             "timeout": 10
           }
         ]

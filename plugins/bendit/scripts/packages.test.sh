@@ -136,5 +136,48 @@ elif type -P ruby >/dev/null; then
   ruby -c "$T/bendit.rb" >"$T/o" 2>&1; chk "ruby -c accepts the rendered formula" "$?" 0
 else printf '  SKIPPED  ruby -c (ruby is not installed here; this is not a pass)\n'; fi
 
+echo; echo "HOMEBREW FORMULA: bendit-flow"
+FTMPL="$ROOT/packages/homebrew/bendit-flow.rb.tmpl"; FRENDER="$ROOT/packages/homebrew/render-flow.sh"
+FV="9.8.7"
+sums="$T/checksums.txt"; : > "$sums"
+for p in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
+  printf '%s  bendit-flow-%s\n' "$(printf '%s' "$p" | shasum -a 256 | cut -d' ' -f1)" "$p" >> "$sums"
+done
+sha_of() { awk -v a="bendit-flow-$1" '$2 == a { print $1 }' "$sums"; }
+if [ -f "$FRENDER" ]; then bash "$FRENDER" "$FV" "$sums" >"$T/bendit-flow.rb" 2>"$T/e"; frc=$?
+else frc=127; : >"$T/bendit-flow.rb"; fi
+chk "render-flow.sh exits 0 for a version and a checksums.txt" "$frc" 0
+for p in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
+  # The url and its sha256 sit on consecutive lines inside one on_<os>/on_<cpu> block.
+  pair="$(grep -A1 "releases/download/v$FV/bendit-flow-$p\"" "$T/bendit-flow.rb" | sed -n 's/^ *sha256 "\(.*\)"$/\1/p')"
+  chk "bendit-flow-$p's url is followed by its own sha256" "$pair" "$(sha_of "$p")"
+done
+chk "the rendered bendit-flow formula names the version once" "$(grep -c "^  version \"$FV\"$" "$T/bendit-flow.rb")" 1
+chk "the rendered bendit-flow formula installs the binary as bendit-flow" "$(grep -c 'bin.install Dir\["bendit-flow-\*"\].first => "bendit-flow"' "$T/bendit-flow.rb")" 1
+chk "the rendered bendit-flow formula's test runs --version" "$(grep -c 'shell_output("#{bin}/bendit-flow --version")' "$T/bendit-flow.rb")" 1
+chk "the rendered bendit-flow formula says it needs bendit" "$(grep -c 'needs bendit' "$T/bendit-flow.rb")" 2
+chk "no placeholder is left in the rendered bendit-flow formula" "$(grep -c '@@' "$T/bendit-flow.rb")" 0
+chk "the bendit-flow template names no version of its own" "$(grep -cE '[0-9]+\.[0-9]+\.[0-9]+' "$FTMPL")" 0
+if [ -f "$FRENDER" ]; then
+  bash "$FRENDER" >/dev/null 2>&1; chk "render-flow.sh with no arguments exits 2" "$?" 2
+  bash "$FRENDER" "1.x" "$sums" >/dev/null 2>&1; chk "render-flow.sh rejects a malformed version (exit 2)" "$?" 2
+  bash "$FRENDER" "$FV" "$T/nope.txt" >/dev/null 2>&1; chk "render-flow.sh rejects a missing checksums.txt (exit 2)" "$?" 2
+  grep -v 'linux-arm64$' "$sums" > "$T/short.txt"
+  bash "$FRENDER" "$FV" "$T/short.txt" >/dev/null 2>"$T/e"; rc=$?
+  chk "render-flow.sh refuses a checksums.txt without linux-arm64 (exit 2)" "$rc" 2
+  chk "render-flow.sh names the missing build" "$(grep -c 'bendit-flow-linux-arm64' "$T/e")" 1
+  sed 's/^[0-9a-f]\{64\}  bendit-flow-darwin-x64$/abc  bendit-flow-darwin-x64/' "$sums" > "$T/badsha.txt"
+  bash "$FRENDER" "$FV" "$T/badsha.txt" >/dev/null 2>&1; chk "render-flow.sh refuses a short sha256 (exit 2)" "$?" 2
+  { cat "$sums"; grep 'darwin-arm64$' "$sums"; } > "$T/twice.txt"
+  bash "$FRENDER" "$FV" "$T/twice.txt" >/dev/null 2>&1; chk "render-flow.sh refuses a build listed twice (exit 2)" "$?" 2
+  printf '%s  bendit-flow-linux-x64-baseline\n' "$(sha_of linux-x64)" | grep -v '^$' > "$T/baseline.txt"
+  grep -v 'linux-x64$' "$sums" >> "$T/baseline.txt"
+  bash "$FRENDER" "$FV" "$T/baseline.txt" >/dev/null 2>&1; chk "render-flow.sh does not take linux-x64-baseline for linux-x64 (exit 2)" "$?" 2
+else bad "render-flow.sh is missing"; fi
+if [ "$frc" != 0 ]; then bad "ruby -c not run: the bendit-flow formula did not render"
+elif type -P ruby >/dev/null; then
+  ruby -c "$T/bendit-flow.rb" >"$T/o" 2>&1; chk "ruby -c accepts the rendered bendit-flow formula" "$?" 0
+else printf '  SKIPPED  ruby -c on bendit-flow.rb (ruby is not installed here; this is not a pass)\n'; fi
+
 echo; echo "$pass passed, $fail failed"
 [ "$pass" -gt 0 ] && [ "$fail" -eq 0 ]

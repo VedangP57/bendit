@@ -33,9 +33,25 @@ jobs:
     # 25, not 15: on macOS the check step alone took 9-11 min for v0.5.3 (of a
     # 15 min job, setup included), and v0.5.4's suites are longer. At 15 the
     # macOS job was cancelled mid-stage with nothing printed. ci.sh's own
-    # per-suite limit (240 s) is what catches a hung suite; this only stops a
-    # runner that is stuck for good.
-    timeout-minutes: 25
+    # per-suite limit is what catches a hung suite; this only stops a runner
+    # that is stuck for good. macOS: 40. v0.6.0's macOS job took 20 of its 25
+    # minutes with three suites cut off at 240 s; at 420 s each, a run with a
+    # suite near its limit would not fit in 25.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 40 || 25 }}
+    env:
+      # Speed checks guard against order-of-magnitude regressions (a regex gone
+      # quadratic), not a slow machine: each keeps its laptop limit and
+      # multiplies it by this (plugins/bendit/scripts/speed.sh). Shared runners
+      # are 2-3x slower than a laptop; in v0.6.0's run the macOS runner took
+      # 2.56 s and 2.62 s on two 2 s checks, the Linux one 0.55 s on a 0.5 s one.
+      BENDIT_TEST_SPEED_FACTOR: 3
+      # ci.sh's per-suite (and per-stage) limit, default 240 s. The macOS
+      # runner is about 1.4x slower than a laptop under the suite pool (the
+      # Bash guard's lease half: 147 s on a laptop, 204 s there), so its slowest
+      # suites ran past 240 s and were killed (v0.6.0: prove,
+      # block-dangerous-bash, require-verification). 420 s on macOS; Linux
+      # keeps 240 (its slowest suite took 129 s).
+      BENDIT_CI_SUITE_TIMEOUT: ${{ matrix.os == 'macos-latest' && 420 || 240 }}
     steps:
       # Pinned by commit, not tag: a tag can be moved to different code.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,6 +59,8 @@ jobs:
           # Full history and tags: features.test.sh runs v0.5.0's reader over
           # the file this branch writes, and fails without the tag.
           fetch-depth: 0
+          # No token left in .git/config for a package's install script to read.
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
@@ -70,3 +88,68 @@ jobs:
         # No `continue-on-error`, no `|| true`. ci.sh runs every stage, exits
         # non-zero if any failed, and fails a stage that ran nothing.
         run: bash .github/workflows/ci.sh shell imports privacy validate
+
+  # bendit-flow is TypeScript on Bun, with its own toolchain and a suite that
+  # starts tmux, ffmpeg and agent-browser, so it is its own job: the stages
+  # above need none of that, and on macOS (9-11 min in `suite` for the check
+  # step alone) it would eat the job's 25 minutes. The two jobs run at once.
+  flow:
+    name: flow (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    # 30 and NOT measured: Bun 1.4.3+ was not installed where this was written
+    # (the suite refuses 1.4.2), so no full run had been timed. The first run of
+    # this job is the measurement; resize from its "flow: ... Ns in all" line.
+    # ci.sh's own limit for a stage run beside others is BENDIT_CI_FLOW_TIMEOUT.
+    timeout-minutes: 30
+    env:
+      # Pinned, like CLAUDE_CODE_VERSION: bendit-flow needs Bun >= 1.4.3
+      # (plugins/bendit-flow/package.json engines.bun); ci.sh fails, naming it,
+      # on anything older. 1.4.4 is what bendit-flow's own CI ran.
+      BUN_VERSION: 1.4.4
+      # `bendit-flow run` is BLOCKED by its doctor unless agent-browser is on PATH
+      # (shown by hiding it: 29 e2e tests fail). Only its presence is needed, so
+      # its browser download (`agent-browser install`) is not run.
+      AGENT_BROWSER_VERSION: 0.45.0
+      # The viewer tests drive Chromium through this Playwright (the one in bun.lock).
+      PLAYWRIGHT_VERSION: 1.64.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # `bun install` runs package scripts: no token left in .git/config for them.
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          # setup-node's own cache wants a lockfile it understands; Bun's is bun.lock.
+          package-manager-cache: false
+      # Pinned by commit, not tag, as the other actions are.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      # tmux and ffmpeg: the e2e tests start them. ripgrep: bendit-flow's bash guard calls rg.
+      - name: Install tmux, ffmpeg and ripgrep (apt)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y tmux ffmpeg ripgrep
+      - name: Install tmux, ffmpeg and ripgrep (brew)
+        if: runner.os == 'macOS'
+        run: brew install tmux ffmpeg ripgrep
+      - name: Install agent-browser (pinned)
+        run: npm install -g "agent-browser@${AGENT_BROWSER_VERSION}"
+      - name: Install Chromium for the viewer tests
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            bunx "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium
+          else
+            bunx "playwright@${PLAYWRIGHT_VERSION}" install chromium
+          fi
+      # Tests commit in temp repos, and a runner has no git identity of its own.
+      - name: Give git an identity for the tests
+        run: git config --global user.name "bendit-flow ci" && git config --global user.email "ci@bendit-flow.invalid"
+      - name: Run the flow stage
+        # Checks the Bun version first, then tmux/ffmpeg/agent-browser, then
+        # install, typecheck, lint and every test root; fails on any failure.
+        run: bash .github/workflows/ci.sh flow

@@ -1,0 +1,28 @@
+# orchestrate
+
+The skill that drives a `bendit-flow run`. It sits inside the agent session, asks the workflow engine what can run now, runs those steps (in the background where it can), and reports each back, until the run finishes.
+
+## When it runs
+
+Nobody types it. `bendit-flow run WORKFLOW --prompt "…"` starts a Claude Code or Codex session with `BENDIT_FLOW_RUN_ID` and `BENDIT_FLOW_HOME` set, then sends `/bendit-flow:orchestrate --workflow PATH --inputs JSON` (Codex: `$orchestrate …`) as the first message. A resumed or replaced session receives `--resume RUN_NAME` instead and skips the init step.
+
+## What it does
+
+- Names the run (`--name`, else derived from the prompt) and runs `bendit-flow orchestrate init RUN_NAME`, which creates `.bendit-flow/RUN_NAME/`.
+- Loops on `bendit-flow orchestrate next --run RUN_NAME`, which prints one JSON reply: usually a `steps` list with a card for every node that can start now. The agent never sees the whole workflow.
+- Acts on each card's `kind`:
+  - `exec`: runs the printed command, in the foreground with a 10-minute timeout, or as a background task when the card says so.
+  - `stage`: reads the stage's SKILL.md (and the project's extension, which wins on conflict), follows it with the card's `input`, then closes the node with `bendit-flow orchestrate done NODE_RUN_ID --run RUN_NAME --output -` and a one-line `--summary`, plus one `--artifact` JSON object per file the skill wrote, such as `--artifact '{"type":"plan","name":"plan","path":"artifacts/plan.md"}'`. A failure goes through `--error -`.
+  - `agent`: does what the card's `prompt` asks, then the same `done`.
+  - `stage` or `agent` with `mode: subagent`: hands the node to a background subagent with a fixed brief, relays its questions and approval requests to the user, and closes the node with `done` from the subagent's report. The subagent runs on the reply's `tier`.
+  - `context` and `model`: ends the turn so bendit-flow can compact, replace or restart the session; the session comes back with `--resume`.
+  - `blocked`, `waiting`, `finished`: reports and waits or stops.
+- Retries `done` when the engine rejects the output as fixable (a schema or verifier issue); the third rejection fails the node for good.
+- Reads references and scripts through `bendit-flow orchestrate skill ref STAGE.REF` and `bendit-flow orchestrate skill run STAGE.REF ARGS`, so a project's overrides apply.
+- Mirrors each node into the agent's task list. Reads a run through `bendit-flow orchestrate get`, `events` and `sessions`, and never writes `bendit-flow.db` by hand; a hook refuses the common ways to write it.
+
+## Files
+
+- `SKILL.md`: the full loop and every card kind.
+- `references/claude-code.md`: which Claude Code tools to use for asking, background commands, the task list and resume.
+- `references/codex.md`: the same for Codex, with the parts that differ (no context or model steps, plain-text questions).

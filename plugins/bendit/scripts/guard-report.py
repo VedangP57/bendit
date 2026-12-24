@@ -25,6 +25,21 @@ module code (it edits sys.path and imports shell_text), and a guard that cannot
 import would hide its rules exactly when the report matters most. The guards
 are the PreToolUse scripts in hooks/hooks.json that define RULES.
 
+STALE WHEN. A guard may hold, beside RULES, a literal dict saying when each
+rule deserves a fresh look:
+    STALE_WHEN = {'<rule>': {'quiet_days': 180, 'why': '<one sentence>'},
+                  '<rule>': {'review_by': 'YYYY-MM-DD', 'why': '...'}}
+Read by PARSING (ast.literal_eval), like RULES, never by importing. Conditions:
+  review_by   met once today (UTC) is on or after that date;
+  quiet_days  met when the rule has no refusal in the last N days AND the log's
+              oldest line is at least N days old. A shorter log, or none, is
+              "not known yet" -- never "stale", never "not met".
+A rule with several conditions is listed once per condition met. Every entry
+needs a non-empty "why"; an unknown key, a rule not in RULES, or a value of the
+wrong kind is reported as malformed (that guard's conditions are then unknown),
+never dropped in silence. Flagging is advice: the report never removes or
+weakens a rule, and says so.
+
 Exit 0, or 2 when the log exists but cannot be read -- named, and never
 reported as "0 fires", which would read as "nothing needed refusing". A line
 that is not a valid record is skipped and counted, never silently dropped.
@@ -85,28 +100,140 @@ def rules_of(path: str):
     return None
 
 
-def inventory():
-    """[(guard, rule)] for every PreToolUse guard in hooks.json that has RULES."""
+def literal_of(path: str, name: str):
+    """The literal a guard assigns to `name` at module level, or None. Raises
+    ValueError when the assignment is there but is not a literal. With two
+    assignments the LAST counts, as it does when the guard runs."""
+    with open(path, encoding='utf-8') as f:
+        tree = ast.parse(f.read())
+    last = None
+    for node in tree.body:
+        if (isinstance(node, ast.Assign)
+                and any(getattr(t, 'id', None) == name for t in node.targets)):
+            last = node
+    return None if last is None else ast.literal_eval(last.value)
+
+
+STALE_KINDS = ('review_by', 'quiet_days')
+
+
+def _stale_entries(guard: str, rules: list, raw):
+    """[(guard, rule, kind, value, why)] from one guard's STALE_WHEN. Raises
+    ValueError naming what is malformed."""
+    if not isinstance(raw, dict):
+        raise ValueError('it is not a dict of rule -> conditions')
+    out = []
+    for rule, cond in raw.items():
+        if rule not in rules:
+            raise ValueError(f'it names a rule not in RULES: {rule}')
+        if not isinstance(cond, dict):
+            raise ValueError(f'{rule}: its conditions are not a dict')
+        why = cond.get('why')
+        if not isinstance(why, str) or not why.strip():
+            raise ValueError(f'{rule}: needs a why')
+        kinds = [k for k in cond if k != 'why']
+        for k in kinds:
+            if k not in STALE_KINDS:
+                raise ValueError(f'{rule}: unknown condition {k}')
+        if not kinds:
+            raise ValueError(f'{rule}: has no condition (one of {", ".join(STALE_KINDS)})')
+        for k in kinds:
+            v = cond[k]
+            if k == 'review_by':
+                try:
+                    v = datetime.datetime.strptime(v, '%Y-%m-%d').date()
+                except (TypeError, ValueError):
+                    raise ValueError(f'{rule}: review_by is not a YYYY-MM-DD date')
+            elif isinstance(v, bool) or not isinstance(v, int) or v < 1:
+                raise ValueError(f'{rule}: quiet_days is not a whole number of days')
+            out.append((guard, rule, k, v, why.strip()))
+    return out
+
+
+def stale_inventory():
+    """([(guard, rule, kind, value, why)], [malformed text])."""
+    entries, bad = [], []
+    for name, path in guard_files():
+        try:
+            rules = list(literal_of(path, 'RULES') or [])
+            raw = literal_of(path, 'STALE_WHEN')
+            if raw is not None:
+                entries += _stale_entries(name, rules, raw)
+        except (ValueError, SyntaxError, TypeError) as exc:
+            bad.append(f"{name}'s STALE_WHEN ({exc})")
+        except OSError as exc:
+            bad.append(f'{name} could not be read ({type(exc).__name__})')
+    return entries, bad
+
+
+def stale_report(entries, bad, last_any, oldest, now, have_log) -> list:
+    """The STALE WHEN lines: a summary, each condition met, then the unknown."""
+    met, unknown, not_met = [], [], 0
+    # A line stamped in the future (a clock that was wrong) would give a
+    # negative span: no line in the log is older than today, so it covers 0 days.
+    covers = max(0, int((now - oldest).total_seconds() // 86400)) if oldest else None
+    for guard, rule, kind, v, why in entries:
+        g, r = safe(guard), safe(rule)
+        if kind == 'review_by':
+            if now.date() >= v:
+                met.append(f'  STALE  {g}/{r}: review date {v.isoformat()} has passed -- {safe(why)}')
+            else:
+                not_met += 1
+            continue
+        if not have_log:
+            unknown.append(f'{g}/{r} (no refusal log yet)')
+        elif covers is None or covers < v:
+            unknown.append(f'{g}/{r} (the log covers only {covers or 0} of {v} days)')
+        else:
+            last = last_any.get((guard, rule))
+            if last is None or last < now - datetime.timedelta(days=v):
+                met.append(f'  STALE  {g}/{r}: no refusal in the last {v} days '
+                           f'(the log covers {covers}) -- {safe(why)}')
+            else:
+                not_met += 1
+    if not (entries or bad):
+        return []
+    out = [f'stale when (each rule\'s own condition for a fresh look; never a reason to '
+           f'remove it here): {len(met)} met, {not_met} not met, {len(unknown)} not known yet']
+    out += met
+    if unknown:
+        out.append('  not known yet: ' + ', '.join(unknown))
+    for b in bad:
+        out.append(f'  malformed: {safe(b)}; its conditions are unknown')
+    return out
+
+
+def guard_files():
+    """[(guard name, path)] for every PreToolUse guard script in hooks.json."""
     with open(os.path.join(PLUGIN, 'hooks', 'hooks.json'), encoding='utf-8') as f:
         hooks = json.load(f)
     seen, out = set(), []
     for entry in hooks.get('hooks', {}).get('PreToolUse', []):
         for hook in entry.get('hooks', []):
-            m = re.search(r'scripts/([\w.-]+\.py)', hook.get('command', ''))
+            # `... bendit guard 8 x.py;;` (hooks.json's loader, hooks/run-hook.sh)
+            m = re.search(r' bendit guard \d+ ([\w.-]+\.py);;', hook.get('command', ''))
             if not m or m.group(1) in seen:
                 continue
             seen.add(m.group(1))
-            rules = rules_of(os.path.join(HERE, m.group(1)))
-            for rule in rules or []:
-                out.append((m.group(1)[:-3], rule))
+            out.append((m.group(1)[:-3], os.path.join(HERE, m.group(1))))
+    return out
+
+
+def inventory():
+    """[(guard, rule)] for every PreToolUse guard in hooks.json that has RULES."""
+    out = []
+    for name, path in guard_files():
+        for rule in rules_of(path) or []:
+            out.append((name, rule))
     return out
 
 
 def read_log(path: str, since: datetime.datetime):
     """({(guard, rule): n}, {(guard, rule): newest raw preview}, lines
-    skipped). Of two lines with the same time, the later one in the file is
+    skipped, {(guard, rule): newest time in the WHOLE log}, oldest time in the
+    log or None). Of two lines with the same time, the later one in the file is
     the newer. Raises OSError when the log cannot be read."""
-    counts, latest, skipped = {}, {}, 0
+    counts, latest, skipped, last_any, oldest = {}, {}, 0, {}, None
     with open(path, encoding='utf-8', errors='replace') as f:
         for line in f:
             if not line.strip():
@@ -121,12 +248,16 @@ def read_log(path: str, since: datetime.datetime):
             except (ValueError, KeyError, TypeError):
                 skipped += 1
                 continue
+            if oldest is None or ts < oldest:
+                oldest = ts
+            if (guard, rule) not in last_any or ts > last_any[(guard, rule)]:
+                last_any[(guard, rule)] = ts
             if ts >= since:
                 guard, rule = safe(guard), safe(rule)
                 counts[(guard, rule)] = counts.get((guard, rule), 0) + 1
                 if (guard, rule) not in latest or ts >= latest[(guard, rule)][0]:
                     latest[(guard, rule)] = (ts, rec.get('preview'))
-    return counts, {k: v[1] for k, v in latest.items()}, skipped
+    return counts, {k: v[1] for k, v in latest.items()}, skipped, last_any, oldest
 
 
 def main(argv) -> int:
@@ -141,13 +272,20 @@ def main(argv) -> int:
     root = git_toplevel(start)
     path = os.path.join(root, '.claude', '.bendit-state', 'fires.jsonl')
 
+    now = datetime.datetime.now(datetime.timezone.utc)
+    try:
+        stale_entries, stale_bad = stale_inventory()
+    except Exception as exc:
+        stale_entries, stale_bad = [], [f'the guard list ({type(exc).__name__}: {exc})']
     if not os.path.lexists(path):
         print(f'no refusals recorded yet (no log at {path}).')
         print('Guards record each refusal from now on; run this again after some work.')
+        for line in stale_report(stale_entries, stale_bad, {}, None, now, False):
+            print(line)
         return 0
-    since = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=args.days)
+    since = now - datetime.timedelta(days=args.days)
     try:
-        counts, latest, skipped = read_log(path, since)
+        counts, latest, skipped, last_any, oldest = read_log(path, since)
     except (OSError, UnicodeError) as exc:
         print(f'guard-report: cannot read the refusal log {path}: '
               f'{type(exc).__name__}: {exc}. Fires are UNKNOWN, not zero.', file=sys.stderr)
@@ -174,6 +312,8 @@ def main(argv) -> int:
         print(f'never fired in {args.days} days: {", ".join(never) if never else "(none: every rule fired)"}')
     if skipped:
         print(f'skipped {skipped} unreadable line{"s" if skipped != 1 else ""} in the log.')
+    for line in stale_report(stale_entries, stale_bad, last_any, oldest, now, True):
+        print(line)
     return 0
 
 

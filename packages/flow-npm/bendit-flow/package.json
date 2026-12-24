@@ -1,0 +1,28 @@
+{
+  "name": "bendit-flow",
+  "version": "@@VERSION@@",
+  "description": "bendit add-on that runs coding agents through a workflow, from ticket to pull request",
+  "license": "MIT",
+  "homepage": "https://github.com/VedangP57/bendit",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VedangP57/bendit.git"
+  },
+  "bin": {
+    "bendit-flow": "bin/bendit-flow.js",
+    "bendit-flow-remote": "bin/bendit-flow-remote.js"
+  },
+  "files": [
+    "bin",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "bendit-flow-darwin-arm64": "@@VERSION@@",
+    "bendit-flow-darwin-x64": "@@VERSION@@",
+    "bendit-flow-linux-x64": "@@VERSION@@",
+    "bendit-flow-linux-arm64": "@@VERSION@@"
+  }
+}

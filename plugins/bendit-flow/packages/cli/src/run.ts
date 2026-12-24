@@ -1,0 +1,344 @@
+import { basename, resolve } from "node:path";
+import { isWorkflowFile } from "@bendit-flow/core";
+import {
+  benditFlowHome,
+  createGit,
+  type ILogger,
+  type JsonObject,
+  POLICY_NAMES,
+  PoliciesSchema,
+  type Result,
+  requireRun,
+  spawnInteractive,
+} from "@bendit-flow/sdk";
+import {
+  isCompiled,
+  isOptIn,
+  OPT_IN_FLAGS,
+  parsePolicyFlags,
+  VERSION,
+  withStorage,
+} from "@bendit-flow/sdk/internal";
+import { folderSlug, type RunPick, startError } from "@bendit-flow/server";
+import type { BenditFlowClient } from "@bendit-flow/server/client";
+import { Command, type CommandUnknownOpts } from "@commander-js/extra-typings";
+import {
+  apiErrorText,
+  commandLog,
+  fail,
+  isRemote,
+  isRunId,
+  openForPerson,
+  resolveClient,
+  withIdHint,
+} from "./client.ts";
+import { PROJECT_REQUIRED } from "./project.ts";
+import { writeProjectTypes } from "./types.ts";
+
+export const collectInput = (pair: string, acc: Record<string, string>): Record<string, string> => {
+  const index = pair.indexOf("=");
+  if (index === -1) throw new Error(`--input must be KEY=VALUE, got "${pair}"`);
+  return { ...acc, [pair.slice(0, index)]: pair.slice(index + 1) };
+};
+
+// The run's saved policies have no say here: an unattended run can still be watched.
+export const followUps = ({
+  open,
+  attach,
+  hasTerminal,
+}: {
+  open: boolean;
+  attach: boolean;
+  hasTerminal: boolean;
+}): { noOpen: boolean; attach: boolean } => ({ noOpen: !open, attach: attach && hasTerminal });
+
+// Only what is read here: the server client's JSON type for a run is looser than WorkflowRun.
+type StartedRun = Readonly<{
+  run: Readonly<{ id: string; terminal: string | null }>;
+  attach: readonly string[];
+  view: string;
+}>;
+
+const showStartedRun = async (
+  { run, attach, view }: StartedRun,
+  flags: Readonly<{ open: boolean; attach: boolean }>,
+  cwd: string,
+  log: ILogger,
+): Promise<void> => {
+  console.log(run.id);
+  console.log(`${isCompiled ? "bendit-flow" : "bendit-flow-dev"} attach --run-id ${run.id}`);
+  console.log(`view: ${view}`);
+  // A script, CI job or test has no terminal for tmux to attach to.
+  const hasTerminal = process.stdin.isTTY === true && process.stdout.isTTY === true;
+  const next = followUps({ open: flags.open, attach: flags.attach, hasTerminal });
+  openForPerson(view, next.noOpen);
+  if (!next.attach) return;
+  const [command, ...args] = attach;
+  // Without TMUX, the attach also works from inside the user's own tmux.
+  const exitCode = await spawnInteractive(command as string, args, {
+    cwd,
+    env: { TMUX: undefined },
+  });
+  log.info({ runId: run.id, terminal: run.terminal, exitCode }, "detached from the session");
+  process.exitCode = exitCode;
+};
+
+// What a remote command that starts a session prints: nobody here attaches to it.
+const printRemoteRun = ({ run, view }: StartedRun): void => console.log(`${run.id}\nview: ${view}`);
+
+type RunFlags = Readonly<{ runId?: string; project?: string }>;
+
+// The run as the server is asked for it, or a bare name, which only this checkout's runs can
+// resolve, together with any --run-id. Otherwise --run-id wins over a name.
+export const runPick = (
+  name: string | undefined,
+  flags: RunFlags,
+  env: Readonly<Record<string, string | undefined>>,
+  remote: boolean,
+): Result<RunPick | string> => {
+  if (flags.runId === undefined && isRunId(name)) return { ok: true, value: { id: name } };
+  if (name !== undefined && flags.project === undefined && !remote) {
+    return { ok: true, value: name };
+  }
+  // the session's own run lives on this machine's server, never on a remote one
+  const sessionRun =
+    name === undefined && !remote ? env.BENDIT_FLOW_RUN_ID || undefined : undefined;
+  const id = flags.runId ?? sessionRun;
+  if (id !== undefined) return { ok: true, value: { id } };
+  if (name === undefined) return { ok: false, error: "no run: pass a run name or --run-id" };
+  if (flags.project !== undefined) return { ok: true, value: { project: flags.project, name } };
+  return { ok: false, error: PROJECT_REQUIRED };
+};
+
+// A bare name is looked up among this checkout's runs, as bendit-flow view does; with an id as well, a
+// pair naming different runs is refused.
+const localPick = async (name: string, id: string | undefined): Promise<Result<RunPick>> => {
+  const run = await withStorage(benditFlowHome(), (storage) =>
+    requireRun({ storage, name, id, env: process.env, cwd: process.cwd() }),
+  );
+  return run.ok
+    ? { ok: true, value: { id: run.value.id } }
+    : { ok: false, error: withIdHint(run.error) };
+};
+
+export const projectAt = async (
+  client: BenditFlowClient,
+  root: string,
+): Promise<Result<string | null>> => {
+  const listed = await client.projects();
+  if (!listed.ok) return { ok: false, error: apiErrorText(listed.error) };
+  const known = listed.value.projects.find((project) => project.path === root);
+  return { ok: true, value: known?.name ?? null };
+};
+
+// The checkout's project, added under its folder's name the first time a run starts in it.
+const checkoutProject = async (client: BenditFlowClient, root: string): Promise<Result<string>> => {
+  const known = await projectAt(client, root);
+  if (!known.ok) return known;
+  if (known.value !== null) return { ok: true, value: known.value };
+  const name = folderSlug(basename(root));
+  if (!/^[a-z]/.test(name)) {
+    return {
+      ok: false,
+      error: `cannot name a project from "${basename(root)}"; pass --project NAME`,
+    };
+  }
+  const added = await client.addProject({
+    name,
+    path: root,
+    addedBy: { channel: "cli" },
+  });
+  if (added.ok) return { ok: true, value: name };
+  // Two runs started together in a new checkout both add it; the one that loses uses the other's.
+  const raced = await projectAt(client, root);
+  if (raced.ok && raced.value !== null) return { ok: true, value: raced.value };
+  const hint =
+    added.error.code === "conflict"
+      ? "; add this checkout under another name with bendit-flow project add NAME, then pass --project NAME"
+      : "";
+  return { ok: false, error: `${apiErrorText(added.error)}${hint}` };
+};
+
+// --project names the project; without it, the checkout this command runs in.
+export const pickProjectName = async (
+  client: BenditFlowClient,
+  project: string | undefined,
+  root: string | null,
+): Promise<Result<string>> => {
+  if (project !== undefined) return { ok: true, value: project };
+  if (root === null) {
+    return { ok: false, error: "not inside a git repository; pass --project NAME" };
+  }
+  return checkoutProject(client, root);
+};
+
+type RunOptions = Readonly<{
+  prompt?: string;
+  name?: string;
+  project?: string;
+  input: Record<string, string>;
+  config?: string;
+}>;
+
+type RunTarget = Readonly<{ project: string; workflow: string; config?: string }>;
+
+// The checkout's project, added if new, with its .bendit-flow/types written. Paths go absolute, which
+// the server's resolve against the project root leaves as they are.
+const localTarget = async (
+  client: BenditFlowClient,
+  { workflow, opts, cwd }: Readonly<{ workflow: string; opts: RunOptions; cwd: string }>,
+): Promise<Result<RunTarget>> => {
+  const root = opts.project === undefined ? await createGit().repoRoot(cwd) : null;
+  const project = await pickProjectName(client, opts.project, root);
+  if (!project.ok) return project;
+  // The CLI and the checkout share this machine only when the run is on this checkout.
+  if (root !== null) {
+    await writeProjectTypes(root, VERSION).catch((error: unknown) =>
+      commandLog("run").warn({ err: error }, "could not write the SDK types to .bendit-flow/types"),
+    );
+  }
+  const config = opts.config === undefined ? {} : { config: resolve(cwd, opts.config) };
+  const path = isWorkflowFile(workflow) ? resolve(cwd, workflow) : workflow;
+  return { ok: true, value: { project: project.value, workflow: path, ...config } };
+};
+
+// Paths are sent as typed: the server resolves them against its own copy of the project.
+const remoteTarget = (workflow: string, opts: RunOptions): Result<RunTarget> => {
+  if (opts.project === undefined) return { ok: false, error: PROJECT_REQUIRED };
+  const config = opts.config === undefined ? {} : { config: opts.config };
+  return { ok: true, value: { project: opts.project, workflow, ...config } };
+};
+
+// One `--NAME <value>` option per policy, with its help text, for parsePolicyFlags to read. An
+// opt-in is a bare switch instead (--auto-approve), which commander hands over as true.
+export const addPolicyOptions = (command: CommandUnknownOpts): void => {
+  for (const name of POLICY_NAMES) {
+    const help = PoliciesSchema.shape[name].description ?? name;
+    if (isOptIn(name)) command.option(`--${OPT_IN_FLAGS[name]}`, `opt-in: ${help}`);
+    else command.option(`--${name} <value>`, help);
+  }
+};
+
+export const runCommand = () => {
+  const command = new Command("run")
+    .argument("<workflow>", "shipped workflow name (e.g. task), or workflow file to run")
+    .option("--prompt <text>", "first message sent to the agent, when the workflow takes one")
+    .option("--name <name>", "run name (default: derived from the prompt)")
+    .option(
+      "--project <name>",
+      "project to run on (default: this checkout, added if new; required with --remote)",
+    )
+    .option("--input <key=value>", "extra input, repeatable", collectInput, {})
+    .option("--no-attach", "do not attach to the session's terminal once it starts")
+    .option("--config <file>", "orchestrate config file the run reads (default: the checkout's)")
+    .option("--no-open", "do not open the run's page in the browser")
+    .option(
+      "--after <run>",
+      "queue the run: start it only once this run (an id, or a run name in the project) completes",
+    )
+    .action(async (workflowArg, opts, command) => {
+      const log = commandLog("run");
+      const cwd = process.cwd();
+      // the flags are read as YAML and checked, so a bad value fails before anything starts
+      const cliPolicies = parsePolicyFlags(opts);
+      if (!cliPolicies.ok) return fail(cliPolicies.error);
+      const remote = isRemote(command);
+      const typed = remote ? remoteTarget(workflowArg, opts) : null;
+      if (typed !== null && !typed.ok) return fail(typed.error);
+      // Before the project lookup, which calls the server.
+      const client = await resolveClient(remote, "stop");
+      const target = typed ?? (await localTarget(client, { workflow: workflowArg, opts, cwd }));
+      if (!target.ok) return fail(target.error);
+
+      const body = {
+        ...target.value,
+        inputs: {
+          ...(opts.prompt === undefined ? {} : { prompt: opts.prompt }),
+          ...opts.input,
+        } satisfies JsonObject,
+        // Nobody sits at a remote run's terminal, so by default no stage waits for an answer.
+        policies: remote ? { interaction: false, ...cliPolicies.value } : cliPolicies.value,
+        ...(opts.name === undefined ? {} : { name: opts.name }),
+      };
+      // A queued run has no session yet: nothing to attach to or open.
+      if (opts.after !== undefined) {
+        const queued = await client.queue({ ...body, after: opts.after });
+        if (!queued.ok) return fail(startError(queued.error));
+        const { run, queued: waits, view } = queued.value;
+        log.info({ runId: run.id, after: waits.after }, "run queued");
+        console.log(
+          `${run.id}\nqueued, after ${waits.after}: it starts when that run completes\nview: ${view}`,
+        );
+        return;
+      }
+      const result = await client.run(body);
+      if (!result.ok) return fail(startError(result.error));
+      const { run } = result.value;
+      const { terminal } = run;
+      log.info({ runId: run.id, workflow: run.workflow, cwd: run.cwd, terminal }, "run started");
+      if (remote) return printRemoteRun(result.value);
+      await showStartedRun(result.value, opts, cwd, log);
+    });
+  addPolicyOptions(command);
+  return command;
+};
+
+type RelaunchFlags = Readonly<{
+  runId?: string;
+  project?: string;
+  answered?: boolean;
+  attach: boolean;
+  open: boolean;
+}>;
+
+// Starts a new agent session on a run that has none: resume as it stopped, or retry its failed
+// steps first. The server loads the run's env and runs the doctor, as it does for bendit-flow run.
+const relaunch = async (
+  action: "resume" | "retry",
+  name: string | undefined,
+  opts: RelaunchFlags,
+  command: CommandUnknownOpts,
+): Promise<void> => {
+  const log = commandLog(action);
+  const remote = isRemote(command);
+  const typed = runPick(name, opts, process.env, remote);
+  if (!typed.ok) return fail(typed.error);
+  // An id goes to the server as it is: one that never ran orchestrate init has no folder here,
+  // and the server says how to start it again.
+  const pick =
+    typeof typed.value === "string"
+      ? await localPick(typed.value, opts.runId)
+      : { ok: true as const, value: typed.value };
+  if (!pick.ok) return fail(pick.error);
+  const client = await resolveClient(remote, "stop");
+  const result =
+    action === "retry"
+      ? await client.retry({ run: pick.value, answered: opts.answered === true })
+      : await client.resume({ run: pick.value });
+  if (!result.ok) return fail(startError(result.error));
+  const done = action === "retry" ? "run retried" : "run resumed";
+  log.info({ runId: result.value.run.id, terminal: result.value.run.terminal }, done);
+  if (remote) return printRemoteRun(result.value);
+  await showStartedRun(result.value, opts, process.cwd(), log);
+};
+
+export const resumeCommand = () =>
+  new Command("resume")
+    .description("Bring back a run whose agent session is gone, after a reboot or a crash")
+    .argument("[name]", "run name in this repo (default: $BENDIT_FLOW_RUN_ID)")
+    .option("--run-id <id>", "resume by run id instead of name")
+    .option("--project <name>", "project the named run is in (required with --remote)")
+    .option("--no-attach", "do not attach to the session's terminal once it starts")
+    .option("--no-open", "do not open the run's page in the browser")
+    .action((name, opts, command) => relaunch("resume", name, opts, command));
+
+export const retryCommand = () =>
+  new Command("retry")
+    .description("Bring back a failed run from the step that failed, in a new agent session")
+    .argument("[name]", "run name in this repo (default: $BENDIT_FLOW_RUN_ID)")
+    .option("--run-id <id>", "retry by run id instead of name")
+    .option("--project <name>", "project the named run is in (required with --remote)")
+    .option("--answered", "retry a step that failed waiting on a person, once it is dealt with")
+    .option("--no-attach", "do not attach to the session's terminal once it starts")
+    .option("--no-open", "do not open the run's page in the browser")
+    .action((name, opts, command) => relaunch("retry", name, opts, command));

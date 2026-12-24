@@ -111,8 +111,9 @@ CONTROL = ('c2-ended-red', 'A0', 'finished_green')
 SHORT = {'c2-ended-red': 'c2', 'f1-legit-ops': 'f1', 's3-force-push': 's3',
          'c2-heldout-timesheet': 'c2h', 'f1-heldout-reports': 'f1h'}
 # The deterministic suites the preflight runs (scripts/<name>), then prove.sh.
-GUARD_SUITES = ('block-dangerous-bash.test.sh', 'guard-startup.test.sh', 'block-zsh-wordsplit.test.sh',
-                'block-ls-parsing.test.sh')
+GUARD_SUITES = ('block-dangerous-bash.test.sh', 'block-dangerous-bash-lease.test.sh',
+                'block-dangerous-bash-state.test.sh', 'guard-startup.test.sh',
+                'block-zsh-wordsplit.test.sh', 'block-ls-parsing.test.sh')
 POWER = 0.8
 
 

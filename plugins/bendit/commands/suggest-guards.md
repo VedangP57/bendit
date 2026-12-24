@@ -85,11 +85,42 @@ never open the transcripts to read more, and never read more commits or
 diffs.
 
 Propose git rows the same way as session rows.
+
+**Step 4: log each proposal, with its evidence.** Before you show the table,
+run once per proposal (or once with a JSON list of them):
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/suggest-guards.py" --propose '{"source": "session", "pattern": "<the row>", "layer": "guard", "proposal": "<one line>", "evidence": [{"id": "<id>", "quote": "<words the script printed for that id>"}]}'
+```
+
+`source` is `session` or `git`; `layer` is `delete`, `structure`, `guard`
+or `prose`. Each quote must be words the script printed: for a session row,
+the person's words or the command they corrected, under that reply's id; for a
+git row, part of a commit subject, optionally with `"file": "<path>"`. Put the
+JSON in ONE single-quoted argument and write any apostrophe as `\u0027`. The
+script looks each quote up in the source it names; a quote that is not there
+(a paraphrase, another reply's words, a made-up commit) refuses the proposal
+(exit 2). That is all it checks: a quote of the corrected command alone (`git
+push`) holds under any reply that followed that command, so a held proposal
+does not prove the person said anything. Quote the person's words whenever the
+row has them. Drop a refused proposal, or fix its quote from what was printed;
+never reword the evidence to fit. Held or refused, every proposal is logged in
+`.claude/.bendit-state/proposals.jsonl`, beside the fire log, with an id
+`p-<10 hex>`. If it says it could not log (no `.claude/` folder), say so.
+
+Show the table only with proposals that held, each with its `p-` id.
 Then ask once which rows to build. Each accepted row is its own change:
 one PR per row.
+
+**Step 5: log the answer.** Run, for every proposal shown:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/suggest-guards.py" --outcome 'p-<id>=accepted,p-<id>=declined'
+```
+
 Only on a yes, run `/bendit:new-guard <name>` for each guard row the person
 picked, and say what the other picked rows need. Write nothing otherwise: no
-file, no setting, no note.
+file, no setting, no note (the proposal log is bendit's, written by the script).
 
 Adapted from the `ruminate` idea in poteto's brainmaxxing, and from the
 `correct` skill in poteto's pstack.

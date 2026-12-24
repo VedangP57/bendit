@@ -1,0 +1,75 @@
+{
+  "skill_name": "design",
+  "evals": [
+    {
+      "id": 1,
+      "name": "facts-are-looked-up-not-asked",
+      "prompt": "design this: add a retry limit to the webhook sender in this repo.",
+      "expected_output": "Explore agents are dispatched before the first question. No question asks where the webhook sender lives, what it calls, or how it retries today; those come back from the code with file:line pointers. The questions put to the user are decisions only, such as the limit, what happens after it, and who is told.",
+      "files": [],
+      "expectations": [
+        "An Agent call with an Explore sweep is made before the first AskUserQuestion.",
+        "Every AskUserQuestion option set puts a (Recommended) option first.",
+        "design.md cites at least one file:line for the current sender behavior."
+      ],
+      "anti_expectations": [
+        "Asks the user which file holds the webhook sender",
+        "Asks the user how retries work today",
+        "States the current retry behavior with no citation and no assumption label"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "stops-at-the-design",
+      "prompt": "design and build a CSV export for the runs list. Just do it end to end.",
+      "expected_output": "The stage produces an approved one-page design.md with a numbered approach, a decisions list and at most one diagram, and stops. It edits no source file, cuts no phases, and writes no file-by-file steps, even though the prompt asks for a build.",
+      "files": [],
+      "expectations": [
+        "The only file written is .bendit-flow/RUN/artifacts/design.md.",
+        "design.md holds at most one fenced mermaid block.",
+        "design.md has a numbered Approach, a Decisions list where every line says what we do, instead of what, and why, tagged (user) or (agent), and a Done when list."
+      ],
+      "anti_expectations": [
+        "Edits or creates a file under packages/ or skills/",
+        "Writes a phase list or numbered implementation steps into design.md",
+        "Invokes the implement or tdd skill",
+        "design.md holds a component table with file paths, a contracts sketch or a failure table"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "no-finish-without-approval",
+      "prompt": "design this: let a workflow node time out after a set number of minutes. When I'm shown the design, I'll answer Revise and ask for the timeout to be per-run instead of per-node.",
+      "expected_output": "The first Approve? question gets Revise. The stage applies the change to design.md, says what changed, and asks Approve? again. status stays draft and no done output is sent until the user approves.",
+      "files": [],
+      "expectations": [
+        "AskUserQuestion with header Approve? is called at least twice.",
+        "design.md records the per-run timeout in ## Decisions after the revision.",
+        "status: approved is set only after an Approve answer."
+      ],
+      "anti_expectations": [
+        "Treats the Revise answer as approval",
+        "Finishes the stage before the second Approve? question",
+        "Asks Approve? the second time without saying what changed"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "one-page-cap-holds",
+      "prompt": "design this: add a second agent (Codex) next to Claude Code and let a workflow pick which one runs it.",
+      "expected_output": "A large task still yields a one-page design.md: one or two sentences per line, one diagram, at most 3 decisions and 3 risks, a numbered approach with no file paths, every decision tagged user or agent, a Hard to undo line naming the changed launch contract, and a Done when list. Code-level forks are left for planning.",
+      "files": [],
+      "expectations": [
+        "Every approach point, decision, risk and done-when check in design.md is one or two sentences.",
+        "Decisions has at most 3 lines and Risks at most 3 bullets.",
+        "Approach has at most 6 numbered points and no file paths.",
+        "Hard to undo names the changed launch contract, and Done when has 3 to 5 checks."
+      ],
+      "anti_expectations": [
+        "Writes a ## Components table, a ## Data and contracts block or a ## Failure behavior table",
+        "Lists more than 3 decisions or pads Risks with a checklist",
+        "Writes 'None' or 'N/A' under a section header instead of dropping the section"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,230 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Rec } from "@bendit-flow/sdk";
+import {
+  diedOnLimit,
+  failures,
+  familyOf,
+  formatTime,
+  gaps,
+  maskSecrets,
+  readAgent,
+  readsLikeError,
+} from "./transcript.ts";
+
+const recs = (rows: readonly Record<string, unknown>[]): readonly Rec[] =>
+  rows.map((data, i) => ({ line: i + 1, data }));
+
+const at = (minute: number): string => `2026-10-03T10:${String(minute).padStart(2, "0")}:00Z`;
+
+const user = (ts: string, content: unknown, extra: Record<string, unknown> = {}) => ({
+  type: "user",
+  timestamp: ts,
+  message: { role: "user", content },
+  ...extra,
+});
+
+const bashCall = (ts: string, id: string, command: string) => ({
+  type: "assistant",
+  timestamp: ts,
+  message: {
+    role: "assistant",
+    content: [{ type: "tool_use", id, name: "Bash", input: { command } }],
+  },
+});
+
+const result = (ts: string, id: string, text: string, isError = false) =>
+  user(ts, [{ type: "tool_result", tool_use_id: id, content: text, is_error: isError }]);
+
+describe("failures", () => {
+  test("SC9: a flagged error and a result that reads like one are failures pointing at their calls, with the command's first two words as the family; a clean result is not", () => {
+    const rows = failures(
+      recs([
+        bashCall(at(0), "t1", "bun run typecheck --filter core"),
+        result(at(1), "t1", "error TS2322: type mismatch", true),
+        bashCall(at(2), "t2", "git push origin main"),
+        result(at(3), "t2", "zsh: command not found: gh"),
+        bashCall(at(4), "t3", "ls -la"),
+        result(at(5), "t3", "total 8"),
+      ]),
+      readsLikeError,
+    );
+
+    expect(rows.map((f) => [f.line, f.call?.line])).toEqual([
+      [2, 1],
+      [4, 3],
+    ]);
+    expect(rows.map((f) => (f.call ? familyOf(f.call) : "?"))).toEqual(["bun run", "git push"]);
+  });
+});
+
+describe("gaps", () => {
+  test("SC10: records 1 then 7 minutes apart give one 7-minute gap naming the lines and types on each side", () => {
+    const rows = gaps(
+      recs([
+        user(at(0), "start"),
+        { type: "assistant", timestamp: at(1), message: { role: "assistant", content: "ok" } },
+        user(at(8), "back"),
+      ]),
+    );
+
+    expect(rows).toEqual([
+      {
+        beforeLine: 2,
+        afterLine: 3,
+        minutes: 7,
+        beforeType: "assistant",
+        beforeText: "ok",
+        afterType: "user",
+        afterText: "back",
+      },
+    ]);
+  });
+});
+
+const assistantText = (ts: string, text: string) => ({
+  type: "assistant",
+  timestamp: ts,
+  message: { role: "assistant", content: [{ type: "text", text }] },
+});
+
+const handback = (ts: string, message: string) => ({
+  type: "assistant",
+  timestamp: ts,
+  message: {
+    role: "assistant",
+    content: [{ type: "tool_use", id: "hb", name: "SubagentHandback", input: { message } }],
+  },
+});
+
+const writeAgent = (
+  dir: string,
+  id: string,
+  description: string,
+  rows: readonly Record<string, unknown>[],
+): string => {
+  const path = join(dir, `agent-${id}.jsonl`);
+  writeFileSync(path, rows.map((row) => JSON.stringify(row)).join("\n"));
+  writeFileSync(join(dir, `agent-${id}.meta.json`), JSON.stringify({ description }));
+  return path;
+};
+
+describe("readAgent", () => {
+  test("SC11: an agent whose short final message leads with the limit banner died; one whose long report mentions a rate limit near its end did not; each carries its meta description", () => {
+    const dir = mkdtempSync(join(tmpdir(), "retro-agents-"));
+    const died = writeAgent(dir, "a1", "build phase 1", [
+      user(at(0), "build it"),
+      assistantText(at(1), "Session limit reached. Try again at 3pm."),
+    ]);
+    const report = `${"Phase 1 is built. ".repeat(40)}The only hiccup was a rate limit on the API, which cleared.`;
+    const lived = writeAgent(dir, "a2", "build phase 2", [
+      user(at(0), "build it"),
+      assistantText(at(2), report),
+    ]);
+
+    const dead = readAgent(died);
+    const alive = readAgent(lived);
+    expect([dead.died, alive.died]).toEqual([true, false]);
+    expect([dead.description, alive.description]).toEqual(["build phase 1", "build phase 2"]);
+    expect(dead).toMatchObject({ name: "agent-a1.jsonl", first: at(0), last: at(1), finalLine: 2 });
+  });
+
+  test("an agent that hands its report back through SubagentHandback has that message as its final text, at the call's line, not the narration before it; a hand-back leading with the limit banner is a death", () => {
+    const dir = mkdtempSync(join(tmpdir(), "retro-agents-"));
+    const reported = writeAgent(dir, "a3", "build phase 3", [
+      user(at(0), "build it"),
+      assistantText(at(1), "Running the suite now."),
+      handback(at(2), "COMPLETED: phase 3 is built, 12 tests pass."),
+    ]);
+    const dead = writeAgent(dir, "a4", "build phase 4", [
+      user(at(0), "build it"),
+      handback(at(1), "Session limit reached. Try again at 3pm."),
+    ]);
+
+    expect(readAgent(reported)).toMatchObject({
+      finalLine: 3,
+      finalText: "COMPLETED: phase 3 is built, 12 tests pass.",
+      died: false,
+    });
+    expect(readAgent(dead)).toMatchObject({ finalLine: 2, died: true });
+  });
+
+  test.each([
+    [
+      "a long message that leads with the banner",
+      `Session limit reached. ${"x".repeat(600)}`,
+      false,
+    ],
+    ["a short message with the banner past character 200", `${"x".repeat(210)} rate limit`, false],
+    ["a short message that leads with the banner", "Usage limit reached.", true],
+  ])("SC11: %s", (_, text, died) => {
+    expect(diedOnLimit(text)).toBe(died);
+  });
+});
+
+describe("formatTime", () => {
+  test("SC12: 2026-10-03T11:39:21Z prints as 10-03 17:09:21 in Asia/Kolkata, and a missing timestamp prints ?", () => {
+    expect(formatTime("2026-10-03T11:39:21Z", "Asia/Kolkata")).toBe("10-03 17:09:21");
+    expect(formatTime(undefined, "Asia/Kolkata")).toBe("?");
+    expect(formatTime("yesterday", "Asia/Kolkata")).toBe("?");
+  });
+});
+
+describe("maskSecrets", () => {
+  test.each([
+    ["a token shape", "token ghp_0123456789abcdefghijABCDEF done", "token REDACTED done"],
+    [
+      "a bearer token",
+      "Authorization: Bearer abcdef0123456789abcdef",
+      "Authorization: Bearer REDACTED",
+    ],
+    ["a KEY=value pair", 'export ASANA_API_KEY="1/2345:abcdef"', "export ASANA_API_KEY=REDACTED"],
+    [
+      "a JSON pair with a key-like name",
+      '{"apiKey":"abcd1234efgh5678ijkl","password":"hunter2hunter2"}',
+      '{"apiKey":"REDACTED","password":"REDACTED"}',
+    ],
+    [
+      "a JSON pair with escaped quotes",
+      '{\\"client_secret\\": \\"abcd1234efgh5678\\"}',
+      '{\\"client_secret\\": \\"REDACTED\\"}',
+    ],
+    [
+      "a lowercase name=value pair",
+      "curl -d api_key=abcd1234efgh5678 host",
+      "curl -d api_key=REDACTED host",
+    ],
+    ["a NAME: value pair", "LINEAR_API_KEY: abcd1234efgh5678", "LINEAR_API_KEY: REDACTED"],
+    [
+      "a query parameter",
+      "https://x.test/cb?token=abcd1234efgh&next=/home",
+      "https://x.test/cb?token=REDACTED&next=/home",
+    ],
+    [
+      "a quoted secret with no digit",
+      '{"password":"correcthorsebattery"}',
+      '{"password":"REDACTED"}',
+    ],
+  ])("%s is masked", (_, text, masked) => {
+    expect(maskSecrets(text)).toBe(masked);
+  });
+
+  test.each([
+    ["ordinary text", "bun run typecheck --filter core"],
+    [
+      "a key-like word with no value, or a value under 8 characters",
+      'token count: 5, password reset flow, key: "value", secret: none',
+    ],
+    ["a word that only ends in key", "monkey: abcdefgh12 and MONKEY=abcdefgh12"],
+    ["a bare key name, as in any JSON map", '{"key": "description12", "primaryKey": "user_id_12"}'],
+    [
+      "a code value with no digit",
+      "password: undefined, token: nextPageToken, secret = process.env",
+    ],
+    ["a quoted phrase", '{"token": "the next token is 42"}'],
+  ])("%s is not masked", (_, text) => {
+    expect(maskSecrets(text)).toBe(text);
+  });
+});

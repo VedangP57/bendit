@@ -1,0 +1,17 @@
+version: 2
+
+workspace:
+  layout: mono
+  path: .worktrees/{{ branch }}
+  baseBranch: main
+
+packages:
+  textutil:
+    path: .
+    runner: python
+    description: "textutil: small text helpers, tested with the standard library's unittest"
+    commands:
+      typecheck: null
+      lint: null
+      testAll: python3 -m unittest discover -s . -p "test_*.py"
+      testFile: python3 -m unittest {FILE}

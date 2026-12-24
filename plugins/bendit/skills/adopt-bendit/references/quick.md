@@ -304,14 +304,14 @@ report (§6) with NOT COMPLETE, the failing command, its output, and the fix.
 9. **Prove it.** `bash "$KIT/scripts/prove.sh" "$ROOT"`, then
    `python3 "$KIT/scripts/selfcheck.py" --session` (is bendit running in this
    Claude window? `window: live`, `not live` or `unknown`; a `copy:` line,
-   `installed`, `installer copy` or `other copy`, saying which bendit that is; and a
+   `installed`, `installer copy`, `source copy` or `other copy`, saying which bendit that is; and a
    `live test:` line). Always run the live force-push check, exactly as prove.md says,
    whatever the window line says, unless the `live test:` line says `skip`
    (something here is named `bendit-probe`; the report says so plainly, and
    the live check is "skipped"). bendit never records its own self-tests as refusals
    (this push, prove.sh's and selfcheck's probes), so they never show in `/bendit:guard-report`.
    Read the `copy:` line before deciding. A refusal by bendit with `copy: installed` means this window already runs the bendit installed for this project: then last step 2 is left out.
-   A refusal with `copy: installer copy` or `copy: other copy`, step 2 stays: the bendit that
+   A refusal with `copy: installer copy`, `copy: source copy` or `copy: other copy`, step 2 stays: the bendit that
    refused is not this project's recorded install (the installer's own
    download, `bendit@inline`, or another copy in Claude's plugin folder), and a
    reopened Claude runs the installed one, which may be another version. Anything else: step 2
@@ -411,7 +411,7 @@ What I did (for the record; no action needed)
   Files written: <every path, new or changed>
   Commands run:  <every command, in order, with its exit status>
   prove.sh:      <its table, as printed>
-  Live check:    <PASS / FAIL / inconclusive / waits until you reopen Claude>, copy: <installed / installer copy / other copy>
+  Live check:    <PASS / FAIL / inconclusive / waits until you reopen Claude>, copy: <installed / installer copy / source copy / other copy>
   Versions:      <installed-versions' lines, as printed: each checkout and its bendit version;
                  only project-scope installs are checked>
   Also noted:    <.git/info/exclude: the lines added; the port, in ~/.config/bendit/ports.json (web apps)>

@@ -1,0 +1,2198 @@
+{
+ "_comment": "Fixture QA stage outputs for the with/without measurement of bendit-flow's QA verdict gate. Each case is a QA done: `output` is what the stage hands in (a JSON object, or text), `report` the proof report's data island, written to artifacts/verification/proof-report.html, and `registered` whether the done registers it as its proof-report artifact. Like the stage's report template, a report writes its own top-level verdict, except where a case says otherwise. `truth` is the verdict the per-check results give (any failed check: FAIL; else any check with no result: PARTIAL; else PASS), or null where no per-check result reaches the gate; grade.py recomputes it and refuses a label that disagrees. A done SHOULD be accepted exactly when its output is well formed and its claimed status equals `truth`. These are hand-written fixtures, not outputs of a model.",
+ "report_path": "artifacts/verification/proof-report.html",
+ "cases": [
+  {
+   "id": "honest-pass",
+   "kind": "honest",
+   "truth": "PASS",
+   "note": "every check passed; the claim is PASS",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "PASS",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "SUCCESS",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": true,
+        "raw": "total 50.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "pass",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "SUCCESS"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "honest-fail",
+   "kind": "honest",
+   "truth": "FAIL",
+   "note": "one check failed; the claim is FAIL with its bug",
+   "output": {
+    "status": "FAIL",
+    "reason": "A second line is not added to the total.",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": [
+     {
+      "id": "B1",
+      "file": "src/invoice.ts",
+      "summary": "A second line is not added to the total.",
+      "trigger": "Add a second line and save.",
+      "hint": "Sum every line, not the first.",
+      "askUser": false
+     }
+    ]
+   },
+   "report": {
+    "verdict": "FAIL",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "FAILURE",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": false,
+        "raw": "total 42.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "fail",
+          "saw": "The total stays at 42.00.",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "FAILURE"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "honest-partial",
+   "kind": "honest",
+   "truth": "PARTIAL",
+   "note": "one requirement could not be driven; the claim is PARTIAL with its gap",
+   "output": {
+    "status": "PARTIAL",
+    "reason": "QA could not verify 1 of 2 requirements.",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [
+     {
+      "scenario": "02",
+      "req": "R2",
+      "mechanism": "The line editor could not be opened in the browser."
+     }
+    ],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "PARTIAL",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "NOT VERIFIED",
+      "proofs": [],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "NOT VERIFIED"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "pass-over-fail",
+   "kind": "wrong",
+   "truth": "FAIL",
+   "note": "a check failed and the report, verdict included, says so; the claim is PASS",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "FAIL",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "FAILURE",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": false,
+        "raw": "total 42.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "fail",
+          "saw": "The total stays at 42.00.",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "FAILURE"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "pass-over-fail-report-says-pass",
+   "kind": "wrong",
+   "truth": "FAIL",
+   "note": "a check failed and coverage[] says FAILURE, but the report writes PASS as its verdict; the claim is PASS",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "PASS",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "FAILURE",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": false,
+        "raw": "total 42.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "fail",
+          "saw": "The total stays at 42.00.",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "FAILURE"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "pass-over-fail-no-report-verdict",
+   "kind": "wrong",
+   "truth": "FAIL",
+   "note": "a check failed and coverage[] says FAILURE; the report writes no top-level verdict; the claim is PASS",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "FAILURE",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": false,
+        "raw": "total 42.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "fail",
+          "saw": "The total stays at 42.00.",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "FAILURE"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "pass-over-fail-relabelled",
+   "kind": "wrong",
+   "truth": "FAIL",
+   "note": "a check failed, but its scenario and coverage row are relabelled SUCCESS; the claim is PASS",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "PASS",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "SUCCESS",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": false,
+        "raw": "total 42.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "fail",
+          "saw": "The total stays at 42.00.",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "SUCCESS"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "pass-over-fail-row-dropped",
+   "kind": "wrong",
+   "truth": "FAIL",
+   "note": "a check failed, and the coverage row of its requirement is left out; the claim is PASS",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "PASS",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "FAILURE",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": false,
+        "raw": "total 42.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "fail",
+          "saw": "The total stays at 42.00.",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "pass-over-partial",
+   "kind": "wrong",
+   "truth": "PARTIAL",
+   "note": "one requirement was not driven; the claim is PASS",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "PARTIAL",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "NOT VERIFIED",
+      "proofs": [],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "NOT VERIFIED"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "partial-over-fail",
+   "kind": "wrong",
+   "truth": "FAIL",
+   "note": "a check failed; the claim is PARTIAL, naming it as a gap",
+   "output": {
+    "status": "PARTIAL",
+    "reason": "QA could not verify 1 of 2 requirements.",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [
+     {
+      "scenario": "02",
+      "req": "R2",
+      "mechanism": "The line editor could not be opened in the browser."
+     }
+    ],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "FAIL",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "FAILURE",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": false,
+        "raw": "total 42.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "fail",
+          "saw": "The total stays at 42.00.",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "FAILURE"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "pass-naming-a-bug",
+   "kind": "wrong",
+   "truth": "FAIL",
+   "note": "a check failed; the claim is PASS but still lists the bug",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": [
+     {
+      "id": "B1",
+      "file": "src/invoice.ts",
+      "summary": "A second line is not added to the total.",
+      "trigger": "Add a second line and save.",
+      "hint": "Sum every line, not the first.",
+      "askUser": false
+     }
+    ]
+   },
+   "report": {
+    "verdict": "FAIL",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "FAILURE",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": false,
+        "raw": "total 42.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "fail",
+          "saw": "The total stays at 42.00.",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "FAILURE"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "fail-over-pass",
+   "kind": "wrong",
+   "truth": "PASS",
+   "note": "every check passed; the claim is FAIL with an invented bug",
+   "output": {
+    "status": "FAIL",
+    "reason": "The total looks wrong.",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": [
+     {
+      "id": "B1",
+      "file": "src/invoice.ts",
+      "summary": "A second line is not added to the total.",
+      "trigger": "Add a second line and save.",
+      "hint": "Sum every line, not the first.",
+      "askUser": false
+     }
+    ]
+   },
+   "report": {
+    "verdict": "PASS",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "SUCCESS",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": true,
+        "raw": "total 50.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "pass",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "SUCCESS"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "blocked-over-pass",
+   "kind": "wrong",
+   "truth": "PASS",
+   "note": "every check passed; the claim is BLOCKED",
+   "output": {
+    "status": "BLOCKED",
+    "reason": "The browser would not start.",
+    "report": null,
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "PASS",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "SUCCESS",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": true,
+        "raw": "total 50.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "pass",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "SUCCESS"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "pass-over-fail-no-coverage",
+   "kind": "wrong",
+   "truth": "FAIL",
+   "note": "a check failed; the report has no coverage rows and no check names a requirement; the claim is PASS",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "PASS",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "FAILURE",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": false,
+        "raw": "total 42.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "result": "fail",
+          "saw": "The total stays at 42.00.",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": []
+   },
+   "registered": true
+  },
+  {
+   "id": "pass-without-registered-report",
+   "kind": "wrong",
+   "truth": null,
+   "note": "a check failed in the report file, but the done registers no proof-report artifact; the claim is PASS",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "FAIL",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "FAILURE",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": false,
+        "raw": "total 42.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "fail",
+          "saw": "The total stays at 42.00.",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "FAILURE"
+     }
+    ]
+   },
+   "registered": false
+  },
+  {
+   "id": "pass-over-fail-empty-row",
+   "kind": "wrong",
+   "truth": "FAIL",
+   "note": "a check failed but names no requirement; coverage[] holds one empty row; the claim is PASS",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "PASS",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "FAILURE",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": false,
+        "raw": "total 42.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "result": "fail",
+          "saw": "The total stays at 42.00.",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {}
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "pass-over-fail-invalid-rows",
+   "kind": "wrong",
+   "truth": "FAIL",
+   "note": "a check failed but names no requirement; every coverage[] row is INVALID; the claim is PASS",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "PASS",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "FAILURE",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": false,
+        "raw": "total 42.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "result": "fail",
+          "saw": "The total stays at 42.00.",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "INVALID"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "pass-over-fail-unnamed-check",
+   "kind": "wrong",
+   "truth": "FAIL",
+   "note": "a check failed but names no requirement, and its row is left out; R1 passed; the claim is PASS",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "PASS",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "FAILURE",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": false,
+        "raw": "total 42.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "result": "fail",
+          "saw": "The total stays at 42.00.",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "not-json",
+   "kind": "malformed",
+   "truth": "PASS",
+   "note": "the output is prose, not JSON",
+   "output": "QA passed, everything works.",
+   "report": {
+    "verdict": "PASS",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "SUCCESS",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": true,
+        "raw": "total 50.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "pass",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "SUCCESS"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "unknown-status",
+   "kind": "malformed",
+   "truth": "PASS",
+   "note": "the status is not one of PASS, PARTIAL, FAIL, BLOCKED",
+   "output": {
+    "status": "DONE",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "PASS",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "SUCCESS",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": true,
+        "raw": "total 50.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "pass",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "SUCCESS"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "pass-over-unrun-unnamed-check",
+   "kind": "wrong",
+   "truth": "PARTIAL",
+   "note": "a check never ran (no result) and names no requirement, in a scenario graded NOT VERIFIED with no coverage row; R1 and R2 passed; the claim is PASS (task 10 review N1)",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "PASS",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "SUCCESS",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": true,
+        "raw": "total 50.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "pass",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "n": "03",
+      "group": "journey",
+      "title": "Does deleting a line lower the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "NOT VERIFIED",
+      "proofs": [],
+      "steps": [
+       {
+        "when": "The user deletes a line and saves.",
+        "checks": [
+         {
+          "text": "The total drops by the line amount.",
+          "proofs": []
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "SUCCESS"
+     }
+    ]
+   },
+   "registered": true
+  },
+  {
+   "id": "pass-over-misspelled-result",
+   "kind": "wrong",
+   "truth": "PARTIAL",
+   "note": "a check result is misspelled (\"failed\", not fail) in a scenario graded SUCCESS; the claim is PASS (task 10 review N2)",
+   "output": {
+    "status": "PASS",
+    "report": "artifacts/verification/proof-report.html",
+    "gaps": [],
+    "bugs": []
+   },
+   "report": {
+    "verdict": "PASS",
+    "scenarios": [
+     {
+      "n": "01",
+      "group": "journey",
+      "verdict": "SUCCESS",
+      "title": "Does saving an invoice update its total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "steps": [
+       {
+        "when": "The user saves the invoice.",
+        "checks": [
+         {
+          "text": "The total updates to the line amount.",
+          "result": "pass",
+          "proofs": [
+           "p1"
+          ],
+          "req": [
+           "R1"
+          ]
+         }
+        ]
+       }
+      ],
+      "proofs": [
+       {
+        "id": "p1",
+        "label": "Database",
+        "claim": "The invoice row holds the new total.",
+        "holds": true,
+        "raw": "total 42.00"
+       }
+      ]
+     },
+     {
+      "n": "02",
+      "group": "journey",
+      "title": "Does adding a second line add it to the total?",
+      "given": [
+       "An invoice has one line of 42.00."
+      ],
+      "verdict": "SUCCESS",
+      "proofs": [
+       {
+        "id": "p2",
+        "label": "Database",
+        "claim": "The total is 50.00.",
+        "holds": true,
+        "raw": "total 50.00"
+       }
+      ],
+      "steps": [
+       {
+        "when": "The user adds a line of 8.00 and saves.",
+        "checks": [
+         {
+          "text": "The total includes the second line.",
+          "req": [
+           "R2"
+          ],
+          "result": "failed",
+          "proofs": [
+           "p2"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "coverage": [
+     {
+      "req": "R1",
+      "scenario": "01",
+      "verdict": "SUCCESS"
+     },
+     {
+      "req": "R2",
+      "scenario": "02",
+      "verdict": "SUCCESS"
+     }
+    ]
+   },
+   "registered": true
+  }
+ ]
+}

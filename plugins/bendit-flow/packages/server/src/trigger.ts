@@ -1,0 +1,362 @@
+import { resolve } from "node:path";
+import { isWorkflowFile, unwrap, WorkflowError } from "@bendit-flow/core";
+import type { ILogger } from "@bendit-flow/sdk";
+import { SlugSchema } from "@bendit-flow/sdk";
+import {
+  BYPASS_PERMISSIONS_KEY,
+  type Fire,
+  homeEnvPath,
+  readHomeEnv,
+  type Trigger,
+  userAllowsBypass,
+} from "@bendit-flow/sdk/internal";
+import { Cron } from "croner";
+import type { Context } from "hono";
+import { Hono } from "hono";
+import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
+import { failAbandonedApplies, startAuditApplyRuns } from "./audits.ts";
+import { isRunGoing } from "./delivery.ts";
+import { pickProject } from "./projects.ts";
+import {
+  type AddTriggerBody,
+  AddTriggerBodySchema,
+  type TriggerRef,
+  TriggerRefSchema,
+} from "./protocol.ts";
+import { compileWorkflow, type GitDeps, type RunDeps, startProjectRun } from "./run.ts";
+
+type Schedule = Readonly<{ cron: string; timezone: string }>;
+
+// A slot more than 6h old is skipped, not fired: a 9am digest is no use at 6pm.
+const LATE_AFTER_MS = 6 * 60 * 60 * 1000;
+
+// The trigger exempt from that skip (ADR 0023's 6h rule): a test audit looks back over a period
+// that has already ended, so its latest missed slot still fires once, however late.
+const CATCH_UP_TRIGGER = "test-audit";
+
+const parseSchedule = ({ cron, timezone }: Schedule): Cron =>
+  new Cron(cron, { mode: "5-part", timezone, paused: true });
+
+export const nextSlot = (schedule: Schedule, after: Date): Date => {
+  const next = parseSchedule(schedule).nextRun(after);
+  // Can't happen for a saved trigger: compile rejects a cron that never fires.
+  if (next === null) throw new Error(`cron "${schedule.cron}" has no next run`);
+  return next;
+};
+
+export type DueSlot = Readonly<{
+  slot: Date;
+  // the first slot we slept through, or null if none were missed
+  missedFrom: Date | null;
+  tooLate: boolean;
+  next: Date;
+}>;
+
+// Null until nextFireAt has passed. After a sleep, only the latest passed slot fires; the
+// skipped ones are reported through missedFrom.
+export const dueSlot = (
+  trigger: Schedule & Readonly<{ nextFireAt: string }>,
+  now: Date,
+): DueSlot | null => {
+  const due = new Date(trigger.nextFireAt);
+  if (now < due) return null;
+  // previousRuns only finds slots strictly before the time given, ignoring milliseconds. The
+  // extra second lets a slot at exactly `now` count; slots are a minute apart, so it can't
+  // reach the next one.
+  const [latest] = parseSchedule(trigger).previousRuns(1, new Date(now.getTime() + 1000));
+  const slot = latest !== undefined && latest > due ? latest : due;
+  return {
+    slot,
+    missedFrom: slot > due ? due : null,
+    tooLate: now.getTime() - slot.getTime() > LATE_AFTER_MS,
+    next: nextSlot(trigger, now),
+  };
+};
+
+export type TriggerRouteDeps = RunDeps & GitDeps;
+export type TriggerDeps = TriggerRouteDeps & Readonly<{ log: ILogger; now: () => Date }>;
+
+type Outcome = Pick<Fire, "status" | "reason" | "runId" | "runName">;
+
+// NAME-YYYYMMDD-HHMMSS in the trigger's timezone. `orchestrate init` refuses a run folder that
+// already exists, so every firing needs a new name.
+const runNameFor = (trigger: Trigger, slot: Date): string => {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: trigger.timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(slot)
+      .map((part) => [part.type, part.value]),
+  );
+  return `${trigger.name}-${parts.year}${parts.month}${parts.day}-${parts.hour}${parts.minute}${parts.second}`;
+};
+
+const isLastRunGoing = async (trigger: Trigger, deps: TriggerDeps): Promise<boolean> => {
+  const fires = await deps.storage.triggers.readFires(trigger.id, Number.MAX_SAFE_INTEGER);
+  const started = fires.findLast((fire) => fire.status === "started");
+  if (started?.runId === undefined) return false;
+  const run = await deps.storage.runs.findRun(started.runId);
+  return run !== undefined && (await isRunGoing(run, started.at, deps));
+};
+
+const launchFiring = async (trigger: Trigger, slot: Date, deps: TriggerDeps): Promise<Outcome> => {
+  if (await isLastRunGoing(trigger, deps)) {
+    return { status: "skipped", reason: "previous run still running" };
+  }
+  // Compiled here only to read the trigger block; startProjectRun compiles it again after the pull.
+  const root = unwrap(await pickProject(deps.storage, deps.home, trigger.project)).path;
+  const { plan } = unwrap(await compileWorkflow(trigger.workflow, root, trigger.config));
+  if (plan.trigger === undefined) {
+    return { status: "failed", reason: `${trigger.workflow} has no trigger block any more` };
+  }
+  // The workflow is the repo's, which an agent can write; only the person allows a bypass.
+  if (
+    plan.trigger.permissionMode === "bypassPermissions" &&
+    !userAllowsBypass(readHomeEnv(deps.home))
+  ) {
+    return {
+      status: "failed",
+      reason: `${trigger.workflow} asks for permissionMode bypassPermissions; set ${BYPASS_PERMISSIONS_KEY}=true in ${homeEnvPath(deps.home)} to allow it`,
+    };
+  }
+  const runName = runNameFor(trigger, slot);
+  const launched = await startProjectRun(
+    {
+      project: trigger.project,
+      workflow: trigger.workflow,
+      ...(trigger.config === null ? {} : { config: trigger.config }),
+      inputs: plan.trigger.inputs,
+      name: runName,
+      // nobody is attached to answer a question
+      policies: { interaction: false },
+    },
+    deps,
+    deps.log,
+    {
+      source: "trigger",
+      permissionMode: plan.trigger.permissionMode,
+      // `bendit-flow trigger rm` may have run while the doctor was checking; don't start a removed trigger.
+      // The id, not the name: a trigger removed and re-added meanwhile is another trigger.
+      stillWanted: async () =>
+        (await deps.storage.triggers.find(trigger.project, trigger.name))?.id === trigger.id,
+    },
+  );
+  // Only the registration step refuses with a conflict, and a project with triggers cannot be
+  // removed, so a conflict means the trigger was.
+  if (!launched.ok && launched.error.code === "conflict") {
+    return { status: "skipped", reason: "removed" };
+  }
+  if (!launched.ok) return { status: "failed", reason: launched.error.message };
+  return { status: "started", runId: launched.value.run.id, runName };
+};
+
+const describeError = (error: unknown): string => {
+  if (error instanceof WorkflowError) return `${error.code}: ${error.message}`;
+  return error instanceof Error ? error.message : String(error);
+};
+
+const recordFire = async (
+  trigger: Trigger,
+  slot: Date,
+  outcome: Outcome,
+  deps: TriggerDeps,
+): Promise<Fire> => {
+  const fire: Fire = {
+    triggerId: trigger.id,
+    slot: slot.toISOString(),
+    ...outcome,
+    at: deps.now().toISOString(),
+  };
+  await deps.storage.triggers.appendFire(fire);
+  deps.log.info(
+    { trigger: trigger.name, project: trigger.project, ...fire },
+    `trigger ${fire.status}`,
+  );
+  return fire;
+};
+
+// Never throws: every outcome, an error included, becomes a row in the fire log, unless the
+// trigger was removed meanwhile and its log went with it.
+export const fireTrigger = async (
+  trigger: Trigger,
+  slot: Date,
+  deps: TriggerDeps,
+): Promise<Fire> => {
+  const outcome = await launchFiring(trigger, slot, deps).catch(
+    (error: unknown): Outcome => ({ status: "failed", reason: describeError(error) }),
+  );
+  return recordFire(trigger, slot, outcome, deps);
+};
+
+export const tick = async (deps: TriggerDeps): Promise<void> => {
+  const now = deps.now();
+  for (const trigger of await deps.storage.triggers.list()) {
+    const due = dueSlot(trigger, now);
+    if (due === null) continue;
+    // Move nextFireAt on before firing, so a crash mid-firing can't fire this slot again.
+    // False means the trigger was removed or re-added meanwhile: leave it alone.
+    if (!(await deps.storage.triggers.setNextFireAt(trigger, due.next.toISOString()))) continue;
+    if (due.missedFrom !== null) {
+      const reason = `missed: slept through the slots up to ${due.slot.toISOString()}`;
+      await recordFire(trigger, due.missedFrom, { status: "skipped", reason }, deps);
+    }
+    if (due.tooLate && trigger.name !== CATCH_UP_TRIGGER) {
+      const reason = "too late: more than 6h past its slot";
+      await recordFire(trigger, due.slot, { status: "skipped", reason }, deps);
+      continue;
+    }
+    await fireTrigger(trigger, due.slot, deps);
+  }
+  await failAbandonedApplies(deps);
+  await startAuditApplyRuns(deps);
+};
+
+// One check every 15s for what is due, rather than a timer per trigger, so slots missed while
+// the laptop slept or the server restarted are caught at the next check. The same check starts
+// test-audit apply runs.
+const TICK_MS = 15_000;
+let timer: Timer | undefined;
+let scheduling = false;
+let firing: Promise<unknown> = Promise.resolve();
+
+// A one-slot lock: jobs run one at a time, in order. Ticks and `bendit-flow trigger fire` both go
+// through it. If two firings overlapped, both could see "no run going" and each start one.
+const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+  const done = firing.then(work);
+  firing = done.catch(() => undefined);
+  return done;
+};
+
+// The next tick is scheduled only after this one ends, so a slow tick never stacks up behind
+// another (setInterval would).
+const tickThenWait = (deps: TriggerDeps): void => {
+  void inTurn(() => tick(deps))
+    .catch((error: unknown) => deps.log.error({ err: error }, "trigger tick failed"))
+    .then(() => {
+      if (scheduling) timer = setTimeout(tickThenWait, TICK_MS, deps);
+    });
+};
+
+export const startScheduler = (deps: TriggerDeps): void => {
+  scheduling = true;
+  tickThenWait(deps);
+};
+
+export const stopScheduler = (): Promise<void> => {
+  scheduling = false;
+  clearTimeout(timer);
+  timer = undefined;
+  return firing.then(() => undefined);
+};
+
+const LOG_LIMIT = 20;
+
+const addTrigger = async (
+  c: Context<{ Variables: Vars }>,
+  deps: TriggerRouteDeps,
+  { project, workflow, config }: AddTriggerBody,
+) => {
+  const picked = await pickProject(deps.storage, deps.home, project);
+  if (!picked.ok) return errorResponse(c, 400, "bad-request", picked.error);
+  const root = picked.value.path;
+  const configPath = config === undefined ? null : resolve(root, config);
+  const compiled = await compileWorkflow(workflow, root, configPath);
+  if (!compiled.ok) return errorResponse(c, 400, "bad-request", compiled.error);
+  const { plan, workflowPath } = compiled.value;
+  if (plan.trigger === undefined) {
+    return errorResponse(c, 400, "bad-request", `${workflow} has no trigger block`);
+  }
+  const name = SlugSchema.safeParse(plan.name);
+  if (!name.success) {
+    return errorResponse(
+      c,
+      400,
+      "bad-request",
+      `workflow name "${plan.name}" must be lowercase words joined by - to name a trigger`,
+    );
+  }
+  const schedule = {
+    cron: plan.trigger.cron,
+    timezone: plan.trigger.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
+  const draft = {
+    ...schedule,
+    name: name.data,
+    project,
+    // a file by its one absolute spelling; a shipped name as typed, so it follows `bendit-flow update`
+    workflow: isWorkflowFile(workflow) ? workflowPath : workflow,
+    config: configPath,
+    nextFireAt: nextSlot(schedule, new Date()).toISOString(),
+  };
+  // Checked again just before the save: the project may have been removed during the compile.
+  // A removal after the check deletes the saved trigger with its project.
+  const saved =
+    (await deps.storage.projects.find(project))?.path === root
+      ? await deps.storage.triggers.save(draft)
+      : null;
+  if (saved === null) return errorResponse(c, 409, "conflict", `project ${project} was removed`);
+  if (!saved.ok) {
+    const clash = saved.error;
+    return errorResponse(
+      c,
+      409,
+      "conflict",
+      `trigger ${clash.name} already runs ${clash.workflow} in project ${project}; run bendit-flow trigger rm ${clash.name} --project ${project} first`,
+    );
+  }
+  const trigger = saved.value;
+  c.get("log").info({ trigger }, "trigger saved");
+  return c.json({ trigger }, 201);
+};
+
+const notFound = (c: Context<{ Variables: Vars }>, { project, name }: TriggerRef) =>
+  errorResponse(c, 404, "not-found", `no trigger named ${name} in project ${project}`);
+
+// Mounted at /triggers by app.ts. Chained, so each route's input and output types reach ApiType.
+export const triggerRoutes = (deps: TriggerRouteDeps) =>
+  new Hono<{ Variables: Vars }>()
+    .post("/", jsonBody(AddTriggerBodySchema), (c) => addTrigger(c, deps, c.req.valid("json")))
+    .get("/", async (c) => {
+      const triggers = await Promise.all(
+        (await deps.storage.triggers.list()).map(async (trigger) => ({
+          ...trigger,
+          lastFire: (await deps.storage.triggers.readFires(trigger.id, 1))[0] ?? null,
+        })),
+      );
+      return c.json({ triggers }, 200);
+    })
+    .post("/fire", jsonBody(TriggerRefSchema), async (c) => {
+      const ref = c.req.valid("json");
+      const trigger = await deps.storage.triggers.find(ref.project, ref.name);
+      if (trigger === undefined) return notFound(c, ref);
+      const fire = await inTurn(() =>
+        fireTrigger(trigger, new Date(), {
+          ...deps,
+          log: c.get("log").child({ component: "triggers" }),
+          now: () => new Date(),
+        }),
+      );
+      return c.json({ fire }, 200);
+    })
+    .get("/log", queryParams(TriggerRefSchema), async (c) => {
+      const ref = c.req.valid("query");
+      const trigger = await deps.storage.triggers.find(ref.project, ref.name);
+      if (trigger === undefined) return notFound(c, ref);
+      return c.json({ fires: await deps.storage.triggers.readFires(trigger.id, LOG_LIMIT) }, 200);
+    })
+    .delete("/", queryParams(TriggerRefSchema), async (c) => {
+      const ref = c.req.valid("query");
+      const trigger = await deps.storage.triggers.find(ref.project, ref.name);
+      if (trigger === undefined || !(await deps.storage.triggers.remove(trigger.id))) {
+        return notFound(c, ref);
+      }
+      c.get("log").info({ trigger }, "trigger removed");
+      return c.json({ trigger }, 200);
+    });

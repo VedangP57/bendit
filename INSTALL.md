@@ -35,7 +35,7 @@ command -v claude && command -v git && python3 -c 'import sys; sys.exit(0 if sys
 Otherwise, find out what is missing. This installs nothing:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.5.4/install.sh | bash -s -- --check
+curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.6.0/install.sh | bash -s -- --check
 ```
 
 Tell the person what it printed, then stop. Do not install the tools yourself.
@@ -43,7 +43,7 @@ The person can run the installer in their own terminal, where it asks before
 each install:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.5.4/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.6.0/install.sh | bash
 ```
 
 ## 2. Show the plan, then check that the name `bendit` is free
@@ -97,10 +97,10 @@ Otherwise:
 2. **Fetch bendit** into a new temporary folder:
 
    ```bash
-   K="$(mktemp -d)" && git clone --depth 1 --branch v0.5.4 https://github.com/VedangP57/bendit "$K/bendit" && echo "KIT=$K/bendit"
+   K="$(mktemp -d)" && git clone --depth 1 --branch v0.6.0 https://github.com/VedangP57/bendit "$K/bendit" && echo "KIT=$K/bendit"
    ```
 
-   The folder you download for this setup is the exact release, `v0.5.4`.
+   The folder you download for this setup is the exact release, `v0.6.0`.
    Note the path after `KIT=`. Shell variables do not last from one command
    to the next, so in the commands below, write that path where `<KIT>` is.
 
@@ -263,6 +263,29 @@ the window the person will use. When bendit protects the window, the check ends 
 
 If it ends with "What to do next:", follow its numbered steps, or show them to
 the person when they are the person's to do.
+
+## 7. Optional: bendit-flow
+
+**Skip if:** the person did not ask for bendit-flow, or `command -v bendit-flow`
+finds it. Do not offer it again after a no. bendit-flow is a separate add-on
+that takes a task to a pull request (see the README); bendit works fully
+without it.
+
+Ask the person once: "Also install bendit-flow? It needs bendit (done above),
+git and tmux 3.3 or newer; its QA step also needs ffmpeg and agent-browser, and its PR step needs the GitHub CLI `gh`, logged in."
+Wait for a yes. Then run the installer from the same version tag this file
+was fetched from (v0.6.0 here):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/VedangP57/bendit/v0.6.0/plugins/bendit-flow/install.sh | sh
+```
+
+It checks the download against the release's checksum file and installs
+nothing on a mismatch. With Claude Code, bendit-flow tracks the latest
+release: if the installer says it refuses this version, show the person its
+message and stop. Then run `bendit-flow doctor` in a new Terminal window
+(the installer adds `bendit-flow` to PATH there) and show the person its
+output; it says what is missing. Never install what it lists without their yes.
 
 ## If something goes wrong
 

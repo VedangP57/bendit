@@ -1,0 +1,92 @@
+name: install smoke (bendit)
+
+# After a release is published: install bendit FROM THE TAG on clean macOS and
+# Linux runners, the way a person does, then run its doctor and require READY or
+# DEGRADED. The steps are .github/workflows/install-smoke.sh, which
+# plugins/bendit/scripts/install-smoke.test.sh also runs offline, so what CI runs
+# is what the suite tests.
+#
+#   release published   the curl installer from the tag (the tag exists the moment
+#                       the release does)
+#   workflow_dispatch   a tag you name; with `packages` on, also the npm and PyPI
+#                       packages (routes npm and pypi in install-smoke.sh). Those
+#                       are published by hand AFTER the release (CONTRIBUTING.md,
+#                       Releasing), so a release event can come before them: run
+#                       this by hand once they are up.
+#
+# No secrets, and nothing is published: the token can only read, the smoke never
+# pushes, uploads or tags, and each job writes only under the runner's temp folder.
+# The repo is checked out only for the smoke script; bendit itself comes from
+# the public tag, through each route.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "A published tag, vX.Y.Z or vX.Y.Z-rc.N"
+        type: string
+        required: true
+      packages:
+        description: "Also smoke the npm and PyPI packages: only once both are published"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Never interpolated into a script: install-smoke.sh checks it is vX.Y.Z first.
+  TAG: ${{ inputs.tag || github.event.release.tag_name }}
+  # The installer needs `claude` on PATH (it runs `claude --version`); no API key
+  # or login is used. Pinned like ci.yml.
+  CLAUDE_CODE_VERSION: 2.1.328
+
+jobs:
+  installer:
+    name: curl (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: smoke-src
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      - name: Install Claude Code CLI (no API key or login is used)
+        run: npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+      - name: Install from the tag with curl, then the doctor
+        run: SMOKE_DIR="$RUNNER_TEMP/smoke-curl" bash smoke-src/.github/workflows/install-smoke.sh curl
+
+  packages:
+    if: github.event_name == 'workflow_dispatch' && inputs.packages
+    name: ${{ matrix.route }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        route: [npm, pypi]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: smoke-src
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      - name: Install Claude Code CLI (no API key or login is used)
+        run: npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+      - name: Install from the published package, then the doctor
+        run: SMOKE_DIR="$RUNNER_TEMP/smoke-${{ matrix.route }}" bash smoke-src/.github/workflows/install-smoke.sh "${{ matrix.route }}"

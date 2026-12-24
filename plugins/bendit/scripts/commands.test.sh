@@ -56,6 +56,10 @@ hasnt "$GR" 'rm .claude'
 pin "$GR" 'The `most recent` column'
 pin "$GR" "bendit's own self-tests are never recorded"
 hasnt "$GR" 'Bash(rm'
+pin "$GR" 'The `stale when` line covers conditions a rule carries for itself'
+pin "$GR" '`not known yet` means the log is too short,'
+pin "$GR" 'never report it as stale or as fine'
+pin "$GR" 'reason to look again, not to remove anything.'
 
 echo; echo "SUGGEST-GUARDS: READ-ONLY, CHEAPEST LAYER, ASK ONCE"
 SG="$CMD/suggest-guards.md"
@@ -86,10 +90,34 @@ pin "$SG" 'never by their words'
 pin "$SG" '**Group them yourself when the command is the wrong key.**'
 pin "$SG" '`--confirm "label=id,id;label=id"`. Each label is one cluster.'
 pin "$SG" 'an id in two groups is refused (exit 2)'
+pin "$SG" '**Step 4: log each proposal, with its evidence.**'
+pin "$SG" 'scripts/suggest-guards.py" --propose '"'"'{"source": "session"'
+pin "$SG" 'never reword the evidence to fit'
+pin "$SG" '`.claude/.bendit-state/proposals.jsonl`, beside the fire log'
+pin "$SG" '**Step 5: log the answer.**'
+pin "$SG" 'scripts/suggest-guards.py" --outcome '"'"'p-<id>=accepted,p-<id>=declined'"'"
 hasnt "$SG" 'maybe'
 hasnt "$SG" 'Bash(rm'
 hasnt "$SG" '.claude/settings.json'
 pin "$KIT/skills/adopt-bendit/references/grow.md" '/bendit:suggest-guards'
+
+echo; echo "TEST-HEALTH: APPROVED HARNESS ONLY, UNKNOWN IS NOT ZERO, NOT A VERDICT"
+TH="$CMD/test-health.md"
+pin "$TH" 'scripts/test-health.py" --runs 3'
+pin "$TH" 'Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/test-health.py *)'
+pin "$TH" 'Give the Bash call a timeout of 600000 ms'
+pin "$TH" '**Exit 2 means it refused and nothing ran.**'
+pin "$TH" 'Never run `--trust` yourself'
+pin "$TH" 'never run the harness some other way and call the result test health'
+pin "$TH" '**Anything reported as "not measured, because …" is unknown, not zero.**'
+pin "$TH" 'Never turn it into "no flaky tests" or'
+pin "$TH" 'Never say the runs were shuffled when the report says "not known to be'
+pin "$TH" 'This is not verification.'
+pin "$TH" 'Never tell the person the work'
+hasnt "$TH" 'Bash(rm'
+hasnt "$TH" 'Bash(sh'
+pin "$KIT/../../README.md" '| `/bendit:test-health` |'
+pin "$KIT/../../docs/reference.md" '`/bendit:test-health`'
 
 echo; echo "NEW-GUARD: PROVE IT ON A REAL PAST COMMAND, NEVER AN INVENTED ONE"
 NG="$CMD/new-guard.md"
@@ -169,7 +197,12 @@ pin "$DR" 'Exit 2 means the versions could not be read'
 pin "$DR" 'Print each block exactly once: the version and checkout rows live in the table only'
 pin "$DR" 'never paste a tool output back, whole or cut short'
 pin "$DR" '> bendit is running in this window, but not the copy installed for this project.'
-pin "$DR" 'anything other than `installed`'
+pin "$DR" 'the `copy:` line says `installer copy` or'
+# UX round: a --plugin-dir checkout or a local-folder marketplace is a source copy,
+# fine for testing; the doctor never sends it to reopen, update or adopt.
+pin "$DR" '`source copy` is a source or dev copy, and that is fine for'
+pin "$DR" 'reopen Claude, update, install or run `/bendit:adopt` because of it'
+pin "$DR" '> It is running from a source folder (a dev copy), which is fine for testing.'
 pin "$DR" 'Only project-scope installs are compared between checkouts'
 hasnt "$DR" 'claude plugin list'
 pin "$DR" 'This test is not recorded as a refusal'
@@ -200,8 +233,29 @@ pin "$DR" 'the main checkout has no bendit install'
 # v0.5.4: the table always shows the window and host rows; a git failure is its own WARN row.
 pin "$DR" 'one `window` row (`live`, `not live` or `unknown`, with the line'"'"'s text as the detail), one `host` row (`Claude Code`, `Grok Build` or `unknown`), both before the `version` row'
 pin "$DR" 'its own row with result WARN'
+# UX round (owner's local test): the doctor said READY above a feature row that
+# FAILED. The verdict row now agrees with the rows: an advice feature's FAIL
+# makes it DEGRADED, a guard feature's BLOCKED; exit codes are unchanged.
+pin "$DR" 'The verdict row agrees with the rows under it'
+pin "$DR" 'failed its check (a feature is advice, not a guard)'
+pin "$DR" 'BLOCKED -- feature <name> failed its check (a guard'
+pin "$DR" 'codes stay as they are (selfcheck 0 READY, 1 BLOCKED, 3 DEGRADED; prove.sh 1'
+VR="$(python3 - "$DR" "$SD" <<'PYV'
+import re, sys
+sys.path.insert(0, sys.argv[2]); import features
+t = open(sys.argv[1]).read()
+sec = t[t.index('**The verdict row agrees with the rows under it.**'):t.index('Every row is rung 4')]
+adv = sec[sec.index('- `ux-design-laws`'):sec.index('- `ls-guard`')]
+grd = sec[sec.index('- `ls-guard`'):]
+named = lambda part: {n for n in features.FEATURES if '`%s`' % n in part.split('FAIL')[0]}
+a, g = named(adv), named(grd)
+print('ok' if a | g == set(features.FEATURES) and not a & g else 'advice=%s guard=%s all=%s' % (sorted(a), sorted(g), features.FEATURES))
+PYV
+)"
+if [ "$VR" = ok ]; then printf '  ok    every feature in features.FEATURES is named once, as advice or as a guard, in the verdict rule\n'; pass=$((pass+1))
+else printf '  FAIL  the verdict rule does not classify every feature once: %s\n' "$VR"; fail=$((fail+1)); fi
 # Review M1: the report template names every copy: state.
-pin "$REF/quick.md" 'copy: <installed / installer copy / other copy>'
+pin "$REF/quick.md" 'copy: <installed / installer copy / source copy / other copy>'
 # Review M2: the step 6 block itself says --pm is for Node only.
 pin "$REF/quick.md" '# --pm <pm> only for a Node project (leave it out otherwise)'
 

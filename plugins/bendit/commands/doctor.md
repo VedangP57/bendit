@@ -16,7 +16,15 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/installed-versions.py" --root .
 
 1. **selfcheck** fires one known-bad probe at every hook in `hooks/hooks.json`,
    run the way Claude Code runs it. A row marked `OFF` is a guard protecting
-   nothing: it could not start, crashed, or let the probe through.
+   nothing: it could not start, crashed, or let the probe through. A row marked
+   `WARN` is an optional hook (advice only, named on the `optional` line under
+   the table): it is not running, but it never refuses anything, so no guard is
+   lost. Report it as WARN, never as OFF. Every failing row is followed by a
+   `fix:` line: give that fix. The last line, `verdict: READY|DEGRADED|BLOCKED --
+   <why>`, is the summary: READY (every hook answered), DEGRADED (every guard
+   answered, an optional hook did not) or BLOCKED (a guard is OFF or could not
+   be checked). `selfcheck.py --json` prints the same as one JSON object for a
+   program (exit 0 READY, 1 BLOCKED, 3 DEGRADED); you do not need it here.
 2. **selfcheck --features** prints this project's `.claude/bendit.json` (the path given is resolved to its git root, so it works from a subfolder, else used as given; `$CLAUDE_PROJECT_DIR` is read only when no path is given; the path used is printed) as a
    table (`feature | on/off | why`), then one `add-on scope:` line. When that
    line says `bendit-web is installed for every project, not only this one`,
@@ -54,11 +62,16 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/installed-versions.py" --root .
    reopened window runs too, at the running version: the copy Claude Code
    recorded for this project at project scope, or `installed` at user scope
    when this project records no project-scope bendit), `installer copy` (the
-   installer's own download, or a folder outside Claude's plugin folder) or
-   `other copy` (another copy in Claude's plugin folder: a user-scope one where
-   this project has its own install, another project's, another version). For
-   the last two, a reopened window runs this project's install instead, which
-   may be another version. When it says `installed` at user scope, add one
+   installer's own download), `source copy` (a checkout run with
+   `claude --plugin-dir`, or a local-folder marketplace whose recorded install
+   is that folder itself) or `other copy` (another copy in Claude's plugin
+   folder: a user-scope one where this project has its own install, another
+   project's, another version). For `installer copy` and `other copy`, a
+   reopened window runs this project's install instead, which may be another
+   version. `source copy` is a source or dev copy, and that is fine for
+   testing: report it as that, never as a WARN, and never tell the person to
+   reopen Claude, update, install or run `/bendit:adopt` because of it; the
+   checkout rows' `no project-scope install recorded` is expected then. When it says `installed` at user scope, add one
    note: `/bendit:adopt` sets bendit up for this project, so every teammate
    gets the same version.
    In a git worktree, Claude Code loads the main checkout's project install,
@@ -108,7 +121,8 @@ Never say bendit is active in this window without that refusal.
 If a command itself fails to start (`python3: command not found`, `Operation
 not permitted`), that is the finding: report it as every guard OFF.
 
-Then print ONE table, a row per check from the first three outputs (a row per feature
+Then print ONE table: first a `verdict` row (selfcheck's READY, DEGRADED or
+BLOCKED, with its why as the detail, except as below), then a row per check from the first three outputs (a row per feature
 from the features table, and one for the add-on scope line) and one `live test`
 row (PASS, not a pass with what came back, or `skipped` with why), one `window` row (`live`, `not live` or `unknown`, with the line's text as the detail), one `host` row (`Claude Code`, `Grok Build` or `unknown`), both before the `version` row, one `version` row: the `running: bendit <version>` line
 and the `copy:` line (and its `note:` line, if any), and one row per checkout from installed-versions (WARN
@@ -118,8 +132,27 @@ without rewording their results:
 | check | result | evidence rung | detail |
 |---|---|---|---|
 
+**The verdict row agrees with the rows under it.** selfcheck's verdict is
+about the hooks; prove.sh's `feature:` rows are about this project's
+features. When a `feature:` row is FAIL, the verdict row never says READY:
+
+- `ux-design-laws`, `browser-driver` or `session-brief` FAIL (a feature is
+  advice, not a guard): `DEGRADED -- every guard answered; feature <name>
+  failed its check (a feature is advice, not a guard)`, unless selfcheck said
+  BLOCKED, which stays.
+- `ls-guard` or `primary-checkout-guard` FAIL (a guard this project turned
+  on does not work here): `BLOCKED -- feature <name> failed its check (a guard
+  this project turned on)`.
+
+Keep selfcheck's own why after it when it has one (`; selfcheck: <why>`).
+This changes only the table's verdict row: selfcheck's and prove.sh's exit
+codes stay as they are (selfcheck 0 READY, 1 BLOCKED, 3 DEGRADED; prove.sh 1
+when any row is FAIL).
+
 Every row is rung 4 (run, output read), except a live test PASS, which is rung 5. `OFF` (selfcheck) is a guard
-protecting nothing: a failure. `UNUSED` (prove.sh's `feature:` rows) is a
+protecting nothing: a failure. `WARN` (selfcheck) is an optional advice hook
+that is not running: a warning, not a failure, and never a reason to say a
+guard is off. `UNUSED` (prove.sh's `feature:` rows) is a
 feature this project does not use, with the reason beside it: not a failure,
 report the reason as given. A feature `off` in the features table is that same
 state; never call it `OFF`, which is reserved for a broken guard. Under it, for each failing row, say
@@ -163,11 +196,16 @@ is one status block from the list below, then, when anything is still open,
 Never say bendit is active while a guard is OFF. Status blocks, the first that
 applies:
 
-- The live test was refused by bendit, but the `copy:` line says anything other than `installed`
-  (`installer copy`, `other copy`):
+- The live test was refused by bendit, but the `copy:` line says `installer copy` or
+  `other copy`:
 
   > bendit is running in this window, but not the copy installed for this project.
   > Close Claude and open it again in this project, then type /bendit:doctor.
+
+- The live test was refused by bendit, the `copy:` line says `source copy`, and no guard is OFF:
+
+  > bendit is active in this window: it just stopped a test force-push, as it should.
+  > It is running from a source folder (a dev copy), which is fine for testing.
 
 - The live test was refused by bendit, and no guard is OFF:
 

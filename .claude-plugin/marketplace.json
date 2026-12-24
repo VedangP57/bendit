@@ -13,6 +13,11 @@
       "name": "bendit-web",
       "source": "./plugins/bendit-web",
       "description": "bendit add-on for web apps: UI design skill. Installed by /bendit:adopt, per project."
+    },
+    {
+      "name": "bendit-flow",
+      "source": "./plugins/bendit-flow",
+      "description": "bendit add-on that runs coding agents through a workflow, from ticket to pull request: design, plan, test-first build, review and QA proof."
     }
   ]
 }

@@ -6,6 +6,12 @@
 # and reads the exit code:
 #   0          verified -- the turn may end
 #   non-zero   NOT verified -- the turn is refused, with the tail of the output
+#
+# OPTIONAL: print one line of JSON, {"pass": false, "findings": ["...", ...]},
+# and a refusal shows those findings instead of the tail (a finding may also be
+# {"file": ..., "line": ..., "test": ..., "message": ...}). The exit code stays
+# the verdict: pass: true with a non-zero exit is still a failure. At most 20
+# findings of 300 characters are shown; a line that does not parse is ignored.
 # /bendit:verify (scripts/verify.sh) runs it too, when the repo has no app harness.
 #
 # THE ONE RULE. Exit non-zero whenever anything is unverified, and never exit 0

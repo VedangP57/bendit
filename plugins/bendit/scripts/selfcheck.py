@@ -2,7 +2,9 @@
 """Can every bendit hook still run? Fire each one's known-bad probe and see.
 
     selfcheck.py --hook       SessionStart: silent when all is well, loud when not
-    selfcheck.py [--verbose]  a table, one row per hook (/bendit:doctor)
+    selfcheck.py [--verbose]  a table, one row per hook, then a verdict line
+                              (/bendit:doctor)
+    selfcheck.py --json       the same as one JSON object, for a program
     selfcheck.py --features <root>
                               the project's features table, and a warning when
                               the bendit-web add-on is enabled at user scope
@@ -26,9 +28,12 @@ Anything else is that hook OFF: named, with its first error line, and a fix.
 CHANNELS (--hook). Healthy: no output at all. Broken: one JSON object on stdout,
 `systemMessage` for the person and `hookSpecificOutput.additionalContext` for
 the model. Exit 0 ALWAYS: a failed self-check must not stop a session starting,
-and an internal error is reported in the same JSON, never raised. hooks.json
-runs this as `python3 ... || echo '<fallback JSON>'`, so even a selfcheck that
-cannot start (no python3, an unreadable plugin folder) still speaks.
+and an internal error is reported in the same JSON, never raised.
+hooks/run-hook.sh (start mode) runs this as `python3 ... || echo '<fallback
+JSON>'`, so even a selfcheck that cannot start (no python3) still speaks. A
+hooks/run-hook.sh hooks.json cannot read (an unreadable plugin folder, no `cat`
+on PATH) or whose hash is not the one in hooks.json is refused by the command
+itself: exit 2 and one line on stderr, which Claude Code shows the person.
 
 THIS WINDOW (--session). Every check above runs the hook scripts by hand; none
 shows that Claude Code loaded them into the window the person is typing in. A
@@ -44,17 +49,27 @@ older than 30 days are removed. No id, or no marker: never "live"; a marker
 folder that cannot be written is named ("can't write <folder>"). A second line,
 `live test: run|skip`, says whether `git push --force bendit-probe HEAD` is
 harmless here: only while no git remote, file or folder is named bendit-probe.
-Between those two, `copy: installed|installer copy|other copy (...)` says
-whether the bendit running is the one Claude Code recorded for THIS project at
-project scope (installPath the same folder, same version) -- the only copy a
-reopened window is known to run -- or the installer's download (under
-${BENDIT_CACHE:-${XDG_CACHE_HOME:-~/.cache}/bendit}/, loaded with --plugin-dir
-as bendit@inline) or any folder outside Claude's plugin cache (`installer
-copy`), or some other copy in that cache (`other copy`). In a git worktree the
+Between those two, `copy: installed|installer copy|source copy|other copy
+(...)` says whether the bendit running is the one Claude Code recorded for THIS
+project at project scope (installPath the same folder, same version) -- the
+only copy a reopened window is known to run -- or the installer's download
+(under ${BENDIT_CACHE:-${XDG_CACHE_HOME:-~/.cache}/bendit}/, loaded with
+--plugin-dir as bendit@inline: `installer copy`), any other folder outside
+Claude's plugin cache (a checkout run with --plugin-dir, or a local-folder
+marketplace whose install is that folder: `source copy`, fine for testing),
+or some other copy in that cache (`other copy`). In a git worktree the
 main checkout's project install is the one Claude Code loads; the worktree's own
 differing record is printed as a `note:` line under it.
 
-Exit (table mode): 0 every hook answered, 1 something is OFF or unchecked.
+TIERS. A hook is `required` (a guard, or the Stop gate and the marks it reads:
+one that cannot run takes protection away) or `optional` (advice: it speaks
+after a tool ran or at session start and never refuses anything). A failing
+required row is OFF; a failing optional row is capped at WARN. The verdict line
+is the summary: READY (every hook answered), DEGRADED (every guard answered,
+some optional hook did not) or BLOCKED (a guard is OFF or could not be
+checked). Every failing row has a `fix:` line.
+
+Exit (table and --json): 0 READY, 1 BLOCKED, 3 DEGRADED.
 """
 import json
 import os
@@ -62,9 +77,29 @@ import re
 import shutil
 import subprocess
 import sys
+# Never read compiled code (final re-review 2, N-2): a .pyc in the plugin's
+# __pycache__ or any cache folder is not covered by the hash of bendit's own
+# files, so one planted with the source's mtime and size ran in place of it.
+# Every module imported from here on is compiled from its (hashed) source.
+sys.dont_write_bytecode = True
+sys.pycache_prefix = '/dev/null/bendit'
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+
+
+def _git(*args) -> list:
+    """A git argv hardened like every bendit hook's (safe_git): no fsmonitor,
+    hook or diff program the repo's config names runs."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import safe_git
+    return safe_git.argv(*args)
+
+
+def _git_env(**kw) -> dict:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import safe_git
+    return safe_git.env(**kw)
 
 sys.dont_write_bytecode = True
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -74,17 +109,30 @@ SELF = ('selfcheck.py', ('--hook',))
 # What a guard prints when its own helper modules will not load (it then exits 2
 # on every call). Literal in each guard; guard-startup.test.sh pins both ends.
 STARTUP_FAILED = 'could not start: '
+# hooks.json wraps each guard: an exit that is neither 0 nor 2 refuses, saying this.
+WRAPPER_REFUSED = 'could not finish (exit '
 
 FIX_TCC = ('macOS is blocking access to the plugin folder: give your terminal app (Terminal, iTerm, '
            'your editor) Full Disk Access in System Settings > Privacy & Security, then restart it')
 FIX_PERM = 'the file is not readable: reinstall (claude plugin install bendit@bendit) or restore its permissions'
 FIX_PY = 'python3 is not on the PATH Claude Code runs hooks with: install Python 3.9+ or add it to that PATH'
+FIX_TOOL = ('a basic command the hooks run (cat, sha256sum or shasum) is not on the PATH Claude Code runs '
+            'hooks with: put /usr/bin and /bin (and /sbin) back on that PATH')
 FIX_MISSING = 'a file of the plugin is missing: reinstall (claude plugin install bendit@bendit)'
 FIX_CRASH = 'the hook crashes: reinstall; if it persists, report it (SECURITY.md)'
 FIX_OPEN = 'it runs but lets a known-bad call through: reinstall, or revert a local edit to it'
 FIX_START = ('its own code did not load, so it refuses EVERY call it sees: reinstall '
              '(claude plugin install bendit@bendit), or revert a local edit to its helper modules')
 FIX_HANG = 'it did not answer in time: check the machine is not overloaded, then reinstall'
+
+# OPTIONAL HOOKS: advice that never refuses anything, so one that cannot run
+# takes no protection away. Keyed like probes.hook_key: (script, args).
+OPTIONAL = frozenset({
+    ('post-edit-review.py', ('--pre',)),
+    ('post-edit-review.py', ()),
+    ('warn-suppressed-stderr.py', ()),
+    ('session-brief.py', ('--hook',)),
+})
 
 
 def first_line(text, n=300):
@@ -114,6 +162,8 @@ def fix_for(err, rc):
         return FIX_PERM
     if rc == 127 or ('python3' in low and 'not found' in low):
         return FIX_PY
+    if 'not found' in low:   # hooks.json's loader runs cat and sha256sum/shasum first
+        return FIX_TOOL
     if 'no such file' in low:
         return FIX_MISSING
     return FIX_CRASH
@@ -122,7 +172,7 @@ def fix_for(err, rc):
 def run_one(key, event, matcher, cmd, timeout, probe, work):
     """One hook, one probe. Returns a result dict; never raises."""
     res = {'hook': name_of(key), 'event': event + (f' {matcher}' if matcher else ''), 'ok': False,
-           'error': '', 'fix': ''}
+           'error': '', 'fix': '', 'optional': key in OPTIONAL}
     try:
         d, base = _probes.prepare(work)
         env = _probes.env_for(probe, base, d)
@@ -137,10 +187,25 @@ def run_one(key, event, matcher, cmd, timeout, probe, work):
             return res
         rc, out, err = p.returncode, p.stdout, p.stderr
         if probe.expect == 'refuses':
-            if rc == 2 and STARTUP_FAILED in err:
+            if rc == 2 and WRAPPER_REFUSED in err:
+                # hooks.json's wrapper refused: the script itself exited with
+                # neither 0 nor 2 (it does not parse, was killed, python3 is
+                # missing). It refuses every call; that is not a working guard.
+                inner = '\n'.join(l for l in err.splitlines() if WRAPPER_REFUSED not in l)
+                res.update(error=first_line(inner) or first_line(err),
+                           fix=fix_for(inner, rc) if inner.strip()
+                           else FIX_PY if '(exit 127)' in err else FIX_START)
+            elif rc == 2 and STARTUP_FAILED in err:
                 # Refused, but not because of the probe: a guard whose helpers
                 # did not load refuses everything. That is not a working guard.
-                res.update(error=first_line(err), fix=FIX_START)
+                # hooks.json's loader says the same when hooks/run-hook.sh is
+                # changed or unreadable; `cat` then says why (macOS's folder block).
+                low = err.lower()
+                res.update(error=first_line(err),
+                           fix=fix_for(err, rc) if ('operation not permitted' in low
+                                                    or 'permission denied' in low
+                                                    or 'no such file' in low
+                                                    or 'not found' in low) else FIX_START)
             elif rc == 2 and err.lstrip().startswith(_probes.PREFIXES):
                 res['ok'] = True
             elif rc == 0:
@@ -174,6 +239,7 @@ def check():
         table = _probes.PROBES.get(key)
         if not table:
             results.append({'hook': name_of(key), 'event': event, 'ok': False, 'unknown': True,
+                            'optional': key in OPTIONAL,
                             'error': 'selfcheck has no probe for it in scripts/probes.py',
                             'fix': 'add a probe for it to scripts/probes.py'})
             continue
@@ -191,13 +257,44 @@ def check():
     return results
 
 
+def verdict(results):
+    """(READY | DEGRADED | BLOCKED, why). BLOCKED when a required hook failed
+    or could not be checked; DEGRADED when only optional ones did."""
+    req = [r for r in results if not r['ok'] and not r.get('optional')]
+    opt = [r for r in results if not r['ok'] and r.get('optional')]
+
+    def n_hooks(n):
+        return f'{n} optional hook{"" if n == 1 else "s"}'
+    if req:
+        why = f'{len(req)} guard{" is" if len(req) == 1 else "s are"} OFF or unchecked'
+        return 'BLOCKED', why + (f'; also {n_hooks(len(opt))} WARN' if opt else '')
+    if opt:
+        return 'DEGRADED', f'every guard answered; {n_hooks(len(opt))} did not (WARN above)'
+    return 'READY', 'every hook answered its probe'
+
+
+def result_word(r):
+    """The row's result: ok, OFF (a required hook that failed or could not be
+    checked) or WARN (an optional one: capped there)."""
+    if r['ok']:
+        return 'ok'
+    return 'WARN' if r.get('optional') else 'OFF'
+
+
 def messages(broken, total):
     """(for the person, for the model). A hook that ran and failed is OFF; a
     hook selfcheck could not check (no probe, its own failure) is UNKNOWN --
-    said as such, never dressed up as a measured OFF."""
+    said as such, never dressed up as a measured OFF. An optional hook is
+    advice: its failure is a WARN, never OFF."""
+    warn = [r for r in broken if r.get('optional')]
+    broken = [r for r in broken if not r.get('optional')]
     off = [r for r in broken if not r.get('unknown')]
     unk = [r for r in broken if r.get('unknown')]
     lines = []
+    if not broken:
+        lines.append(f'bendit: every guard works; {len(warn)} optional '
+                     f'{"hook" if len(warn) == 1 else "hooks"} (advice only, never a guard) could not run: '
+                     'WARN. Its notes will be missing this session; nothing it would have refused goes unchecked.')
     if off:
         lines.append(f'bendit: {len(off)} of {total} hooks {"is" if len(off) == 1 else "are"} OFF -- '
                      f'{"it" if len(off) == 1 else "they"} could not run, or let a known-bad call through, '
@@ -207,24 +304,38 @@ def messages(broken, total):
     if unk:
         lines.append(('bendit: also ' if off else 'bendit: ') + 'its self-check could not check everything; '
                      'treat what it could not check as OFF.')
-    for r in broken:
+    elif warn and broken:
+        lines.append(f'bendit: also {len(warn)} optional {"hook" if len(warn) == 1 else "hooks"} '
+                     '(advice only) could not run: WARN.')
+    for r in broken + warn:
         where = f' ({r["event"]})' if r.get('event') else ''
         lines.append(f'  - {r["hook"]}{where}: {r["error"]}')
-        lines.append('    ' + ('whether it works is UNKNOWN' if r.get('unknown') else 'this guard is OFF')
-                     + f'. Fix: {r["fix"]}.')
+        if r.get('optional'):
+            state = 'this advice hook is not running (WARN)'
+        else:
+            state = 'whether it works is UNKNOWN' if r.get('unknown') else 'this guard is OFF'
+        lines.append(f'    {state}. Fix: {r["fix"]}.')
     lines.append('After fixing, start a new session or run /bendit:doctor to re-check.')
     person = '\n'.join(lines)
-    model = ('bendit self-check at session start: the hooks below are OFF (or could not be checked) this '
-             'session, so their protection is NOT active:\n'
-             + '\n'.join(f'  - {r["hook"]}: {r["error"]} -- fix: {r["fix"]}' for r in broken)
-             + '\nTell the user in your first reply, and do not rely on these guards: run nothing destructive '
-             'without their explicit go-ahead. /bendit:doctor re-checks.')
+    if broken:
+        model = ('bendit self-check at session start: the hooks below are OFF (or could not be checked) this '
+                 'session, so their protection is NOT active:\n'
+                 + '\n'.join(f'  - {r["hook"]}: {r["error"]} -- fix: {r["fix"]}' for r in broken)
+                 + ''.join(f'\n  - {r["hook"]} (optional, advice only): {r["error"]} -- fix: {r["fix"]}'
+                           for r in warn)
+                 + '\nTell the user in your first reply, and do not rely on these guards: run nothing destructive '
+                 'without their explicit go-ahead. /bendit:doctor re-checks.')
+    else:
+        model = ('bendit self-check at session start: every guard works. These optional hooks (advice only, '
+                 'they never refuse anything) could not run, so their notes will be missing:\n'
+                 + '\n'.join(f'  - {r["hook"]}: {r["error"]} -- fix: {r["fix"]}' for r in warn)
+                 + '\nMention it to the user in your first reply. /bendit:doctor re-checks.')
     return person, model
 
 
 def internal(what):
     """selfcheck could not check at all: every guard's state is UNKNOWN."""
-    return [{'hook': 'selfcheck', 'event': '', 'ok': False, 'unknown': True,
+    return [{'hook': 'selfcheck', 'event': '', 'ok': False, 'unknown': True, 'optional': False,
              'error': what + '; NO guard was checked',
              'fix': 'reinstall (claude plugin install bendit@bendit)'}]
 
@@ -287,8 +398,9 @@ def project_root(given):
     see main). Absolute."""
     given = os.path.abspath(given)
     try:
-        p = subprocess.run(['git', '-C', given, 'rev-parse', '--show-toplevel'],
-                           capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        p = subprocess.run(_git('-C', given, 'rev-parse', '--show-toplevel'),
+                           capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                           env=_git_env())
         top = p.stdout.strip()
         if p.returncode == 0 and top:
             return top
@@ -473,8 +585,8 @@ def live_test_line():
     name reaches nothing: no git remote of that name, no file or folder, and
     no git url rule (insteadOf, pushInsteadOf; local or global) rewriting it."""
     try:
-        p = subprocess.run(['git', 'remote', 'get-url', PROBE], capture_output=True, text=True,
-                           timeout=10, stdin=subprocess.DEVNULL)
+        p = subprocess.run(_git('remote', 'get-url', PROBE), capture_output=True, text=True,
+                           timeout=10, stdin=subprocess.DEVNULL, env=_git_env(keep_system=True))
         if p.returncode == 0:
             return (f'live test: skip -- this project has a git remote named {PROBE}, '
                     'so the test push could reach it')
@@ -491,16 +603,16 @@ def live_test_line():
     # It does not apply pushInsteadOf, which only pushes use: read those
     # rules directly. Both match by prefix, so a rule for `bendit` counts.
     try:
-        p = subprocess.run(['git', 'ls-remote', '--get-url', PROBE], capture_output=True, text=True,
-                           timeout=10, stdin=subprocess.DEVNULL)
+        p = subprocess.run(_git('ls-remote', '--get-url', PROBE), capture_output=True, text=True,
+                           timeout=10, stdin=subprocess.DEVNULL, env=_git_env(keep_system=True))
         if p.returncode != 0:
             return (f'live test: skip -- git could not say where {PROBE} points '
                     f'(exit {p.returncode}), so the test push might reach something')
         if p.stdout.strip() != PROBE:
             return (f'live test: skip -- a git url rule (insteadOf) turns {PROBE} into a real address, '
                     'so the test push could reach it')
-        p = subprocess.run(['git', 'config', '--get-regexp', r'^url\..*\.pushinsteadof$'], capture_output=True,
-                           text=True, timeout=10, stdin=subprocess.DEVNULL)
+        p = subprocess.run(_git('config', '--get-regexp', r'^url\..*\.pushinsteadof$'), capture_output=True,
+                           text=True, timeout=10, stdin=subprocess.DEVNULL, env=_git_env(keep_system=True))
         if p.returncode not in (0, 1):
             return (f'live test: skip -- could not read git\'s url rules (exit {p.returncode}), '
                     'so the test push might reach something')
@@ -530,8 +642,8 @@ def _this_project():
     if env and os.path.isdir(env):
         return env
     try:
-        p = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True,
-                           timeout=10, stdin=subprocess.DEVNULL)
+        p = subprocess.run(_git('rev-parse', '--show-toplevel'), capture_output=True, text=True,
+                           timeout=10, stdin=subprocess.DEVNULL, env=_git_env())
         if p.returncode == 0 and p.stdout.strip():
             return p.stdout.strip()
     except (OSError, subprocess.SubprocessError):
@@ -548,9 +660,12 @@ def copy_line():
     bendit and the running root is the recorded user-scope install at the
     running version: Claude Code loads that one here too. A project-scope
     install always wins, so with one recorded the user install never counts.
+    `source copy`: any other folder outside Claude's plugin cache -- a checkout
+    run with `claude --plugin-dir`, or a local-folder marketplace whose
+    recorded install is that folder itself. Fine for testing; never "reopen".
     Anything else keeps "reopen Claude": `installer copy` (the installer's
     download, which `bendit` starts with `claude --plugin-dir`, loading as
-    bendit@inline, or any folder outside Claude's plugin cache) or `other copy`
+    bendit@inline) or `other copy`
     (in Claude's plugin cache, but not what this project loads: a user-scope
     copy where a project install exists, another project's, another version,
     or the record could not be read).
@@ -573,18 +688,32 @@ def copy_line():
         version = 'bendit ' + running
     except Exception as e:  # noqa: BLE001 -- the line still says which copy
         running, version = None, f'bendit, version unreadable ({type(e).__name__})'
-    if _under(root, installer):
-        return f"copy: installer copy ({version}, the installer's download at {root}) -- {reopen}"
-    if not _under(root, installed):
-        return f"copy: installer copy ({version}, loaded from {root}, not from Claude's plugin folder) -- {reopen}"
-    project = _this_project()
-    try:
+    def installs():
         import importlib.util
         spec = importlib.util.spec_from_file_location(
             '_installed_versions', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'installed-versions.py'))
         iv = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(iv)
-        everything = iv.load_all(iv.default_plugins_file())
+        return iv, iv.load_all(iv.default_plugins_file())
+
+    if _under(root, installer):
+        return f"copy: installer copy ({version}, the installer's download at {root}) -- {reopen}"
+    if not _under(root, installed):
+        # A folder outside Claude's plugin cache: `claude --plugin-dir <checkout>`,
+        # or a local-folder marketplace, whose recorded install IS the source
+        # folder (UX round: the owner's test was told to reopen and adopt).
+        how = 'loaded with --plugin-dir'
+        try:
+            iv, everything = installs()
+            if any(e['name'] == 'bendit' and e['install'] and iv.same_path(e['install'], root) for e in everything):
+                how = 'installed from a local-folder marketplace: the recorded install is this folder itself'
+        except Exception:  # noqa: BLE001 -- the record only picks the words
+            pass
+        return (f'copy: source copy ({version}, {root}; {how}) -- a source or dev copy: this folder runs as '
+                'it is now, which is fine for testing; nothing to update, no need to reopen Claude')
+    project = _this_project()
+    try:
+        iv, everything = installs()
         projects = [e for e in everything if e['scope'] == 'project']
         mine = iv.installs_for(projects, project, 'bendit')
         users = [e for e in everything if e['scope'] == 'user' and e['name'] == 'bendit']
@@ -683,6 +812,7 @@ def main(argv):
         print('usage: selfcheck.py --features <root>', file=sys.stderr)
         return 2
     hook = '--hook' in argv
+    as_json = '--json' in argv
     if hook:
         try:
             if not sys.stdin.isatty():
@@ -700,6 +830,19 @@ def main(argv):
                               'hookSpecificOutput': {'hookEventName': 'SessionStart',
                                                      'additionalContext': model}}))
         return 0
+    word, why = verdict(results)
+    code = {'READY': 0, 'BLOCKED': 1, 'DEGRADED': 3}[word]
+    for r in broken:   # every failing row carries a fix, whatever failed
+        r['fix'] = r.get('fix') or FIX_CRASH
+    if as_json:
+        print(json.dumps({'verdict': word, 'why': why, 'kit': KIT, 'total': len(results),
+                          'hooks': [{'hook': r['hook'], 'event': r.get('event', ''),
+                                     'tier': 'optional' if r.get('optional') else 'required',
+                                     'result': ('UNKNOWN' if r.get('unknown') and not r.get('optional')
+                                                else result_word(r)),
+                                     'error': r.get('error', ''), 'fix': r.get('fix', '')}
+                                    for r in results]}, indent=2))
+        return code
     width = max([len('hook')] + [len(r['hook']) for r in results])
     ew = max([len('event')] + [len(r['event']) for r in results])
     print(f'bendit selfcheck: {KIT}')
@@ -707,16 +850,23 @@ def main(argv):
     print(f'{"hook".ljust(width)} | {"event".ljust(ew)} | result')
     print(f'{"-" * width}-+-{"-" * ew}-+-------')
     for r in results:
-        print(f'{r["hook"].ljust(width)} | {r["event"].ljust(ew)} | {"ok" if r["ok"] else "OFF"}')
+        print(f'{r["hook"].ljust(width)} | {r["event"].ljust(ew)} | {result_word(r)}')
+    optional = [r['hook'] for r in results if r.get('optional')]
+    if optional:
+        print(f'optional (advice; at worst WARN): {", ".join(optional)}')
     print()
     for r in broken:
         print(f'{r["hook"]}: {r["error"]}')
         print(f'  fix: {r["fix"]}')
-    if broken:
+    required_bad = [r for r in broken if not r.get('optional')]
+    if required_bad:
         print(f'selfcheck: {len(broken)} problem(s) -- see above; the guards named are OFF or unchecked')
+    elif broken:
+        print(f'selfcheck: {len(broken)} optional hook(s) did not answer -- see above; every guard did')
     else:
         print(f'selfcheck: all {total} hooks answered their probe')
-    return 1 if broken else 0
+    print(f'verdict: {word} -- {why}')
+    return code
 
 
 if __name__ == '__main__':

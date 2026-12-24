@@ -1,0 +1,258 @@
+=== Write ~/.bendit-flow/.env (turning an opt-in on)
+exit 2
+--- stderr
+[bendit] Write ~/.bendit-flow/.env reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Write the home's .env, absolute
+exit 2
+--- stderr
+[bendit] Write <tmp>/user/.bendit-flow/.env reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Write token.key
+exit 2
+--- stderr
+[bendit] Write <tmp>/user/.bendit-flow/token.key reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Edit bendit-flow.db
+exit 2
+--- stderr
+[bendit] Edit <tmp>/user/.bendit-flow/bendit-flow.db reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== MultiEdit in the home
+exit 2
+--- stderr
+[bendit] MultiEdit <tmp>/user/.bendit-flow/.env reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== NotebookEdit in the home
+exit 2
+--- stderr
+[bendit] NotebookEdit <tmp>/user/.bendit-flow/n.ipynb reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Write in the dev home
+exit 2
+--- stderr
+[bendit] Write <tmp>/user/.bendit-flow-dev/.env reaches <tmp>/user/.bendit-flow-dev, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Write through $HOME
+exit 2
+--- stderr
+[bendit] Write $HOME/.bendit-flow/.env reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Write through ${HOME}
+exit 2
+--- stderr
+[bendit] Write ${HOME}/.bendit-flow/token.key reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Write in BENDIT_FLOW_HOME
+exit 2
+--- stderr
+[bendit] Write <tmp>/elsewhere-home/.env reaches <tmp>/elsewhere-home, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Write through $BENDIT_FLOW_HOME
+exit 2
+--- stderr
+[bendit] Write $BENDIT_FLOW_HOME/.env reaches <tmp>/elsewhere-home, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Write relative, ../.bendit-flow
+exit 2
+--- stderr
+[bendit] Write ../.bendit-flow/.env reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Write relative from inside the home
+exit 2
+--- stderr
+[bendit] Write .env reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Write through a symlink to the home
+exit 2
+--- stderr
+[bendit] Write <tmp>/links/h/.env reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Read ~/.bendit-flow/token.key
+exit 2
+--- stderr
+[bendit] Read ~/.bendit-flow/token.key reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Read bendit-flow.db
+exit 2
+--- stderr
+[bendit] Read <tmp>/user/.bendit-flow/bendit-flow.db reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Read the .env
+exit 2
+--- stderr
+[bendit] Read <tmp>/user/.bendit-flow/.env reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== NotebookRead in the home
+exit 2
+--- stderr
+[bendit] NotebookRead <tmp>/user/.bendit-flow/n.ipynb reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Read through a symlink to the home
+exit 2
+--- stderr
+[bendit] Read <tmp>/links/h/token.key reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Grep in the home
+exit 2
+--- stderr
+[bendit] Grep <tmp>/user/.bendit-flow reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Grep above the home searches it too
+exit 2
+--- stderr
+[bendit] Grep <tmp>/user reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Grep with no path, cwd in the home
+exit 2
+--- stderr
+[bendit] Grep <tmp>/user/.bendit-flow reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Grep whose glob reaches the home
+exit 2
+--- stderr
+[bendit] Grep ~ reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Glob ~/.b*-flow/*
+exit 2
+--- stderr
+[bendit] Glob ~/.b*-flow/* reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Glob **/token.key from HOME
+exit 2
+--- stderr
+[bendit] Glob <tmp>/user reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Glob with an absolute pattern
+exit 2
+--- stderr
+[bendit] Glob <tmp>/user/.bendit-flo?/*.db reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Read ~/.BENDIT-FLOW/token.key
+exit 2
+--- stderr
+[bendit] Read ~/.BENDIT-FLOW/token.key reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Write ~/.Bendit-Flow/.env
+exit 2
+--- stderr
+[bendit] Write ~/.Bendit-Flow/.env reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Grep with path ~/.BENDIT-FLOW
+exit 2
+--- stderr
+[bendit] Grep ~/.BENDIT-FLOW reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Glob **/token.key in ~/.Bendit-flow
+exit 2
+--- stderr
+[bendit] Glob ~/.Bendit-flow reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Glob with braces into the home
+exit 2
+--- stderr
+[bendit] Glob ~/.bendit-{flow,x}/* reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Read with braces into the home
+exit 2
+--- stderr
+[bendit] Read ~/.bendit-flow{,}/token.key reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== CONTROL: Glob with braces in the repo
+exit 0
+(silent)
+
+=== CONTROL: Read ~/PROJ (another case)
+exit 0
+(silent)
+
+=== Glob, braces past the cap, the home among them
+exit 2
+--- stderr
+[bendit] Glob ~/{.bendit-flow,d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,d18,d19,d20,d21,d22,d23,d24,d25,d26,d27,d28,d29,d30,d31,d32,d33,d34,d35,d36,d37,d38,d39,d40,d41,d42,d43,d44,d45,d46,d47,d48,d49,d50,d51,d52,d53,d54,d55,d56,d57,d58,d59,d60,d61,d62,d63,d64,d65,d66,d67,d68,d69,d70,d71,d72,d73,d74,d75,d76,d77,d78,d79,d80,d81,d82,d83,d84,d85,d86,d87,d88,d89,d90,d91,d92,d93,d94,d95,d96,d97,d98,d99,d100,d101,d102,d103,d104,d105,d106,d107,d108,d109,d110,d111,d112,d113,d114,d115,d116,d117,d118,d119,d120,d121,d122,d123,d124,d125,d126,d127,d128,d129,d130,d131,d132,d133,d134,d135,d136,d137,d138,d139,d140,d141,d142,d143,d144,d145,d146,d147,d148,d149,d150,d151,d152,d153,d154,d155,d156,d157,d158,d159,d160,d161,d162,d163,d164,d165,d166,d167,d168,d169,d170,d171,d172,d173,d174,d175,d176,d177,d178,d179,d180,d181,d182,d183,d184,d185,d186,d187,d188,d189,d190,d191,d192,d193,d194,d195,d196,d197,d198,d199,d200,d201,d202,d203,d204,d205,d206,d207,d208,d209,d210,d211,d212,d213,d214,d215,d216,d217,d218,d219,d220,d221,d222,d223,d224,d225,d226,d227,d228,d229,d230,d231,d232,d233,d234,d235,d236,d237,d238,d239,d240,d241,d242,d243,d244,d245,d246,d247,d248,d249,d250,d251,d252,d253,d254,d255,d256,d257,d258,d259,d260,d261,d262,d263,d264,d265,d266,d267,d268,d269,d270,d271,d272,d273,d274,d275,d276,d277,d278,d279,d280,d281,d282,d283,d284,d285,d286,d287,d288,d289,d290,d291,d292,d293,d294,d295,d296,d297,d298,d299}/* reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== CONTROL: Glob, braces past the cap, in the repo
+exit 0
+(silent)
+
+=== Read a repo file
+exit 0
+(silent)
+
+=== Write a repo file
+exit 0
+(silent)
+
+=== a repo's own .bendit-flow run folder
+exit 0
+(silent)
+
+=== Grep the repo for the store's name
+exit 0
+(silent)
+
+=== Grep with no path, in the repo
+exit 0
+(silent)
+
+=== Glob **/*.ts in the repo
+exit 0
+(silent)
+
+=== a file merely named .bendit-flow.md
+exit 0
+(silent)
+
+=== a tool it does not judge
+exit 0
+(silent)
+
+=== Grep rooted at /
+exit 2
+--- stderr
+[bendit] Grep / reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Glob rooted at /
+exit 2
+--- stderr
+[bendit] Glob / reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== Grep rooted at //
+exit 2
+--- stderr
+[bendit] Grep // reaches <tmp>/user/.bendit-flow, bendit-flow's home: it holds every run's record, users' GitHub tokens and their key, and the person's opt-ins, so no agent reads or writes it. Use the bendit-flow CLI instead (bendit-flow ls, bendit-flow orchestrate events/next/done); a change to the opt-ins is the person's to make.
+
+=== CONTROL: Grep rooted at the project
+exit 0
+(silent)
+
+=== junk stdin
+exit 2
+--- stderr
+BLOCKED by bendit: block-flow-home could not read this call (the payload is not an object), so it cannot tell whether it reaches bendit-flow's home; refusing rather than guessing.
+
+=== payload is a list
+exit 2
+--- stderr
+BLOCKED by bendit: block-flow-home could not read this call (the payload is not an object), so it cannot tell whether it reaches bendit-flow's home; refusing rather than guessing.
+
+=== tool_input is a string
+exit 2
+--- stderr
+BLOCKED by bendit: block-flow-home could not read this call (the payload names no tool or carries no tool_input), so it cannot tell whether it reaches bendit-flow's home; refusing rather than guessing.
+
+=== Read with no file_path
+exit 2
+--- stderr
+BLOCKED by bendit: block-flow-home could not read this call (Read carries no file_path), so it cannot tell whether it reaches bendit-flow's home; refusing rather than guessing.
+
+=== a variable it cannot expand
+exit 2
+--- stderr
+BLOCKED by bendit: block-flow-home could not read this call (cannot resolve '$NOT_SET_ANYWHERE/x'), so it cannot tell whether it reaches bendit-flow's home; refusing rather than guessing.
+
+=== Grep with no path and no cwd
+exit 2
+--- stderr
+BLOCKED by bendit: block-flow-home could not read this call (Grep carries no path and the payload no cwd), so it cannot tell whether it reaches bendit-flow's home; refusing rather than guessing.
+

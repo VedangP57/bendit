@@ -129,6 +129,88 @@ chk "  no ESC, BEL, C1 or bidi character in the output" \
     "$(python3 -c 'import sys; print(sum(1 for c in open(sys.argv[1], encoding="utf-8").read() if ord(c) in (0x1b, 0x07) or 0x80 <= ord(c) <= 0x9f or 0x202a <= ord(c) <= 0x202e or 0x2066 <= ord(c) <= 0x2069))' "$T/esc.out")" 0
 has "  the row still shows, made safe"       "$(cat "$T/esc.out")" "evil?]0;pwned?guard"
 
+echo; echo "STALE WHEN: EACH RULE'S OWN CONDITION FOR A FRESH LOOK, FLAGGED WHEN IT HOLDS"
+# A fake plugin: guard-report and fire_log copied beside one fixture guard whose
+# STALE_WHEN covers every condition kind, so dates and windows are the test's.
+FP="$T/fakeplug"; mkdir -p "$FP/hooks" "$FP/scripts"
+# fire_log reads its secret patterns from the Bash guard, so that is copied too.
+cp "$R" "$SD/fire_log.py" "$SD/block-dangerous-bash.py" "$FP/scripts/"
+cat >"$FP/hooks/hooks.json" <<'JSON'
+{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+  {"type": "command", "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case x in x) /bin/sh -c \"$s\" bendit guard 8 g1.py;; esac"},
+  {"type": "command", "command": "s=$(cat \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\"); case x in x) /bin/sh -c \"$s\" bendit guard 8 g2.py;; esac"}]}]}}
+JSON
+cat >"$FP/scripts/g1.py" <<'PY'
+RULES = ['old-date', 'future-date', 'quiet', 'busy', 'long-quiet', 'no-cond']
+STALE_WHEN = {
+    'old-date': {'review_by': '2020-01-01', 'why': 'the 2020 review'},
+    'future-date': {'review_by': '2999-01-01', 'why': 'far off'},
+    'quiet': {'quiet_days': 30, 'why': 'quiet means unneeded here'},
+    'busy': {'quiet_days': 30, 'why': 'busy rules are needed'},
+    'long-quiet': {'quiet_days': 400, 'why': 'needs a long log'},
+}
+PY
+printf "RULES = ['r']\nSTALE_WHEN = {'r': {'quiet_days': 'ten', 'why': 'bad'}}\n" >"$FP/scripts/g2.py"
+FR="$FP/scripts/guard-report.py"
+SP="$T/staleproj"; mkdir -p "$SP/.claude/.bendit-state"; git -C "$SP" init -q
+SAVED_LOG="$LOG"; LOG="$SP/.claude/.bendit-state/fires.jsonl"
+expect_capture "stale-when: no log yet" python3 "$FR" --root "$SP"
+chk "no log: exit 0" "$EXPECT_CODE" 0
+SO="$EXPECT_STDOUT"
+has "  a passed review date is flagged even with no log" "$SO" "STALE  g1/old-date: review date 2020-01-01 has passed -- the 2020 review"
+has "  a quiet rule is NOT KNOWN with no log, never flagged" "$SO" "g1/quiet (no refusal log yet)"
+hasnt "  ...and never called stale" "$SO" "STALE  g1/quiet"
+hasnt "  a future review date is not flagged" "$SO" "STALE  g1/future-date"
+has "  a malformed STALE_WHEN is named, not dropped" "$SO" "malformed: g2's STALE_WHEN"
+has "  the summary counts each kind" "$SO" "1 met, 1 not met, 3 not known yet"
+fixture 40 g1 other
+fixture 2 g1 busy
+fixture 35 g1 quiet
+expect_capture "stale-when: a 40-day log" python3 "$FR" --root "$SP"
+SO="$EXPECT_STDOUT"
+has "quiet 30 days, last fire 35 days ago, log covers 40: STALE" "$SO" "STALE  g1/quiet: no refusal in the last 30 days (the log covers 40) -- quiet means unneeded here"
+hasnt "busy (fired 2 days ago) is not stale" "$SO" "STALE  g1/busy"
+has "a 400-day condition on a 40-day log is not known yet" "$SO" "g1/long-quiet (the log covers only 40 of 400 days)"
+has "  summary" "$SO" "2 met, 2 not met, 1 not known yet"
+hasnt "a rule with no condition is never listed under stale when" "$(printf '%s\n' "$SO" | sed -n '/^stale when/,$p')" "no-cond"
+LOG="$T/short.jsonl"; SP2="$T/shortproj"; mkdir -p "$SP2/.claude/.bendit-state"; git -C "$SP2" init -q
+LOG="$SP2/.claude/.bendit-state/fires.jsonl"; fixture 5 g1 other
+python3 "$FR" --root "$SP2" >"$T/short.out" 2>&1
+has "a 5-day log: quiet 30 is not known yet" "$(cat "$T/short.out")" "g1/quiet (the log covers only 5 of 30 days)"
+printf "RULES = ['r']\nSTALE_WHEN = {'nope': {'quiet_days': 3, 'why': 'x'}}\n" >"$FP/scripts/g2.py"
+has "a condition on a rule the guard does not have is malformed" "$(python3 "$FR" --root "$SP2" 2>&1)" "names a rule not in RULES: nope"
+printf "RULES = ['r']\nSTALE_WHEN = {'r': {'quiet_days': 3, 'why': 'x', 'when_bored': 1}}\n" >"$FP/scripts/g2.py"
+has "an unknown condition kind is malformed" "$(python3 "$FR" --root "$SP2" 2>&1)" "unknown condition when_bored"
+printf "RULES = ['r']\nSTALE_WHEN = {'r': {'quiet_days': 3}}\n" >"$FP/scripts/g2.py"
+has "a condition with no why is malformed" "$(python3 "$FR" --root "$SP2" 2>&1)" "needs a why"
+printf "RULES = ['r']\nSTALE_WHEN = {'r': {'review_by': '2020-13-45', 'why': 'x'}}\n" >"$FP/scripts/g2.py"
+has "a review date that is not a date is malformed" "$(python3 "$FR" --root "$SP2" 2>&1)" "review_by is not a YYYY-MM-DD date"
+printf "RULES = ['r']\nSTALE_WHEN = {'r': {'quiet_days': True, 'why': 'x'}}\n" >"$FP/scripts/g2.py"
+has "quiet_days True is not a number of days" "$(python3 "$FR" --root "$SP2" 2>&1)" "quiet_days is not a whole number of days"
+printf "RULES = ['r']\nSTALE_WHEN = {'r': {'quiet_days': 'bad', 'why': 'x'}}\nSTALE_WHEN = {'r': {'review_by': '2020-01-01', 'why': 'the last one wins'}}\n" >"$FP/scripts/g2.py"
+has "two STALE_WHEN assignments: the last counts, as at run time" "$(python3 "$FR" --root "$SP2" 2>&1)" "STALE  g2/r: review date 2020-01-01 has passed -- the last one wins"
+FUT="$T/futureproj"; mkdir -p "$FUT/.claude/.bendit-state"; git -C "$FUT" init -q
+LOG="$FUT/.claude/.bendit-state/fires.jsonl"; fixture -3 g1 other
+python3 "$FR" --root "$FUT" >"$T/fut.out" 2>&1
+has "a log whose oldest line is in the future covers 0 days, never a negative count" "$(cat "$T/fut.out")" "g1/quiet (the log covers only 0 of 30 days)"
+LOG="$SP2/.claude/.bendit-state/fires.jsonl"
+printf "RULES = ['r']\nSTALE_WHEN = open('/etc/passwd').read()\n" >"$FP/scripts/g2.py"
+python3 "$FR" --root "$SP2" >"$T/code.out" 2>&1
+chk "STALE_WHEN that is code is never run: exit 0" "$?" 0
+has "  and is reported malformed" "$(cat "$T/code.out")" "malformed: g2's STALE_WHEN"
+# The real guards' seeds.
+RP="$T/realseeds"; mkdir -p "$RP/.claude/.bendit-state"; git -C "$RP" init -q
+LOG="$RP/.claude/.bendit-state/fires.jsonl"; fixture 200 block-dangerous-bash rm-recursive; fixture 1 path-contracts gen-file-edit
+expect_capture "stale-when: the real seeds on a 200-day log" python3 "$R" --root "$RP"
+SO="$EXPECT_STDOUT"
+has "seed: force-with-lease-foreign quiet 180 days is flagged" "$SO" "STALE  block-dangerous-bash/force-with-lease-foreign: no refusal in the last 180 days (the log covers 200)"
+has "seed: hot-file-allocation quiet 90 days is flagged" "$SO" "STALE  path-contracts/hot-file-allocation: no refusal in the last 90 days (the log covers 200)"
+hasnt "seed: gen-file-edit fired yesterday, not stale" "$SO" "STALE  path-contracts/gen-file-edit"
+fixture 10 block-dangerous-bash force-with-lease-foreign
+python3 "$R" --root "$RP" >"$T/seed2.out" 2>&1
+hasnt "  once the lease rule fires, it is no longer stale" "$(cat "$T/seed2.out")" "STALE  block-dangerous-bash/force-with-lease-foreign"
+LOG="$SAVED_LOG"
+
 echo; echo "BAD ARGUMENTS"
 python3 "$R" --days nope --root "$P" >/dev/null 2>&1
 chk "--days must be a whole number of days" "$?" 2

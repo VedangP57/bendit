@@ -1,0 +1,262 @@
+name: Release (bendit-flow)
+
+# ONE tag, vX.Y.Z, releases bendit and bendit-flow together. The owner pushes it once
+# scripts/check-release-consistency.sh passes (CONTRIBUTING.md, Releasing). Then:
+#   push of the tag   consistency check, bendit-flow's tests, the four binaries and checksums.txt,
+#                     the binary's own tests, then a DRAFT GitHub release carrying them, and the
+#                     npm packages laid out as a workflow artifact. Nothing is public yet.
+#   the owner         tests the draft's binaries, publishes the release, and publishes npm and
+#                     Homebrew by hand from their own accounts. This workflow holds no npm token,
+#                     no id-token permission and no tap credentials, so it cannot publish them.
+#   release published install-smoke: the public installer, on Linux and both macOS CPUs.
+# workflow_dispatch rebuilds an existing tag (a draft only; a published release is never changed).
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing tag to build, vX.Y.Z or vX.Y.Z-rc.N"
+        type: string
+        required: true
+
+# Only draft-release gets write access, to make the draft. The other jobs install and run
+# third-party packages, so their token cannot write.
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+  FLOW_ASSETS: checksums.txt bendit-flow-darwin-arm64 bendit-flow-darwin-x64 bendit-flow-linux-arm64 bendit-flow-linux-x64
+
+jobs:
+  # Every version place of bendit and bendit-flow must name this tag, or nothing builds.
+  consistency:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.TAG }}
+      - run: bash scripts/check-release-consistency.sh "$TAG"
+
+  test:
+    needs: consistency
+    uses: ./.github/workflows/flow-test.yml
+    with:
+      ref: ${{ inputs.tag || github.ref_name }}
+
+  # One macOS job builds all four: bun cross-compiles the Linux files, and a macOS arm64 binary
+  # must be signed to run, which only a macOS host does.
+  build:
+    needs: test
+    runs-on: macos-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: plugins/bendit-flow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.TAG }}
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - run: bun install --frozen-lockfile
+
+      # Every build in build:all keeps --no-compile-autoload-dotenv and --no-compile-autoload-bunfig,
+      # so a project's .env never loads, and its bunfig.toml preload never runs, in the binary's process.
+      - run: bun run --cwd packages/cli build:all
+
+      - name: Write checksums.txt
+        working-directory: plugins/bendit-flow/packages/cli/dist
+        run: shasum -a 256 bendit-flow-darwin-arm64 bendit-flow-darwin-x64 bendit-flow-linux-x64 bendit-flow-linux-arm64 > checksums.txt
+
+      # The binary must report the tag's version, or every doctor would flag its own plugin.
+      - name: The native binary reports the tag's version
+        working-directory: plugins/bendit-flow/packages/cli/dist
+        run: test "$(./bendit-flow-darwin-arm64 --version)" = "${TAG#v}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: binaries
+          path: |
+            plugins/bendit-flow/packages/cli/dist/bendit-flow-*
+            plugins/bendit-flow/packages/cli/dist/checksums.txt
+
+  # No setup-bun here on purpose: anything that still needs bun on disk fails.
+  binary-e2e:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.TAG }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: binaries
+          path: dist
+
+      - run: chmod +x dist/bendit-flow-*
+
+      - run: (cd dist && shasum -a 256 -c checksums.txt)
+
+      - run: bash plugins/bendit-flow/scripts/smoke-binary.sh dist/bendit-flow-linux-x64 "${TAG#v}"
+
+  # The binary's own e2e suite. bun runs the test file; the binary under test gets a PATH with no bun.
+  binary-tests:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: plugins/bendit-flow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.TAG }}
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      # binary.e2e drives bendit-flow run, whose doctor needs these tools.
+      - run: sudo apt-get update && sudo apt-get install -y tmux ffmpeg ripgrep
+      - run: npm i -g agent-browser@0.45.0 @ast-grep/cli@0.51.1 && agent-browser install --with-deps
+      - run: git config --global user.name "bendit-flow ci" && git config --global user.email "ci@bendit-flow.invalid"
+
+      - run: bun install --frozen-lockfile
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: binaries
+          path: plugins/bendit-flow/dist
+
+      - run: chmod +x dist/bendit-flow-*
+
+      - run: BENDIT_FLOW_BIN="$PWD/dist/bendit-flow-linux-x64" scripts/test-env.sh bun test packages/cli/src/binary.e2e.test.ts
+
+  # A draft only: the owner tests it and publishes it. A release for this tag that is already
+  # published is left alone and this job fails, so CI never changes what users can download.
+  draft-release:
+    needs: [build, binary-e2e, binary-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # No checkout in this job, so gh needs to be told which repository to release.
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: binaries
+          path: dist
+
+      - name: Attach the binaries to a draft release
+        run: |
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$draft" != true ]; then
+              echo "release $TAG is already published; CI attaches files only to a draft" >&2
+              exit 1
+            fi
+            gh release upload "$TAG" --clobber dist/*
+          else
+            flags=""
+            case "$TAG" in *-*) flags="--prerelease" ;; esac
+            gh release create "$TAG" --verify-tag --draft --generate-notes --title "$TAG" $flags dist/*
+          fi
+
+      # bendit's own files may sit on the same release; the five bendit-flow files must all be there.
+      - name: Check the draft carries all five bendit-flow files
+        run: |
+          names=" $(gh release view "$TAG" --json assets --jq '[.assets[].name] | join(" ")') "
+          for want in $FLOW_ASSETS; do
+            case "$names" in *" $want "*) ;; *) echo "the draft has no $want" >&2; exit 1 ;; esac
+          done
+
+  # Built here, published by the owner (CONTRIBUTING.md, Releasing): no npm publish runs in CI.
+  npm-packages:
+    needs: draft-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.TAG }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: binaries
+          path: dist
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - run: node plugins/bendit-flow/scripts/npm-packages.ts dist "${TAG#v}" npm
+
+      - name: Pack each package, platform packages first
+        run: |
+          mkdir -p tarballs
+          for name in bendit-flow-darwin-arm64 bendit-flow-darwin-x64 bendit-flow-linux-x64 bendit-flow-linux-arm64 bendit-flow; do
+            (cd "npm/$name" && npm pack --pack-destination ../../tarballs)
+          done
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm-packages
+          path: tarballs/*.tgz
+
+  # After the owner publishes the release: the public installer, as a user runs it.
+  install-smoke:
+    if: github.event_name == 'release'
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      # A release that ships only bendit has no bendit-flow files, and nothing to smoke.
+      - name: Does this release carry bendit-flow?
+        id: flow
+        run: |
+          names=" $(jq -r '[.release.assets[].name] | join(" ")' "$GITHUB_EVENT_PATH") "
+          has=true
+          for want in $FLOW_ASSETS; do case "$names" in *" $want "*) ;; *) has=false ;; esac; done
+          echo "has=$has" >> "$GITHUB_OUTPUT"
+
+      - if: steps.flow.outputs.has == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.TAG }}
+
+      - if: steps.flow.outputs.has == 'true'
+        run: BENDIT_FLOW_VERSION="$TAG" sh plugins/bendit-flow/install.sh
+
+      - if: steps.flow.outputs.has == 'true'
+        run: test "$("$HOME/.bendit-flow/bin/bendit-flow" --version)" = "${TAG#v}"
+
+      # doctor exits 1 on a runner without tmux or an agent, so this checks only that it reports.
+      - if: steps.flow.outputs.has == 'true'
+        run: '{ "$HOME/.bendit-flow/bin/bendit-flow" doctor --json || true; } | jq -e .'
+
+      # The installer as published, with no variables (run from the tagged checkout, not piped from
+      # curl): a stable release just published is the newest, so it installs this tag.
+      - if: steps.flow.outputs.has == 'true' && !github.event.release.prerelease
+        run: sh plugins/bendit-flow/install.sh && test "$("$HOME/.bendit-flow/bin/bendit-flow" --version)" = "${TAG#v}"

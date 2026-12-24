@@ -523,6 +523,59 @@ chk "space: exits 0"                   "$EXPECT_CODE" 0
 chk "space: the path is quoted so it pastes" "$(nodots "$EXPECT_STDOUT" 'plugin-dir .*h\\ ome/.cache/bendit/v')" 1
 chk "space: nothing new in the project" "$(cd "$F/my app" && git status --porcelain | wc -l | tr -d ' ')" 0
 
+echo "bendit-flow offer"
+# A kit that also carries bendit-flow's installer: a stub that logs what it was run with to
+# $HOME/flow.log, and fails when $HOME/flow-fails exists. Its fd 3 probe runs in a subshell
+# with `true`: under dash (Linux's /bin/sh) a redirection error on the special builtin `:`
+# exits the whole $( ), which logged neither open nor closed (Linux CI, v0.6.0).
+KIT2="$T/kit2"; mkdir -p "$KIT2/plugins/bendit/.claude-plugin" "$KIT2/plugins/bendit-flow"
+printf '{"version":"%s"}\n' "$VERSION" > "$KIT2/plugins/bendit/.claude-plugin/plugin.json"
+cat > "$KIT2/plugins/bendit-flow/install.sh" <<'FLOW'
+#!/bin/sh
+l=""; IFS= read -r l || l="<nothing>"
+echo "flow-install [BENDIT_FLOW_VERSION=${BENDIT_FLOW_VERSION:-}] [stdin=$l] [fd3=$( (true <&3) 2>/dev/null && echo open || echo closed)]" >> "$HOME/flow.log"
+[ -e "$HOME/flow-fails" ] && { echo "flow stub: download failed" >&2; exit 1; }
+echo "flow stub: installed"
+FLOW
+( cd "$KIT2" && git init -q . && git add -A && \
+  git -c user.name=t -c user.email=t@t commit -q -m fixture && git tag "v$VERSION" )
+flow_kit() { sandbox "$1" sh; ok_tools "$1"; claude_reads "$1"; real_git "$1"; ( cd "$1/proj" && git init -q . ); }
+flowlog() { cat "$1/home/flow.log" 2>/dev/null; }
+QUESTION='Also install bendit-flow? \[y/N\]'
+
+chk "a kit without bendit-flow asks nothing about it" "$(nodots "$(cat "$T/f1/calls.log")" flow)|$(grep -c 'bendit-flow' <<<"$(KIT_SOURCE="$KIT" BENDIT_TTY="$T/f1/ans" run_installer "$T/f1" 2>&1)")" "0|0"
+
+F="$T/g1"; flow_kit "$F"; printf 'n\n' > "$F/ans"
+INSTALL_STDIN=/dev/null KIT_SOURCE="$KIT2" BENDIT_TTY="$F/ans" expect_capture "bendit-flow offer, answer n" run_installer "$F"
+chk "flow n: exits 0"                  "$EXPECT_CODE" 0
+chk "flow n: asks once"                "$(nodots "$EXPECT_STDOUT" "$QUESTION")" 1
+chk "flow n: its installer never runs" "$(flowlog "$F")" ""
+chk "flow n: bendit is still handed over" "$(handed "$F")" "claude [--plugin-dir] [$(cache_of "$F")/v$VERSION/plugins/bendit] [/bendit:adopt]"
+
+F="$T/g2"; flow_kit "$F"; : > "$F/ans"
+KIT_SOURCE="$KIT2" BENDIT_TTY="$F/ans" expect_capture "bendit-flow offer, no answer" run_installer "$F"
+chk "flow, Enter alone: the default is No" "$(flowlog "$F")" ""
+chk "flow, Enter alone: bendit is handed over" "$(callsfor "$F" "claude [--plugin-dir]")" 1
+
+F="$T/g3"; flow_kit "$F"; printf 'yes\n' > "$F/ans"
+INSTALL_STDIN="$F/ans" KIT_SOURCE="$KIT2" BENDIT_TTY="$F/ans" expect_capture "bendit-flow offer, answer yes" run_installer "$F"
+chk "flow yes: exits 0"                "$EXPECT_CODE" 0
+chk "flow yes: runs the kit's bendit-flow installer at this release, with no stdin and no fd 3" "$(flowlog "$F")" "flow-install [BENDIT_FLOW_VERSION=v$VERSION] [stdin=<nothing>] [fd3=closed]"
+chk "flow yes: then hands bendit over" "$(handed "$F")" "claude [--plugin-dir] [$(cache_of "$F")/v$VERSION/plugins/bendit] [/bendit:adopt]"
+
+F="$T/g4"; flow_kit "$F"; printf 'y\n' > "$F/ans"; : > "$F/home/flow-fails"
+KIT_SOURCE="$KIT2" BENDIT_TTY="$F/ans" expect_capture "bendit-flow offer, yes, its install fails" run_installer "$F"
+chk "flow fails: bendit still exits 0" "$EXPECT_CODE" 0
+chk "flow fails: says bendit is not affected" "$(nodots "$EXPECT_STDOUT" 'bendit itself is not affected')" 1
+chk "flow fails: bendit is still handed over" "$(callsfor "$F" "claude [--plugin-dir]")" 1
+
+F="$T/g5"; flow_kit "$F"; printf 'y\n' > "$F/stdin"
+INSTALL_STDIN="$F/stdin" KIT_SOURCE="$KIT2" BENDIT_TTY=/nonexistent expect_capture "bendit-flow offer, no terminal" run_installer "$F"
+chk "flow, no terminal: exits 0"       "$EXPECT_CODE" 0
+chk "flow, no terminal: a y on stdin is no answer, so nothing runs" "$(flowlog "$F")" ""
+chk "flow, no terminal: asks nothing"  "$(nodots "$EXPECT_STDOUT" "$QUESTION")" 0
+chk "flow, no terminal: says how to add it later" "$(nodots "$EXPECT_STDOUT" "^To add it later:  BENDIT_FLOW_VERSION=v$VERSION sh .*/plugins/bendit-flow/install.sh$")" 1
+
 echo "ask: Linux"
 I="$T/i6"; sandbox "$I" chmod; ok_tools "$I"; rm -f "$I/bin/git"
 stub "$I" uname 0 Linux; stub "$I" apt-get 0; stub "$I" sudo 0; stub "$I" id 0 1000; printf 'n\n' > "$I/ans"
